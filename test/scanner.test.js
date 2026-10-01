@@ -1,0 +1,117 @@
+/*
+ * scanner - reads the tree, and must never follow a link out of it, never pick up Premiere's own
+ * housekeeping files, and never pick up half-written downloads.
+ */
+"use strict";
+
+var test = require("node:test");
+var assert = require("node:assert/strict");
+var path = require("path");
+
+var scanner = require("../engine/scanner");
+var configModule = require("../engine/config");
+var fixture = require("./helpers/fixture");
+
+function cfgFor(root) {
+    return configModule.defaults({ watchedRoot: root, settleMs: 0 });
+}
+
+test("scanner: mirrors media, ignores junk, Premiere folders and partial downloads", async function () {
+    var root = fixture.makeTree({
+        "b-rolls/clip one.mp4": 120,
+        "b-rolls/thumb.png": 40,
+        "references/ai people/sarah/1.jpg": 30,
+        "projects/B2A4C1/clips/line.wav": 90,
+        "notes.md": 10,                                  /* other: left alone */
+        "bundle.zip": 10,                                /* other */
+        "installer.exe": 10,                             /* other */
+        "rough-cut.prproj": 10,                          /* ignored extension */
+        "clip.mp4.crdownload": 10,                       /* ignored suffix */
+        "clip.mp4.part": 10,                             /* ignored suffix */
+        "Adobe Premiere Pro Auto-Save/B2A4_26.prproj": 10,   /* ignored folder */
+        "Adobe Premiere Pro Video Previews/B1A1.PRV/Rendered - x.mov": 10,
+        ".git/config": 10                                /* ignored dot folder */
+    });
+
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+        var found = Object.keys(result.files).sort();
+
+        assert.deepEqual(found, [
+            "b-rolls/clip one.mp4",
+            "b-rolls/thumb.png",
+            "projects/B2A4C1/clips/line.wav",
+            "references/ai people/sarah/1.jpg"
+        ].sort());
+        assert.equal(result.files["b-rolls/clip one.mp4"].size, 120);
+        assert.equal(typeof result.files["b-rolls/clip one.mp4"].mtimeMs, "number");
+        assert.deepEqual(result.errors, []);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: never follows a junction out of the watched tree", async function (t) {
+    var outside = fixture.makeTree({ "secret.mp4": 50 });
+    var root = fixture.makeTree({ "inside.mp4": 50 });
+    var link = path.join(root, "linked-folder");
+    var created = fixture.tryJunction(link, outside);
+
+    if (!created) {
+        /* Junctions need no admin on NTFS, but a non-NTFS temp dir would refuse. */
+        t.diagnostic("junction could not be created here - skipping the link assertion");
+        fixture.remove(root);
+        fixture.remove(outside);
+        return;
+    }
+
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+        assert.deepEqual(Object.keys(result.files), ["inside.mp4"]);
+        assert.equal(result.files["linked-folder/secret.mp4"], undefined);
+    } finally {
+        try { require("fs").rmdirSync(link); } catch (e) { /* best effort */ }
+        fixture.remove(root);
+        fixture.remove(outside);
+    }
+});
+
+test("scanner: an unreadable root is reported, not thrown", async function () {
+    var missing = path.join(require("os").tmpdir(), "binsync-does-not-exist-" + Date.now());
+    var result = await scanner.scan(missing, { config: cfgFor(missing) });
+    assert.deepEqual(Object.keys(result.files), []);
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0], /unreadable/);
+});
+
+test("scanner: an empty tree is a valid, empty result", async function () {
+    var root = fixture.makeTree({});
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+        assert.deepEqual(Object.keys(result.files), []);
+        assert.deepEqual(result.errors, []);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: a file whose contents contradict its name is flagged, not mirrored blind", async function () {
+    var root = fixture.makeTree({ "statics/other.mp4": 100, "statics/pic.png": 40 });
+    /* The real bytes from statics/wallet.png: a JPEG wearing a .png name. */
+    require("fs").writeFileSync(path.join(root, "statics", "pic.png"),
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+
+        var liar = result.files["statics/pic.png"];
+        assert.equal(liar.format, "jpeg", "what the contents say");
+        assert.equal(liar.expects, "png", "what the name promised");
+        assert.equal(liar.formatOk, false);
+        assert.equal(liar.suggestExtension, ".jpg", "and what to rename it to");
+
+        var unknown = result.files["statics/other.mp4"];
+        assert.equal(unknown.formatOk, null, "no signature is not an accusation");
+    } finally {
+        fixture.remove(root);
+    }
+});

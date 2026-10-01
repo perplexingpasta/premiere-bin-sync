@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bin Sync</title>
+<style>
+  :root {
+    --bg: #232323;
+    --panel: #2b2b2b;
+    --card: #272727;
+    --line: #383838;
+    --text: #d6d6d6;
+    --dim: #8a8a8a;
+    --good: #4ea86b;
+    --warn: #d9a441;
+    --bad: #cf5b56;
+    --accent: #4a90d9;
+  }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font: 12px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  body { display: flex; flex-direction: column; padding: 10px; box-sizing: border-box; gap: 8px; }
+
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  header h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+  .tag {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
+    color: var(--dim); border: 1px solid var(--line); border-radius: 3px;
+    padding: 1px 4px; margin-left: 6px; vertical-align: 1px;
+  }
+  .pill {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
+    border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--dim);
+  }
+  .pill.running { color: var(--good); border-color: var(--good); }
+  .pill.paused  { color: var(--warn); border-color: var(--warn); }
+  .pill.busy    { color: var(--accent); border-color: var(--accent); }
+  .pill.bad     { color: var(--bad); border-color: var(--bad); }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
+  .cardhead { display: flex; justify-content: space-between; color: var(--dim); margin-bottom: 4px; }
+  .count { color: var(--text); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .dim { color: var(--dim); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .wrap { word-break: break-word; }
+
+  button {
+    padding: 5px 8px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 3px; font: inherit; cursor: pointer;
+  }
+  button:hover:enabled { background: #333; border-color: #4a4a4a; }
+  button:active:enabled { background: #1b1b1b; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { border-color: #3f6ea3; }
+  button.link { background: none; border: none; color: var(--dim); padding: 0 4px; text-decoration: underline; }
+  button.small { padding: 3px 7px; font-size: 11px; }
+  select {
+    padding: 5px 6px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 3px; font: inherit;
+  }
+
+  .item { border-top: 1px solid var(--line); padding: 6px 0 4px; }
+  .item:first-child { border-top: none; }
+  .item .what { margin-bottom: 4px; }
+  .item .why { color: var(--dim); font-size: 11px; margin-bottom: 5px; }
+  .item .acts { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  #log {
+    flex: 1; min-height: 110px; margin: 0; overflow: auto;
+    background: #1b1b1b; border: 1px solid var(--line); border-radius: 3px;
+    padding: 6px; font: 11px/1.5 ui-monospace, Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  #log .line { color: var(--text); }
+  #log .good { color: var(--good); }
+  #log .warn { color: var(--warn); }
+  #log .bad  { color: var(--bad); }
+
+  details summary { color: var(--dim); cursor: pointer; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Bin Sync<span class="tag">ads &rarr; project</span></h1>
+  <span id="pill" class="pill">starting</span>
+</header>
+
+<section class="card">
+  <div class="row">
+    <button id="btnStart" class="primary">Start mirror</button>
+    <button id="btnStop" disabled>Stop</button>
+    <button id="btnScan" disabled>Scan now</button>
+    <button id="btnPreview" disabled>Preview only</button>
+    <select id="interval" title="How often the mirror looks for changes">
+      <option value="2000">every 2s</option>
+      <option value="3000" selected>every 3s</option>
+      <option value="5000">every 5s</option>
+      <option value="10000">every 10s</option>
+    </select>
+  </div>
+  <div id="project" class="dim" style="margin-top:6px">project: &mdash;</div>
+  <div id="numbers" class="dim">waiting for the host layer</div>
+</section>
+
+<section class="card">
+  <div class="cardhead"><span>Needs you</span><span id="needsCount" class="count">0</span></div>
+  <div id="approvals" class="dim">nothing waiting</div>
+</section>
+
+<section class="card">
+  <div class="cardhead"><span>Runs by itself</span><span id="autoSummary" class="count"></span></div>
+  <div id="preview" class="dim">nothing planned</div>
+</section>
+
+<section class="card" id="mismatchCard" hidden>
+  <div class="cardhead"><span>Not imported &mdash; the name does not match the contents</span><span id="mismatchCount" class="count">0</span></div>
+  <div id="mismatch"></div>
+</section>
+
+<section class="card" id="flaggedCard" hidden>
+  <div class="cardhead"><span>Gave up</span><span id="flaggedCount" class="count">0</span></div>
+  <div id="flagged"></div>
+</section>
+
+<section class="card" id="conflictsCard" hidden>
+  <div class="cardhead"><span>Needs a look</span><span id="conflictsCount" class="count">0</span></div>
+  <div id="conflicts"></div>
+</section>
+
+<section class="row" style="justify-content:space-between; color:var(--dim)">
+  <span>Log</span>
+  <button id="btnClear" class="link">clear</button>
+</section>
+
+<pre id="log"></pre>
+
+<details>
+  <summary>developer</summary>
+  <div class="row" style="margin-top:6px">
+    <button id="btnSelfTest" class="small">Self-test</button>
+    <button id="btnIndexHost" class="small">Project index</button>
+    <button id="btnInUseHost" class="small">In-use count</button>
+    <button id="btnForget" class="small">Forget the mirror's memory</button>
+  </div>
+  <div class="dim" style="margin-top:4px">
+    The mirror remembers what it placed in <span class="mono">%LOCALAPPDATA%\PremiereBinSync</span>.
+    Forgetting that costs nothing: on the next scan every item is adopted exactly where it already is.
+  </div>
+</details>
+
+<script src="js/panel.js?v=6"></script>
+<script src="js/ui.js?v=2"></script>
+<script src="js/panel-host.js?v=5"></script>
+</body>
+</html>

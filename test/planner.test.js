@@ -1,0 +1,519 @@
+/*
+ * planner - the decision layer. Every rule in PLAN.md has a test here, including the three that
+ * exist because of mistakes made on a real project:
+ *
+ *   - a file must settle before it is imported         (half-written downloads)
+ *   - a removal needs the whole grace window           (a flaky drive must not delete media)
+ *   - adoption is silent, only MOVES are questions     (never fight the editor)
+ */
+"use strict";
+
+var test = require("node:test");
+var assert = require("node:assert/strict");
+var path = require("path");
+
+var planner = require("../engine/planner");
+var configModule = require("../engine/config");
+var stateModule = require("../engine/state");
+var fixture = require("./helpers/fixture");
+
+var ROOT = "C:\\fake-ads";
+var OLD = Date.now() - 60000;      /* older than the settle window */
+var NEW = Date.now() - 100;        /* just written */
+
+function cfg() { return configModule.defaults({ watchedRoot: ROOT, settleMs: 3000 }); }
+function snap(files) { return fixture.snapshotOf(ROOT, files); }
+function f(size, mtimeMs) { return { size: size, mtimeMs: mtimeMs }; }
+function run(o) {
+    return planner.plan({
+        snapshot: o.snapshot,
+        previous: o.previous === undefined ? null : o.previous,
+        project: o.project || { items: [], bins: [] },
+        state: o.state || stateModule.emptyState(ROOT),
+        config: cfg(),
+        now: Date.now()
+    });
+}
+function types(result) { return result.actions.map(function (a) { return a.type; }); }
+
+/*
+ * Every removal test needs one file that is still on disk somewhere else.
+ *
+ * An empty snapshot while the mirror holds recorded files is DELIBERATELY read as "the drive is not
+ * mounted" and suppresses every removal - so without a live file these tests would be testing that
+ * guard instead of the removal rule. The live file sits in its own folder so it cannot accidentally
+ * keep a bin alive in the bin-removal tests.
+ */
+var LIVE_REL = "statics/keep.png";
+function withLiveFile(state) {
+    state.files[LIVE_REL] = { size: 10, mtimeMs: OLD, binPath: "statics", nodeId: "keep" };
+    return state;
+}
+function snapWithLiveFile() { return snap({ "statics/keep.png": f(10, OLD) }); }
+function liveItem() {
+    return { nodeId: "keep", binPath: "statics", mediaPath: path.join(ROOT, LIVE_REL) };
+}
+
+/* A file that has been missing for long enough that the removal grace window is satisfied.
+   The window is scans AND wall-clock time, so both have to be faked deliberately here. */
+function markAbsent(state, rel, options) {
+    var opts = options || {};
+    state.absent[rel] = {
+        sinceMs: Date.now() - (opts.ms === undefined ? 120000 : opts.ms),
+        scans: opts.scans === undefined ? 20 : opts.scans
+    };
+    return state;
+}
+
+test("a settled new file becomes ensureBin + import, parents before children", function () {
+    var result = run({ snapshot: snap({ "projects/A/clips/y.mp4": f(10, OLD) }) });
+
+    assert.deepEqual(types(result), ["ensureBin", "ensureBin", "ensureBin", "import"]);
+    assert.deepEqual(result.actions.slice(0, 3).map(function (a) { return a.binPath; }),
+                     ["projects", "projects/A", "projects/A/clips"]);
+    assert.equal(result.actions[3].binPath, "projects/A/clips");
+    assert.equal(result.actions[3].mediaPath, path.join(ROOT, "projects/A/clips/y.mp4"));
+    assert.equal(result.stats.imports, 1);
+    assert.equal(result.stats.binsToCreate, 3);
+});
+
+test("a loose file at the root lands in the root bin", function () {
+    var result = run({ snapshot: snap({ "loose.mp4": f(10, OLD) }) });
+    assert.deepEqual(types(result), ["ensureBin", "import"]);
+    assert.equal(result.actions[1].binPath, "ads");
+});
+
+test("a file first seen moments ago is left alone until it settles", function () {
+    var result = run({ snapshot: snap({ "download.mp4": f(10, NEW) }) });
+    assert.deepEqual(types(result), []);
+    assert.equal(result.stats.unsettled, 1);
+    assert.equal(result.stats.settled, 0);
+});
+
+test("a file still changing between two scans is left alone", function () {
+    var result = run({
+        previous: snap({ "download.mp4": f(10, OLD) }),
+        snapshot: snap({ "download.mp4": f(20, NEW) })
+    });
+    assert.deepEqual(types(result), []);
+    assert.equal(result.stats.unsettled, 1);
+});
+
+test("a file stable across two consecutive scans is imported", function () {
+    var result = run({
+        previous: snap({ "b-rolls/clip.mp4": f(10, OLD) }),
+        snapshot: snap({ "b-rolls/clip.mp4": f(10, OLD) })
+    });
+    /* The bin does not exist yet, so it is created first - parents before children, always. */
+    assert.deepEqual(types(result), ["ensureBin", "import"]);
+    assert.equal(result.actions[1].binPath, "b-rolls");
+});
+
+test("an item already in the project is adopted where it is - never re-filed, never a question", function () {
+    var result = run({
+        snapshot: snap({ "b-rolls/x.mp4": f(10, OLD) }),
+        project: {
+            items: [{ nodeId: "n1", name: "x.mp4", binPath: "clips", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+            bins: ["clips"]
+        }
+    });
+    assert.deepEqual(types(result), []);
+    assert.deepEqual(result.conflicts, []);
+    assert.equal(result.observations.length, 1);
+    assert.equal(result.observations[0].binPath, "clips");
+    assert.equal(result.stats.adopts, 1);
+});
+
+test("an item the mirror tracks that MOVED is a question, not a correction", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
+
+    var result = run({
+        snapshot: snap({ "b-rolls/x.mp4": f(10, OLD) }),
+        project: {
+            items: [{ nodeId: "n1", name: "x.mp4", binPath: "SELECTS", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+            bins: ["b-rolls", "SELECTS"]
+        },
+        state: state
+    });
+
+    assert.deepEqual(types(result), []);
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].kind, "moved-in-project");
+    assert.equal(result.conflicts[0].currentBin, "SELECTS");
+    assert.equal(result.conflicts[0].expectedBin, "b-rolls");
+});
+
+/* One recorded file that has vanished from a tree that is otherwise fine. */
+function disappearance(options) {
+    var opts = options || {};
+    var state = withLiveFile(stateModule.emptyState(ROOT));
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1",
+                                     mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
+    if (opts.absence !== false) {
+        state.absent["b-rolls/x.mp4"] = opts.absence || { sinceMs: Date.now() - 120000, scans: 20 };
+    }
+    if (opts.approval) {
+        stateModule.setApproval(state, "b-rolls/x.mp4", opts.approval, planner.sizeTimeKey(10, OLD), "test");
+    }
+    if (opts.failures) { state.failures["b-rolls/x.mp4"] = opts.failures; }
+    if (opts.retry) { state.retryRequested["b-rolls/x.mp4"] = true; }
+    if (opts.binsCreated) { state.binsCreated = opts.binsCreated; }
+
+    return {
+        state: state,
+        snapshot: snapWithLiveFile(),
+        previous: snapWithLiveFile(),
+        project: {
+            items: [liveItem(), { nodeId: "n1", name: "x.mp4", binPath: "b-rolls",
+                                  mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+            bins: ["b-rolls", "projects", "projects/A", "projects/A/clips"]
+        }
+    };
+}
+
+function planDisappearance(options) {
+    var setup = disappearance(options);
+    return run({ previous: setup.previous, snapshot: setup.snapshot, project: setup.project, state: setup.state });
+}
+
+test("a removal waits for the grace window - enough scans AND enough wall-clock time", function () {
+    /* Nothing has recorded the absence yet -> defer. */
+    var first = planDisappearance({ absence: false });
+    assert.deepEqual(types(first), []);
+    assert.equal(first.stats.removalsDeferred, 1);
+
+    /* Missing plenty of times, but only for a few seconds: far too early to believe it. */
+    var tooSoon = planDisappearance({ absence: { sinceMs: Date.now() - 6000, scans: 40 } });
+    assert.deepEqual(types(tooSoon), []);
+    assert.equal(tooSoon.stats.removalsDeferred, 1);
+
+    /* Missing for long enough, but only glimpsed twice: not enough evidence either. */
+    var tooFew = planDisappearance({ absence: { sinceMs: Date.now() - 120000, scans: 2 } });
+    assert.deepEqual(types(tooFew), []);
+    assert.equal(tooFew.stats.removalsDeferred, 1);
+
+    /* Both windows satisfied -> proposed, and it is a question rather than an action. */
+    var ready = planDisappearance();
+    assert.deepEqual(types(ready), ["remove"]);
+    assert.equal(ready.actions[0].nodeId, "n1");
+    assert.equal(ready.actions[0].needsApproval, true, "removals never run unattended");
+    assert.equal(ready.actions[0].fingerprint, planner.sizeTimeKey(10, OLD));
+    assert.equal(ready.stats.removals, 1);
+});
+
+test("an unreadable or empty watched folder suppresses every removal and says why", function () {
+    var project = disappearance().project;
+
+    /* The drive is not mounted: the root cannot even be read. */
+    var held = disappearance();
+    held.state.binsCreated = ["b-rolls"];
+    var unreadable = run({
+        snapshot: { root: ROOT, scannedAt: Date.now(), files: {}, skipped: { folders: 0, files: 0 },
+                    errors: ["watched root unreadable: ENOENT: no such file or directory"] },
+        project: project, state: held.state
+    });
+    assert.deepEqual(types(unreadable), [], "no removals, and no bin deletions either");
+    /* Both recorded files are unreachable here: the vanished one and the live one. */
+    assert.equal(unreadable.stats.removalsBlocked, 2);
+    assert.equal(unreadable.stats.binsToRemove, 0);
+    assert.match(unreadable.warnings.join(" "), /could not be read/);
+
+    /* The root reads fine but looks empty while the mirror holds recorded files: same answer. */
+    var emptied = disappearance();
+    emptied.state.binsCreated = ["b-rolls"];
+    var empty = run({ snapshot: snap({}), project: project, state: emptied.state });
+    assert.deepEqual(types(empty), []);
+    assert.equal(empty.stats.removalsBlocked, 2);
+    assert.equal(empty.stats.binsToRemove, 0);
+    assert.match(empty.warnings.join(" "), /is the drive mounted/);
+});
+
+/* ---------- approvals: a question you already answered is not asked again ---------- */
+
+test("a denied removal is remembered, not re-asked every cycle", function () {
+    var denied = planDisappearance({ approval: "deny" });
+    assert.deepEqual(types(denied), []);
+    assert.equal(denied.stats.suppressed, 1);
+
+    var approved = planDisappearance({ approval: "approve" });
+    assert.deepEqual(types(approved), ["remove"], "an approved removal needs no further asking");
+    assert.equal(approved.actions[0].needsApproval, false);
+    assert.equal(approved.actions[0].force, false);
+
+    var forced = planDisappearance({ approval: "force" });
+    assert.equal(forced.actions[0].force, true, "only 'Remove anyway' sets force");
+});
+
+test("a decision about one file does not carry over to a different file at the same path", function () {
+    var setup = disappearance({ approval: "deny" });
+    setup.state.files["b-rolls/x.mp4"] = { size: 999, mtimeMs: OLD + 5000, binPath: "b-rolls", nodeId: "n1" };
+
+    var result = run({ previous: setup.previous, snapshot: setup.snapshot, project: setup.project, state: setup.state });
+    assert.deepEqual(types(result), ["remove"], "a different file deserves a fresh question");
+    assert.equal(result.actions[0].needsApproval, true);
+});
+
+test("a rename is a question, and saying no falls back to a plain import", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/old.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1",
+                                        mediaPath: path.join(ROOT, "b-rolls/old.mp4") };
+    var project = {
+        items: [{ nodeId: "n1", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/old.mp4") }],
+        bins: ["b-rolls"]
+    };
+    var input = {
+        previous: snap({ "b-rolls/old.mp4": f(10, OLD) }),
+        snapshot: snap({ "b-rolls/new.mp4": f(10, OLD) }),
+        project: project,
+        state: state
+    };
+
+    var question = run(input);
+    assert.deepEqual(types(question), ["changePath"]);
+    assert.equal(question.actions[0].needsApproval, true, "a re-point is never automatic");
+
+    stateModule.setApproval(state, "b-rolls/new.mp4", "deny", planner.sizeTimeKey(10, OLD), "test");
+    var denied = run(input);
+    assert.deepEqual(types(denied), ["import"], "the file still has to reach the project somehow");
+});
+
+test("a replaced file is refreshed in place, not re-imported", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
+    var now = Date.now() - 5000;
+
+    var result = run({
+        previous: snap({ "b-rolls/x.mp4": f(20, now) }),
+        snapshot: snap({ "b-rolls/x.mp4": f(20, now) }),
+        project: {
+            items: [{ nodeId: "n1", name: "x.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+            bins: ["b-rolls"]
+        },
+        state: state
+    });
+
+    assert.deepEqual(types(result), ["refresh"]);
+    assert.equal(result.actions[0].nodeId, "n1");
+    assert.equal(result.actions[0].update.size, 20);
+    assert.equal(result.stats.refreshes, 1);
+});
+
+test("a bin the mirror created is removed once its folder is gone - after removals, deepest first", function () {
+    var state = withLiveFile(stateModule.emptyState(ROOT));
+    state.binsCreated = ["b-rolls", "projects/A/clips"];
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
+    markAbsent(state, "b-rolls/x.mp4");
+    var project = {
+        items: [liveItem(), { nodeId: "n1", name: "x.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+        bins: ["b-rolls", "projects", "projects/A", "projects/A/clips"]
+    };
+
+    var result = run({ previous: snapWithLiveFile(), snapshot: snapWithLiveFile(), project: project, state: state });
+
+    assert.deepEqual(types(result), ["remove", "removeBin", "removeBin"]);
+    assert.deepEqual(result.actions.slice(1).map(function (a) { return a.binPath; }),
+                     ["projects/A/clips", "b-rolls"]);
+    assert.equal(result.stats.binsToRemove, 2);
+});
+
+test("an item you deleted in the project is a question, not a silent re-import", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
+
+    var result = run({
+        snapshot: snap({ "b-rolls/x.mp4": f(10, OLD) }),
+        project: { items: [], bins: ["b-rolls"] },
+        state: state
+    });
+
+    assert.deepEqual(types(result), []);
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].kind, "removed-in-project");
+});
+
+test("pathless items (captions, subtitle presets, sequences) and foreign media are invisible", function () {
+    var result = run({
+        snapshot: snap({}),
+        project: {
+            items: [
+                { nodeId: "cap1", name: "tiktok", binPath: "clips", mediaPath: "" },
+                { nodeId: "seq1", name: "B2A4_26", binPath: "sequences", mediaPath: "" },
+                { nodeId: "n2", name: "elsewhere.mp4", binPath: "other", mediaPath: "D:\\elsewhere\\x.mp4" }
+            ],
+            bins: ["clips", "sequences", "other"]
+        }
+    });
+    assert.deepEqual(types(result), []);
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(result.observations, []);
+});
+
+test("a bin that already exists in the project is not re-created", function () {
+    var result = run({
+        snapshot: snap({ "b-rolls/x.mp4": f(10, OLD) }),
+        project: { items: [], bins: ["b-rolls"] }
+    });
+    assert.deepEqual(types(result), ["import"]);
+    assert.equal(result.stats.binsToCreate, 0);
+});
+
+test("the plan is deterministic: same input, same order", function () {
+    var input = {
+        snapshot: snap({ "b-rolls/b.mp4": f(1, OLD), "b-rolls/a.mp4": f(1, OLD), "statics/c.png": f(1, OLD) })
+    };
+    var first = types(run(input)).join(",");
+    var second = types(run(input)).join(",");
+    assert.equal(first, second);
+    assert.deepEqual(run(input).actions.filter(function (a) { return a.type === "import"; })
+        .map(function (a) { return a.rel; }), ["b-rolls/a.mp4", "b-rolls/b.mp4", "statics/c.png"]);
+});
+
+test("a file whose contents contradict its name is never handed to Premiere", function () {
+    /* Exactly the shape the scanner produces for statics/wallet.png: a JPEG wearing a .png name. */
+    var liar = { size: 10, mtimeMs: OLD, format: "jpeg", formatOk: false, expects: "png", suggestExtension: ".jpg" };
+
+    var result = run({ snapshot: snap({ "statics/wallet.png": liar }) });
+    assert.deepEqual(types(result), [], "no import is attempted: it could only ever fail");
+    assert.equal(result.stats.mismatched, 1);
+    assert.equal(result.mismatched[0].rel, "statics/wallet.png");
+    assert.equal(result.mismatched[0].detected, "jpeg");
+    assert.equal(result.mismatched[0].suggestExtension, ".jpg");
+
+    /* Once it is in the project - however it got there - there is nothing to complain about. */
+    var present = run({
+        snapshot: snap({ "statics/wallet.png": liar }),
+        project: {
+            items: [{ nodeId: "n1", binPath: "statics", mediaPath: path.join(ROOT, "statics/wallet.png") }],
+            bins: ["statics"]
+        }
+    });
+    assert.equal(present.stats.mismatched, 0);
+    assert.deepEqual(types(present), []);
+});
+
+/* ---------- identity: the bug class that deleted a real project item ---------- */
+
+test("identity comes from the fresh index, never from a stored nodeId", function () {
+    var state = withLiveFile(stateModule.emptyState(ROOT));
+    /* Stored id is from a previous Premiere session (AAA); the project reports ZZZ now. */
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "AAA", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
+    markAbsent(state, "b-rolls/x.mp4");
+    var project = {
+        items: [liveItem(), { nodeId: "ZZZ", name: "x.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({ previous: snapWithLiveFile(), snapshot: snapWithLiveFile(), project: project, state: state });
+    assert.deepEqual(types(result), ["remove"]);
+    assert.equal(result.actions[0].nodeId, "ZZZ", "the removal must target the id the project reports now");
+});
+
+test("a stale stored nodeId can never reach a different item", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/gone.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "AAA", mediaPath: path.join(ROOT, "b-rolls/gone.mp4") };
+    /* The project does know AAA - as a completely different file. */
+    var project = {
+        items: [{ nodeId: "AAA", name: "other.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/other.mp4") }],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({ previous: snap({}), snapshot: snap({}), project: project, state: state });
+    assert.deepEqual(types(result), [], "nothing may be removed: that path is not in the project");
+});
+
+/* ---------- renames ---------- */
+
+test("a rename is re-pointed in place so timeline references survive", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/old.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/old.mp4") };
+    var project = {
+        items: [{ nodeId: "n1", name: "old.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/old.mp4") }],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({
+        previous: snap({ "b-rolls/old.mp4": f(10, OLD) }),
+        snapshot: snap({ "b-rolls/new.mp4": f(10, OLD) }),      /* same size, same mtime: a move */
+        project: project,
+        state: state
+    });
+
+    assert.deepEqual(types(result), ["changePath"]);
+    assert.equal(result.actions[0].nodeId, "n1");
+    assert.equal(result.actions[0].fromRel, "b-rolls/old.mp4");
+    assert.equal(result.actions[0].rel, "b-rolls/new.mp4");
+    assert.equal(result.stats.renames, 1);
+    assert.equal(result.stats.imports, 0);
+    assert.equal(result.stats.removals, 0);
+});
+
+test("an ambiguous rename is no rename: it falls back to import + remove", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.files["b-rolls/a.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/a.mp4") };
+    state.files["b-rolls/b.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n2", mediaPath: path.join(ROOT, "b-rolls/b.mp4") };
+    var project = {
+        items: [
+            { nodeId: "n1", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/a.mp4") },
+            { nodeId: "n2", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/b.mp4") }
+        ],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({
+        previous: snap({ "b-rolls/a.mp4": f(10, OLD), "b-rolls/b.mp4": f(10, OLD) }),
+        snapshot: snap({ "b-rolls/c.mp4": f(10, OLD) }),
+        project: project,
+        state: state
+    });
+
+    assert.equal(result.stats.renames, 0, "two candidates with the same size+mtime is not evidence");
+    assert.ok(result.actions.some(function (a) { return a.type === "import"; }));
+});
+
+/* ---------- backoff: failing work must not hammer the host every three seconds ---------- */
+
+test("a removal that keeps being refused is flagged, not retried forever", function () {
+    var state = withLiveFile(stateModule.emptyState(ROOT));
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
+    state.failures["b-rolls/x.mp4"] = { attempts: 3, lastError: "item is used in a sequence" };
+    markAbsent(state, "b-rolls/x.mp4");
+    var project = {
+        items: [liveItem(), { nodeId: "n1", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({ previous: snapWithLiveFile(), snapshot: snapWithLiveFile(), project: project, state: state });
+    assert.deepEqual(types(result), []);
+    assert.equal(result.flagged.length, 1);
+    assert.equal(result.flagged[0].reason, "removal keeps being refused");
+    assert.equal(result.stats.flagged, 1);
+});
+
+test("a manual retry gets exactly one more attempt", function () {
+    var state = withLiveFile(stateModule.emptyState(ROOT));
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
+    state.failures["b-rolls/x.mp4"] = { attempts: 5, lastError: "item is used in a sequence" };
+    state.retryRequested["b-rolls/x.mp4"] = true;
+    markAbsent(state, "b-rolls/x.mp4");
+    var project = {
+        items: [liveItem(), { nodeId: "n1", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+        bins: ["b-rolls"]
+    };
+
+    var result = run({ previous: snapWithLiveFile(), snapshot: snapWithLiveFile(), project: project, state: state });
+    assert.deepEqual(types(result), ["remove"]);
+    assert.equal(result.flagged.length, 0);
+});
+
+test("an import that keeps failing is flagged; below the threshold it is retried", function () {
+    var state = stateModule.emptyState(ROOT);
+    state.failures["b-rolls/hard.mp4"] = { attempts: 3, lastError: "unsupported codec" };
+    var givenUp = run({ snapshot: snap({ "b-rolls/hard.mp4": f(10, OLD) }), state: state });
+    assert.deepEqual(types(givenUp), []);
+    assert.equal(givenUp.flagged[0].reason, "import keeps failing");
+
+    state.failures["b-rolls/hard.mp4"].attempts = 2;
+    var stillTrying = run({ snapshot: snap({ "b-rolls/hard.mp4": f(10, OLD) }), state: state });
+    assert.deepEqual(types(stillTrying), ["ensureBin", "import"]);
+});

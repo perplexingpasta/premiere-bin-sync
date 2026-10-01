@@ -1,0 +1,115 @@
+# Premiere Bin Sync
+
+A CEP panel that mirrors a folder on disk into Premiere project bins — so media you drop into
+`brands/cupidsgram/ads/` appears in the project without being imported by hand.
+
+**Status: built, and the loop verified in live Premiere; the live project has not been mirrored yet.**
+105 tests pass (`node --test test/*.test.js`). Proven inside Premiere 26.5.1: the platform spike, the
+host layer (bin creation, imports, placement, state, escape self-test), and the timer loop (115
+actions drained over 19 cycles with no dialog, batch size tuning itself, 113/115 imports placed, 0
+conflicts). **Not yet proven there: renames, refreshes, the removal mechanism** - which is why
+nothing destructive runs unattended; removals, renames and bin deletions are questions in the panel.
+The live project is next: [SESSION.md](SESSION.md) is the runbook, Preview first.
+
+Two files in `ads/statics/` are mislabeled (`hoodie.jpg` holds WebP, `wallet.png` holds JPEG); the
+mirror now reports them with the rename instead of letting Premiere fail on them.
+
+Read [PLAN.md](PLAN.md) for the design, the locked decisions, the verified facts and the incident
+log.
+
+## Install
+
+```
+install.cmd
+```
+
+(equivalent: `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`)
+
+What it writes, so nothing is a surprise:
+
+- `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync` — a **junction** pointing at `extension\`
+  in this folder, so edits here are live in Premiere
+- `HKCU\Software\Adobe\CSXS.9 … CSXS.15` → `PlayerDebugMode = "1"` (string) — Adobe's flag that
+  lets unsigned CEP extensions load. Required for any self-built panel. Applied to the whole range
+  because it is unclear which version key 26.5 reads.
+
+Then **restart Premiere** (CEP only scans extensions at launch). The panel appears as
+`Window > Extensions > Bin Sync`.
+
+## The spike (step 1) is done
+
+The probe panel that proved the platform on this machine - four things, all of them now facts rather
+than hopes - is kept at `extension/jsx/spike.jsx` and is **no longer loaded by the host**. The four
+things it proved, and the two documented APIs it disproved, are recorded in PLAN.md under *Spike
+findings*. Nothing in the shipped panel depends on pressing a button in the right order any more.
+
+## Uninstall
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+```
+
+Add `-ClearDebugFlags` to also remove the `PlayerDebugMode` values. The spike's test clip sits at
+`%LOCALAPPDATA%\PremiereBinSync\spike\test-clip.mp4`, and the mirror's memory at
+`%LOCALAPPDATA%\PremiereBinSync\state.json` - both can simply be deleted.
+
+## Using it
+
+1. `Window > Extensions > Bin Sync` (the panel keeps working in Premiere builds this was never
+   tested against, but it refuses to do anything until its own self-tests pass).
+2. Open a project saved **inside** your watched folder. The panel shows
+   `inside the watched folder` when the binding rule is satisfied; otherwise it stays paused and says
+   why.
+3. **Preview only** to see what the mirror would do (read-only). Then **Start mirror**.
+4. Files you drop into the folder appear in the project within a few seconds. New subfolders become
+   nested bins.
+5. Anything destructive - a file deleted on disk, a rename, a bin whose folder is gone - arrives in
+   **Needs you** with a yes/no, and a sentence explaining what it means.
+
+The full walkthrough, including what the numbers mean and what to do when something looks wrong, is
+in [SESSION.md](SESSION.md).
+
+## Layout
+
+```
+extension/             the panel itself (this is what gets junctioned into AppData)
+  CSXS/manifest.xml    bundle id, host range, CEF flags + ScriptPath for the ExtendScript
+  index.html           panel UI
+  js/host.js           Node-side driver: index/apply/save/selfTest, chunking, result parsing
+  js/panel.js          CEP glue: the ExtendScript bridge (two routes), the log
+  js/ui.js             everything on screen: status, approvals, preview, flagged items, conflicts
+  js/panel-host.js     the app: engine + host layer + timer loop + approvals
+  jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
+  jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
+engine/                pure Node, no Premiere: config, paths, protocol, scanner, planner, state,
+                       sniff (contents vs file name), loop
+  dryrun.js            preview the action list for a real folder - writes nothing
+install.ps1 / .cmd     install + verify (and -Uninstall)
+test/                  unit + integration tests, no Premiere and no dependencies
+  helpers/fake-premiere.js   a mock Premiere, so the real .jsx can be executed in Node
+  panel-contract.test.js     the three real panel files, run against that mock and a DOM stub
+PLAN.md                the design
+SESSION.md             the runbook: preview, then the first real run
+```
+
+## Tests and the dry run
+
+```
+node --test test/*.test.js    # 105 tests: paths, protocol, scanner, sniff, planner, state, the
+                              #             loop's budget/trust/save rules, escape parity with the
+                              #             real .jsx, the whole loop through a mock Premiere, and
+                              #             the three real panel files against that mock + a DOM stub
+node engine/dryrun.js         # the action list for the configured folder - writes nothing
+node engine/dryrun.js --json  # machine-readable
+node engine/dryrun.js --root "D:\some\folder" --limit 30
+```
+
+Zero dependencies, no Premiere involved. The tests read the real shipped files and extract the
+functions they exercise, so they cannot drift from the code that runs. `helpers/fake-premiere.js` is
+a mock Premiere that reproduces the quirk that shaped the design (`importFiles` ignores its target
+bin), which lets the real `binsync.jsx` be driven end to end in Node.
+
+`dryrun.js` is the safety valve: it turns a real folder into the exact list of things the mirror
+would do - every bin it would create, every file it would import and where - without touching
+Premiere, writing state, or moving a byte. Run it against a big folder before trusting the panel
+with it.

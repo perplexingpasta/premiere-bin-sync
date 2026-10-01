@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Bin Sync - CEP manifest for Premiere Pro.
+  Shape copied from Adobe's own panel shipped inside Premiere 26.5
+  (CEP/extensions/com.adobe.LABOR.LearningPanel/CSXS/manifest.xml).
+  ScriptPath is the host's own JSX loader, which Adobe's panel also uses; the panel keeps a
+  Node fs read as a second route. CEF command-line flags are required for Node access.
+-->
+<ExtensionManifest Version="7.0"
+                   ExtensionBundleId="com.rishabh.binsync"
+                   ExtensionBundleVersion="0.1.0"
+                   ExtensionBundleName="Bin Sync">
+  <ExtensionList>
+    <Extension Id="com.rishabh.binsync.panel" Version="0.1.0"/>
+  </ExtensionList>
+  <ExecutionEnvironment>
+    <HostList>
+      <Host Name="PPRO" Version="[22,99.9]"/>
+    </HostList>
+    <LocaleList>
+      <Locale Code="All"/>
+    </LocaleList>
+    <RequiredRuntimeList>
+      <RequiredRuntime Name="CSXS" Version="11.0"/>
+    </RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList>
+    <Extension Id="com.rishabh.binsync.panel">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./index.html</MainPath>
+          <ScriptPath>./jsx/binsync.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle>
+          <AutoVisible>true</AutoVisible>
+        </Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Bin Sync</Menu>
+          <Geometry>
+            <Size>
+              <Height>560</Height>
+              <Width>380</Width>
+            </Size>
+            <MinSize>
+              <Height>320</Height>
+              <Width>320</Width>
+            </MinSize>
+            <MaxSize>
+              <Height>2000</Height>
+              <Width>1400</Width>
+            </MaxSize>
+          </Geometry>
+          <Icons/>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

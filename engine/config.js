@@ -1,0 +1,150 @@
+/*
+ * config.js - every rule of the mirror in one place.
+ *
+ * The engine reads nothing else: no hardcoded paths, no hardcoded extensions. If a rule needs to
+ * change, it changes here (or in the JSON the panel passes in), never inside scanner/planner.
+ */
+"use strict";
+
+var path = require("path");
+
+var DEFAULT_WATCHED_ROOT = path.join(
+    "C:", "Users", "rexon", "Creative Strategy", "creative-strategy-workspace",
+    "brands", "cupidsgram", "ads"
+);
+
+/* What the mirror will import. Premiere imports far more than this; this is what an editor's
+   download folder actually holds, and keeping the list tight keeps junk out of the bins.
+
+   Two entries are deliberate: .webp is here because Premiere reads it (and because a WebP file
+   wearing a .jpg name is exactly what broke the first live run), and .svg is NOT here because
+   Premiere cannot import SVG at all - mirroring it would only produce failures. */
+var MEDIA_EXTENSIONS = [
+    ".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mxf", ".wmv",
+    ".wav", ".mp3", ".m4a", ".aac", ".aif", ".aiff", ".flac",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".psd", ".ai"
+];
+
+/* Premiere's own project and preview files: never media, never mirrored. */
+var IGNORED_EXTENSIONS = [".prproj", ".cfa", ".pek", ".prin", ".prv", ".prproj~"];
+
+/* Half-written downloads. The settle rule catches most of them anyway; this catches the rest. */
+var IGNORED_SUFFIXES = [".crdownload", ".part", ".tmp", ".download", ".partial", ".!ut", ".crdownload~"];
+
+/* Folders Premiere itself writes into the watched tree (Auto-Save, Video/Audio Previews).
+   Ignoring these is mandatory, not cosmetic: Premiere rewrites them constantly while you edit,
+   which would otherwise flood the mirror with its own housekeeping files. */
+var IGNORED_FOLDER_PREFIXES = ["adobe "];
+
+function defaultStateDir() {
+    var base = process.env.LOCALAPPDATA || process.env.HOME || process.cwd();
+    return path.join(base, "PremiereBinSync");
+}
+
+function defaults(overrides) {
+    var config = {
+        watchedRoot: DEFAULT_WATCHED_ROOT,
+
+        /* How often the panel scans. Cheap: the tree holds hundreds of files, not millions. */
+        scanIntervalMs: 3000,
+
+        /* A file must look identical in two consecutive scans (or already be this old on the very
+           first sighting) before the mirror will touch it - so half-written downloads are invisible. */
+        settleMs: 3000,
+
+        /* Actions per ExtendScript call. A 280-file import in one call freezes Premiere's UI for
+           minutes, and any dialog inside that window hangs the scripting host outright. */
+        batchSize: 20,
+
+        /* Work that fails this many times is flagged for a human instead of being retried every
+           scan. A removal refused because the item is used in a sequence would otherwise hammer
+           the host forever. */
+        maxAttempts: 3,
+
+        /* What the loop may apply on its own. Only additive work: a bin that should exist, a file
+           that should be imported, a file whose contents were replaced. Anything that can change or
+           remove something the editor already has - a removal, a re-point after a rename - is
+           queued for a human instead. */
+        autoApply: {
+            ensureBin: true,
+            import: true,
+            refresh: true,
+            changePath: false,
+            remove: false,
+            removeBin: false
+        },
+
+        /* How absent a file has to be before the mirror believes it is gone: at least this many
+           consecutive scans AND at least this long. Two scans three seconds apart is not evidence
+           enough for a share drive that has not mounted yet, and the cost of being wrong is a
+           project item removed while the file still exists. */
+        removalGrace: { scans: 5, ms: 60000 },
+
+        /* The loop's work budget. 20 imports measured 1.9-3.1 s of blocked Premiere UI on a real
+           project, so a tick applies at most this many actions and shrinks its own chunk when a
+           chunk turns out to be slow. The project is saved only after this long with no changes. */
+        loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 120000 },
+
+        /* Loose files sitting directly in the watched root have no folder to name a bin after. */
+        rootBinName: "ads",
+
+        mediaExtensions: MEDIA_EXTENSIONS.slice(),
+        ignoredExtensions: IGNORED_EXTENSIONS.slice(),
+        ignoredSuffixes: IGNORED_SUFFIXES.slice(),
+        ignoredFolderPrefixes: IGNORED_FOLDER_PREFIXES.slice(),
+
+        /* Where state.json and the logs live. Outside the extension and outside git. */
+        stateDir: defaultStateDir()
+    };
+
+    if (overrides) {
+        Object.keys(overrides).forEach(function (key) {
+            config[key] = overrides[key];
+        });
+    }
+    return config;
+}
+
+function lower(s) { return String(s).toLowerCase(); }
+
+/* "media"   - allowlisted, will be mirrored
+   "ignored" - Premiere's own working files, partial downloads
+   "other"   - everything else (zip, pdf, exe, md...) - left completely alone */
+function classify(name, config) {
+    var lowerName = lower(name);
+    var ext = path.extname(lowerName);
+
+    if (config.ignoredExtensions.indexOf(ext) !== -1) { return "ignored"; }
+    for (var i = 0; i < config.ignoredSuffixes.length; i++) {
+        if (lowerName.length >= config.ignoredSuffixes[i].length &&
+            lowerName.slice(-config.ignoredSuffixes[i].length) === config.ignoredSuffixes[i]) {
+            return "ignored";
+        }
+    }
+    if (config.mediaExtensions.indexOf(ext) !== -1) { return "media"; }
+    return "other";
+}
+
+function isIgnoredFolder(name, config) {
+    if (!name) { return false; }
+    if (name.charAt(0) === ".") { return true; }              /* .git, .obsidian, .DS_Store-ish */
+    var lowerName = lower(name);
+    for (var i = 0; i < config.ignoredFolderPrefixes.length; i++) {
+        var prefix = config.ignoredFolderPrefixes[i];
+        if (lowerName.length >= prefix.length && lowerName.slice(0, prefix.length) === prefix) {
+            return true;
+        }
+    }
+    return false;
+}
+
+module.exports = {
+    defaults: defaults,
+    classify: classify,
+    isIgnoredFolder: isIgnoredFolder,
+    MEDIA_EXTENSIONS: MEDIA_EXTENSIONS,
+    IGNORED_EXTENSIONS: IGNORED_EXTENSIONS,
+    IGNORED_SUFFIXES: IGNORED_SUFFIXES,
+    IGNORED_FOLDER_PREFIXES: IGNORED_FOLDER_PREFIXES,
+    DEFAULT_WATCHED_ROOT: DEFAULT_WATCHED_ROOT
+};
