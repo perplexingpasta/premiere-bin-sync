@@ -81,6 +81,7 @@ function createLoop(options) {
     var dirtySince = null;              /* when the mirror last changed the open project */
     var lastSaveErrorAt = null;
     var chunkSize = budgetActions;
+    var lastTick = null;                /* the cycle in flight, so Stop can wait for it */
 
     var stats = {
         ticks: 0,
@@ -134,6 +135,77 @@ function createLoop(options) {
         var s = plan.stats;
         return [s.filesOnDisk, s.imports, s.refreshes, s.renames, s.removals, s.removalsDeferred,
                 s.removalsBlocked, s.binsToCreate, s.conflicts, s.flagged, plan.actions.length].join("|");
+    }
+
+    /* Save-when-idle: only after real changes, only after quiet, never allowed to throw. */
+    function saveIfIdle(at) {
+        if (dirtySince === null || (at - dirtySince) < saveIdleMs) { return null; }
+        var changedAt = dirtySince;
+        return Promise.resolve()
+            .then(function () { return steps.saveProject(); })
+            .then(function () {
+                stats.saves++;
+                /* Only clear the flag this save was for: a change that landed while the save was in
+                   flight has a later dirtySince, and clearing it would lose that save for good. */
+                if (dirtySince === changedAt) { dirtySince = null; }
+                lastSaveErrorAt = null;
+                log("Project saved (quiet for " + Math.round(saveIdleMs / 1000) + "s after the last change).", "");
+            }, function (error) {
+                var message = error && error.message ? error.message : String(error);
+                if (at - (lastSaveErrorAt || 0) > saveIdleMs) {
+                    lastSaveErrorAt = at;
+                    log("Could not save the project: " + message, "warn");
+                }
+            });
+    }
+
+    /*
+     * Stopping is the one moment the mirror owes the project a save: it changed something, and the
+     * idle timer that would have saved it never fires again. Two rules keep that honest - only ever
+     * save a change this mirror made, and only to the project it was made in. Without the second
+     * rule, stopping after switching projects would save a project the mirror never touched.
+     */
+    function flushSave() {
+        if (dirtySince === null) { return null; }
+        var changedAt = dirtySince;
+        var changedProject = lastProjectPath;
+
+        return Promise.resolve()
+            .then(function () { return steps.checkBinding(); })
+            .then(function (binding) {
+                var projectPath = binding ? binding.projectPath : null;
+                if (!binding || !binding.ok || projectPath !== changedProject) {
+                    log("The mirror's changes to the project it changed are not saved. Open that project " +
+                        "with the mirror running, or save it by hand.", "warn");
+                    publish();
+                    return null;
+                }
+                return Promise.resolve()
+                    .then(function () { return steps.saveProject(); })
+                    .then(function () {
+                        stats.saves++;
+                        if (dirtySince === changedAt) { dirtySince = null; }
+                        lastSaveErrorAt = null;
+                        log("Saved the project on Stop - it had changes the mirror made.", "");
+                        /* The cycle that made the change already published; without this the panel
+                           would go on saying "unsaved" until something else moved. */
+                        publish();
+                    });
+            })
+            .then(null, function (error) {
+                var message = error && error.message ? error.message : String(error);
+                log("Could not save the project on Stop: " + message + " - press Ctrl+S before closing.", "warn");
+            });
+    }
+
+    /* stop() is synchronous and the panel must not freeze, so the flush is fire-and-forget. */
+    function safeFlush() {
+        try {
+            flushSave();
+        } catch (error) {
+            log("Could not save the project on Stop: " + (error && error.message ? error.message : String(error)) +
+                " - press Ctrl+S before closing.", "warn");
+        }
     }
 
     function tick() {
@@ -276,25 +348,9 @@ function createLoop(options) {
                 });
             })
             .then(function (outcome) {
-                /* Save-when-idle: only after real changes, only after quiet, never allowed to throw. */
-                if (dirtySince !== null && (now() - dirtySince) >= saveIdleMs) {
-                    return Promise.resolve()
-                        .then(function () { return steps.saveProject(); })
-                        .then(function () {
-                            stats.saves++;
-                            dirtySince = null;
-                            lastSaveErrorAt = null;
-                            log("Project saved (quiet for " + Math.round(saveIdleMs / 1000) + "s after the last change).", "");
-                        }, function (error) {
-                            var message = error && error.message ? error.message : String(error);
-                            if (now() - (lastSaveErrorAt || 0) > saveIdleMs) {
-                                lastSaveErrorAt = now();
-                                log("Could not save the project: " + message, "warn");
-                            }
-                        })
-                        .then(function () { return outcome; });
-                }
-                return outcome;
+                var saving = saveIfIdle(now());
+                if (!saving) { return outcome; }
+                return saving.then(function () { return outcome; });
             })
             .then(function (outcome) {
                 stats.cycles++;
@@ -319,7 +375,8 @@ function createLoop(options) {
     function arm(delay) {
         if (!running) { return; }
         timer = setTimer(function () {
-            tick().then(function () { arm(intervalMs); });
+            lastTick = tick();
+            lastTick.then(function () { arm(intervalMs); });
         }, delay);
     }
 
@@ -335,11 +392,13 @@ function createLoop(options) {
         running = false;
         if (timer) { clearTimer(timer); timer = null; }
         log("Mirror stopped.", "");
+        /* A tick may still be in flight, and it can still mark the project dirty: let it settle. */
+        (lastTick || Promise.resolve()).then(safeFlush, safeFlush);
         publish();
     }
 
     /* One manual cycle, whether or not the timer is running. Used by "Scan now" and by tests. */
-    function once() { return tick(); }
+    function once() { lastTick = tick(); return lastTick; }
 
     function setIntervalMs(ms) {
         var next = Math.max(1000, ms || intervalMs);

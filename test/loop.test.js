@@ -57,6 +57,7 @@ function harness(options) {
     var binding = opts.binding || { ok: true, projectPath: "C:\\ads\\p.prproj" };
     var applyMs = opts.applyMs || 0;
     var saveProjectFails = !!opts.saveProjectFails;
+    var saveProjectGate = opts.saveProjectGate || null;
     var indexFailures = opts.indexFailures || 0;
 
     var config = configModule.defaults({
@@ -117,7 +118,9 @@ function harness(options) {
             saveState: function () { calls.saveState++; },
             saveProject: function () {
                 calls.saveProject++;
-                return saveProjectFails ? Promise.reject(new Error("premiere said no")) : Promise.resolve();
+                if (saveProjectFails) { return Promise.reject(new Error("premiere said no")); }
+                if (saveProjectGate) { return saveProjectGate; }        /* held open by the test */
+                return Promise.resolve();
             }
         }
     });
@@ -324,6 +327,102 @@ test("a failing save is reported and retried quietly, not every few seconds", as
     h.clock.advance(60000);
     await h.loop.tick();
     assert.equal(h.logLines(/Could not save/).length, 2, "and repeats the warning once per idle window");
+});
+
+/* ---------- stopping: the last chance to save ---------- */
+
+/* The flush is fired and not awaited, so let the promise chain drain before asserting. */
+function drain() { return new Promise(function (resolve) { setTimeout(resolve, 0); }); }
+
+function deferred() {
+    var box = {};
+    box.promise = new Promise(function (resolve, reject) { box.resolve = resolve; box.reject = reject; });
+    return box;
+}
+
+test("stopping right after a change saves it, instead of leaving the work unsaved", async function () {
+    var h = harness({ plans: [planOf([action("import")])] });
+    h.loop.start();
+    await h.loop.tick();
+    assert.equal(h.loop.getStatus().dirty, true, "the mirror changed the project");
+    assert.equal(h.calls.saveProject, 0, "the idle timer has not expired yet");
+
+    h.loop.stop();
+    await drain();
+
+    assert.equal(h.calls.saveProject, 1, "stopping is the last moment the mirror can save what it did");
+    assert.equal(h.logLines(/Saved the project on Stop/).length, 1);
+    assert.equal(h.loop.getStatus().dirty, false, "and the work is no longer unsaved");
+});
+
+test("stopping with nothing unsaved never touches the project", async function () {
+    var h = harness({ plans: [planOf([])] });
+    h.loop.start();
+    await h.loop.tick();
+    assert.equal(h.loop.getStatus().dirty, false);
+
+    h.loop.stop();
+    await drain();
+
+    assert.equal(h.calls.saveProject, 0, "a project the mirror did not change is not the mirror's to save");
+    assert.equal(h.logLines(/on Stop/).length, 0);
+});
+
+test("stopping after switching projects does not save the wrong one", async function () {
+    var h = harness({ plans: [planOf([action("import")])] });
+    h.loop.start();
+    await h.loop.tick();
+
+    /* The changes belong to the project that was open then; this one has none of them. */
+    h.setBinding({ ok: true, projectPath: "C:\\ads\\other project.prproj" });
+    h.loop.stop();
+    await drain();
+
+    assert.equal(h.calls.saveProject, 0);
+    assert.equal(h.logLines(/not saved/).length, 1, "say so, rather than saving a project with none of our work in it");
+});
+
+test("a save that fails on Stop is reported and the work stays marked unsaved", async function () {
+    var h = harness({ saveProjectFails: true, plans: [planOf([action("import")])] });
+    h.loop.start();
+    await h.loop.tick();
+
+    h.loop.stop();
+    await drain();
+
+    assert.equal(h.calls.saveProject, 1);
+    assert.equal(h.logLines(/Could not save the project on Stop/).length, 1);
+    assert.match(h.logLines(/Could not save the project on Stop/)[0].line, /Ctrl\+S/,
+        "tell the human the one thing that still protects the work");
+    assert.equal(h.loop.getStatus().dirty, true, "still unsaved, so the idle path can still try");
+});
+
+test("a change that lands while Stop is saving is not swallowed", async function () {
+    var gate = deferred();
+    var h = harness({
+        saveProjectGate: gate.promise,
+        plans: [planOf([action("import")]), planOf([action("import", { rel: "second.mp4" })])]
+    });
+    h.loop.start();
+    await h.loop.tick();
+
+    h.loop.stop();
+    await drain();
+    assert.equal(h.calls.saveProject, 1, "the Stop save is in flight and held open");
+
+    /* A second change lands while that save is still running - the case where clearing the flag
+       unconditionally would lose it: the save in flight does not contain this work. */
+    h.clock.advance(5000);
+    await h.loop.tick();
+    gate.resolve();
+    await drain();
+
+    assert.equal(h.loop.getStatus().dirty, true, "the later change is still unsaved work");
+
+    h.clock.advance(121000);
+    await h.loop.tick();
+    assert.equal(h.calls.saveProject, 2, "and the idle path still gets to save it");
+    assert.equal(h.loop.getStatus().dirty, false);
 });
 
 /* ---------- warnings and the timer ---------- */

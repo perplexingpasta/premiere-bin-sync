@@ -237,6 +237,56 @@ test("state: changePath moves the entry to the new path and forgets the old one"
     } finally { cleanup(config); }
 });
 
+test("state: a file that is on disk but cannot import loses its failure record", function () {
+    var config = tmpConfig();
+    try {
+        var state = stateModule.emptyState(config.watchedRoot);
+        state.files["statics/wallet.png"] = { nodeId: "n1", binPath: "statics", size: 10, mtimeMs: 1 };
+        /* The history: this path once failed an import, back when its name still lied. */
+        state.failures["statics/hoodie.jpg"] = { attempts: 3, lastError: "imported but no project item points at that path" };
+        state.retryRequested["statics/hoodie.jpg"] = true;
+
+        var planResult = {
+            observations: [],
+            actions: [],
+            conflicts: [],
+            mismatched: [{ rel: "statics/hoodie.jpg", detected: "webp", expects: "jpeg", suggestExtension: ".webp" }],
+            stats: { mismatched: 1 }
+        };
+        stateModule.applyPlanResult(state, planResult, {}, { files: {} });
+
+        assert.equal(state.failures["statics/hoodie.jpg"], undefined,
+            "the verdict supersedes the history: nothing will ever retry this path as it is named");
+        assert.equal(state.retryRequested["statics/hoodie.jpg"], undefined);
+    } finally { cleanup(config); }
+});
+
+test("state: a re-pointed rename forgets the old path's failures too", function () {
+    var config = tmpConfig();
+    try {
+        var state = stateModule.emptyState(config.watchedRoot);
+        state.files["statics/wallet(1).png"] = { nodeId: "n1", binPath: "statics", size: 10, mtimeMs: 1 };
+        state.failures["statics/wallet(1).png"] = { attempts: 2, lastError: "file locked" };
+        state.retryRequested["statics/wallet(1).png"] = true;
+
+        var planResult = {
+            observations: [],
+            conflicts: [],
+            actions: [{
+                type: "changePath", rel: "statics/wallet.png", nodeId: "n1",
+                mediaPath: "C:\\ads\\statics\\wallet.png",
+                update: { rel: "statics/wallet.png", removeRel: "statics/wallet(1).png", nodeId: "n1", binPath: "statics", mediaPath: "C:\\ads\\statics\\wallet.png" }
+            }],
+            stats: { renames: 1 }
+        };
+        stateModule.applyPlanResult(state, planResult, { 0: { status: "ok", payload: "n1" } }, { files: {} });
+
+        assert.equal(state.files["statics/wallet.png"].binPath, "statics");
+        assert.equal(state.files["statics/wallet(1).png"], undefined, "the old path is gone");
+        assert.equal(state.failures["statics/wallet(1).png"], undefined, "and so is its failure history");
+    } finally { cleanup(config); }
+});
+
 /* ---------- absence: the counter that stands between a flaky drive and a removed item ---------- */
 
 test("state: absence is counted in scans and timed, cleared the moment the file returns", function () {
@@ -248,7 +298,7 @@ test("state: absence is counted in scans and timed, cleared the moment the file 
 
         var keepOnly = { files: { "b-rolls/keep.mp4": { size: 1, mtimeMs: 1 } } };
         stateModule.updateAbsence(state, keepOnly, 1000);
-        assert.deepEqual(state.absent["b-rolls/x.mp4"], { sinceMs: 1000, scans: 1, lastSeenMs: 1000 });
+        assert.deepEqual(state.absent["b-rolls/x.mp4"], { sinceMs: 1000, scans: 1, lastAbsentAt: 1000 });
         assert.equal(state.absent["b-rolls/keep.mp4"], undefined, "a file that is there is not absent");
 
         stateModule.updateAbsence(state, keepOnly, 4000);

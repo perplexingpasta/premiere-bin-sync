@@ -15,6 +15,7 @@
  *   absent[rel]       since when, and for how many consecutive scans, a recorded file has been
  *                     missing from disk. Persisted, so restarting the panel cannot restart - or
  *                     short-circuit - the grace period before a removal is believed.
+ *                     lastAbsentAt is informational: the last scan that confirmed it still missing.
  *   approvals[rel]    your answer to a question the mirror asked (approve / deny / force), together
  *                     with the file identity it was asked about. Without this, a question you already
  *                     answered would be asked again on the very next tick, forever.
@@ -158,6 +159,15 @@ function applyPlanResult(state, planResult, hostResults, snapshot) {
         state.failures[rel] = record;
     }
 
+    /* A file whose contents contradict its name was never handed to Premiere at all, so a record of
+       it failing an import is about a different attempt - and left standing it surfaces later as a
+       file that "gave up", which nothing ever tried. The verdict supersedes the history. */
+    (planResult.mismatched || []).forEach(function (entry) {
+        if (!entry || !entry.rel) { return; }
+        delete state.failures[entry.rel];
+        delete state.retryRequested[entry.rel];
+    });
+
     planResult.observations.forEach(function (observation) {
         remember(observation.rel, observation, observation.size, observation.mtimeMs);
         applied.observations++;
@@ -226,10 +236,13 @@ function applyPlanResult(state, planResult, hostResults, snapshot) {
             return;
         }
         if (action.type === "changePath") {
-            /* The item was re-pointed at the new path: the old path's entry is gone. */
+            /* The item was re-pointed at the new path: the old path's entry is gone, and so is any
+               record of the old path failing - the mirror may have tried it under that name. */
             if (update.removeRel) {
                 delete state.files[update.removeRel];
                 delete state.absent[update.removeRel];
+                delete state.failures[update.removeRel];
+                delete state.retryRequested[update.removeRel];
             }
             delete state.approvals[action.rel];
             remember(action.rel, {
@@ -320,12 +333,14 @@ function updateAbsence(state, snapshot, now) {
         }
         var record = state.absent[rel];
         if (!record) {
-            state.absent[rel] = { sinceMs: at, scans: 1, lastSeenMs: at };
+            state.absent[rel] = { sinceMs: at, scans: 1, lastAbsentAt: at };
             changed++;
             return;
         }
         record.scans = (record.scans || 0) + 1;
-        record.lastSeenMs = at;
+        record.lastAbsentAt = at;
+        /* The old name meant the opposite of what it held; drop it rather than carry both. */
+        delete record.lastSeenMs;
         changed++;
     });
 

@@ -3,16 +3,17 @@
 A CEP panel that mirrors a folder on disk into Premiere project bins — so media you drop into
 `brands/cupidsgram/ads/` appears in the project without being imported by hand.
 
-**Status: built, and the loop verified in live Premiere; the live project has not been mirrored yet.**
-105 tests pass (`node --test test/*.test.js`). Proven inside Premiere 26.5.1: the platform spike, the
-host layer (bin creation, imports, placement, state, escape self-test), and the timer loop (115
-actions drained over 19 cycles with no dialog, batch size tuning itself, 113/115 imports placed, 0
-conflicts). **Not yet proven there: renames, refreshes, the removal mechanism** - which is why
-nothing destructive runs unattended; removals, renames and bin deletions are questions in the panel.
-The live project is next: [SESSION.md](SESSION.md) is the runbook, Preview first.
+**Status: built, and running the real folder into the real project.** 112 tests pass
+(`node --test test/*.test.js`). The first full run mirrored `B2A4_26.prproj` on 01-10-2026 - 195
+actions in 2m22s, **268 files on disk = 170 imported + 98 already there**, a bin holding 76 items
+placed by hand left untouched, 25 bins created, 0 conflicts, and the project saved after quiet.
+**Not yet exercised in a real project: renames, refreshes, removals** - which is why those three only
+ever run as questions in the panel, never unattended. [SESSION.md](SESSION.md) is the runbook:
+Preview first for any project the mirror has not seen.
 
-Two files in `ads/statics/` are mislabeled (`hoodie.jpg` holds WebP, `wallet.png` holds JPEG); the
-mirror now reports them with the rename instead of letting Premiere fail on them.
+Two files in `ads/statics/` were renamed on that first run (`hoodie.jpg` held WebP bytes,
+`wallet.png` held JPEG bytes); the mirror now detects that class of file and reports the rename
+instead of letting Premiere fail on it silently.
 
 Read [PLAN.md](PLAN.md) for the design, the locked decisions, the verified facts and the incident
 log.
@@ -95,9 +96,9 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 105 tests: paths, protocol, scanner, sniff, planner, state, the
-                              #             loop's budget/trust/save rules, escape parity with the
-                              #             real .jsx, the whole loop through a mock Premiere, and
+node --test test/*.test.js    # 112 tests: paths, protocol, scanner, sniff, planner, state, the
+                              #             loop's budget/trust/save/stop rules, escape parity with
+                              #             the real .jsx, the whole loop through a mock Premiere, and
                               #             the three real panel files against that mock + a DOM stub
 node engine/dryrun.js         # the action list for the configured folder - writes nothing
 node engine/dryrun.js --json  # machine-readable

@@ -28,7 +28,7 @@ ads/  ──scan every 3s──►  Node engine (inside the panel)  ──►  E
 | Library scope | the whole `ads/` library mirrors into whichever project is open (shared folders + every project's `clips`/`exports`) |
 | Deletions | enabled, but **never** for items used in a sequence |
 | Placement conflicts | per-item, non-blocking: item queues up, you pick Keep here / Re-file |
-| Saving | auto-save ~2 min after the last mirror-applied change |
+| Saving | auto-save ~2 min after the last mirror-applied change, and one save on Stop if that never came |
 | First run | build the full mirror (~280 files, 2.6 GB) |
 | Project binding | only when the active project's **file path is inside `ads/`** |
 | Source location | `tools/premiere-bin-sync/`, junctioned into AppData |
@@ -247,16 +247,21 @@ real run is checked before anything is applied.
    placed, 0 conflicts, the mirror's memory written with a `projectKey`, and the stop path clean. The
    last 2 were the mislabeled files below - the host refused to report success for an item that never
    appeared, which is exactly what stops the state file from lying.
-5. **First real run - done in the throwaway project 01-10-2026.** The live `B2A4_26` project is the
-   next one, after a read-only Preview. Two files need renaming first (see below), so they are
-   excluded from every plan until they are fixed.
+5. **The live project, 01-10-2026 - the run this was built for.** `B2A4_26.prproj` previewed at
+   268 files on disk · 195 automatic · 170 imports · 25 bins to create · 98 already in the project ·
+   0 waiting · 0 conflicts, then ran in 2m22s: 195 actions, batches tuning themselves again, the save
+   firing 2m05s after the last change. **268 = 170 imported + 98 adopted, exactly.** The two rows that
+   matter: `b-rolls` already held 76 items placed by hand and the mirror added only the 6 missing from
+   it, and `projects/B2A4C1…/clips` was left completely alone (0 added, 16 adopted). Nothing was moved,
+   nothing was renamed, nothing was deleted, and the run needed no questions.
 6. Verification pass + README.
 
 **Incident: two mislabeled files, found by the first live run.** `statics/hoodie.jpg` contains WebP
 bytes and `statics/wallet.png` contains JPEG bytes. Premiere's importer is chosen by extension, so
 both imports produced nothing while `importFiles` still returned success. `engine/sniff.js` now
-refuses to hand such a file to Premiere at all and reports the rename instead. Rename them to
-`statics/hoodie.webp` and `statics/wallet.jpg` and they will be mirrored on the next scan.
+refuses to hand such a file to Premiere at all and reports the rename instead. Both were renamed on
+01-10-2026 and imported on the next scan, which is how the check earned its keep: the plan went from
+268 imports to 266 until they were fixed.
 
 **Not a prerequisite for the first run: a sandbox self-test of the removal path.** The mirror's own
 scratch bin (`__binsync_trash`) sits *inside* the project, so a removal that fails leaves the item
@@ -276,14 +281,31 @@ sandbox would only be worth building to make removals stop asking.
 | Root sanity | If the watched folder is unreadable, or reads as empty while the mirror holds recorded files, every removal AND bin deletion is suppressed and said out loud. |
 | Binding rule re-checked every cycle | Switch projects and the mirror goes quiet and drops its plan; an unsaved project has no path, so it can never be "inside" the watched folder. |
 | State written immediately, project saved when idle | The state file is one small atomic write and it is the mirror's memory; `project.save()` waits until the mirror has been quiet for 2 minutes, so a run of imports produces one save instead of one per batch. |
+| Stop flushes a pending save | Stopping is the last chance to save work the mirror did: the idle timer never fires again. It saves only a change this mirror made, and only to the project it made it in - re-reading the binding first, because a project switch between the change and the Stop would otherwise save a project the mirror never touched. If a change lands while that save is running, the flag is only cleared if it is still the same change, or the later change would be marked saved without being saved. **Tested, not yet watched in Premiere.** |
 | In-use refusal becomes a stronger question | An approved removal that Premiere refuses because the item sits on a timeline comes back as "Remove anyway", with what that costs, rather than being retried three times and given up on. |
 
-## Verification checklist (once built)
+## Verification checklist
 
-drop file → appears · new folder → new bin · rename → follows · delete unused → gone ·
-delete used → flagged, not gone · `.zip` / `.prproj` / Adobe folder → ignored · wrong project open
-→ refuses · restart Premiere → zero duplicates · rename a mirrored clip in the panel → conflict
-queue, not a fight.
+Tick only what has actually been watched happening in Premiere on the real folder.
+
+| Check | State |
+|---|---|
+| drop file → appears | **done** - 170 files into `B2A4_26` on 01-10-2026 |
+| new folder → new bin | **done** - 25 bins created in that run, nesting preserved |
+| files you placed by hand → adopted, not duplicated | **done** - 98 adopted; `b-rolls` kept all 76 of its hand-placed items and gained only the 6 that were missing |
+| wrong project open → refuses | **done** - binding rule re-checked every cycle, the panel says `paused` |
+| `.zip` / `.prproj` / Adobe folder / partial download → ignored | **done** - 9 files and 7 folders skipped, updated live as files appeared |
+| restart Premiere → zero duplicates | **done** - several restarts across both runs, always identifies by media path |
+| opening a second project → memory starts fresh, no phantom conflicts | **done** - the switch from the throwaway project to `B2A4_26` adopted 98 items instead of reporting them |
+| rename → follows | **not yet** - the one attempt was re-pointed by Premiere itself first (see SESSION.md) |
+| delete unused → gone | **not yet** |
+| delete used → flagged, not gone | **not yet** |
+| replaced contents → re-linked in place | **not yet** |
+| Stop inside the quiet window → saved on the spot | **tests only, not yet watched in Premiere** |
+| rename a mirrored clip in the panel → conflict queue, not a fight | **not yet** |
+
+The last five are all questions under **Needs you** when they happen, never unattended work - each
+one is its own live test, and nothing is lost whichever way each is answered.
 
 ## Risks
 
