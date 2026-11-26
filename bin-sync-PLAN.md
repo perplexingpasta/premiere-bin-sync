@@ -16,18 +16,23 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 |---|---|---|---|
 | 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
 | 2. Self-contained + copy install | **done** except two user-run checks | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). Dev junction restored afterwards. Open: (a) restart Premiere once on the `-Dev` junction and confirm the panel opens; (b) friend's PC with `dist\bin-sync-0.2.0.zip` (does not block step 3). |
-| 3. Sidecar, memory, migration | **next** | | |
-| 4–9 | not started | | |
+| 3. Sidecar, memory, migration | **code done**, Premiere checks open | (this step's commit) | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Open: the three "In Premiere" checks of step 3, then delete `_binsync-test`. |
+| 4. Multi-folder engine | **next**, after the step 3 Premiere checks | | |
+| 5–9 | not started | | |
 
 **State of this PC at hand-over:**
 - Branch `bin-sync-v2` in the workspace repo, 4 commits (steps 1-2 + the plan), not pushed. `.obsidian/workspace.json` and
   `TODO.md` are the user's unrelated changes: never stage them.
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
   Premiere restart (or panel reload).
-- `%LOCALAPPDATA%\PremiereBinSync\state.json` currently belongs to the throwaway project
-  `ads\_binsync-test\binsync-test.prproj` (360 files). That project and its folder are **kept** as the
-  test bench for step 3; delete `_binsync-test` after step 3.
-- Tests: `node --test test/*.test.js` from `TOOL\` → **115 pass**. If the suite ever hangs, run it with
+- `%LOCALAPPDATA%\PremiereBinSync\state.json` (v1, 360 files of the throwaway project) is renamed to
+  `state.v1-retired.json` the first time the step-3 panel opens. Memory now lives in
+  `PremiereBinSync\projects\<key>.json`, the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`.
+  The throwaway project `ads\_binsync-test\binsync-test.prproj` is **kept** until the step 3
+  Premiere checks pass; then delete `_binsync-test`.
+- Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
+  open (D20). Start is still manual until step 6.
+- Tests: `node --test test/*.test.js` from `TOOL\` → **143 pass**. If the suite ever hangs, run it with
   `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
 - Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
   open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,

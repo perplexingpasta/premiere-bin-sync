@@ -26,7 +26,7 @@ function copyExtension() {
 test("a plain copy of the extension folder carries its whole engine", function () {
     var copy = copyExtension();
     try {
-        ["protocol", "paths", "scanner", "planner", "loop", "state", "config", "sniff"].forEach(function (name) {
+        ["protocol", "paths", "scanner", "planner", "loop", "memory", "watchconfig", "config", "sniff"].forEach(function (name) {
             var file = path.join(copy.dir, "engine", name + ".js");
             assert.ok(fs.existsSync(file), "engine/" + name + ".js is inside the extension");
             assert.ok(require(file), "and loads from the copy");

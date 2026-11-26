@@ -130,7 +130,7 @@
             var binding = view.binding || {};
             var parts = [];
             parts.push(binding.project ? "project: " + binding.project : "project: —");
-            if (binding.ok) { parts.push("inside the watched folder"); }
+            if (binding.ok) { parts.push(binding.folderLabel ? "watching " + binding.folderLabel : "watching"); }
             else if (binding.reason) { parts.push(binding.reason); }
             els.project.textContent = parts.join(" · ");
             els.project.className = binding.ok ? "dim" : "dim";

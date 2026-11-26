@@ -127,6 +127,44 @@ function decodeResults(text) {
         .map(decodeResultLine);
 }
 
+/*
+ * The project index, exactly as $._BSN_.index() sends it:
+ *   item \t nodeId \t mediaPath \t binComponent \t binComponent ...
+ *   bin  \t binComponent \t binComponent ...
+ * The panel parses it (host.index) and can write it back to disk unchanged (Export index), so the
+ * dry run previews against the very index the panel would have planned with.
+ */
+function parseIndex(text) {
+    var items = [];
+    var bins = [];
+    String(text || "").split(LINE).forEach(function (line) {
+        if (!line) { return; }
+        var fields = line.replace(/\r$/, "").split(SEPARATOR);
+        if (fields[0] === "bin") {
+            bins.push(parseBinPath(fields.slice(1)));
+        } else if (fields[0] === "item") {
+            items.push({
+                nodeId: unescapeValue(fields[1]),
+                mediaPath: unescapeValue(fields[2]),
+                binPath: parseBinPath(fields.slice(3))
+            });
+        }
+    });
+    return { items: items, bins: bins };
+}
+
+function encodeIndex(project) {
+    var lines = [];
+    (project.bins || []).forEach(function (binPath) {
+        lines.push(["bin"].concat(binFields(binPath)).join(SEPARATOR));
+    });
+    (project.items || []).forEach(function (item) {
+        lines.push(["item", escapeValue(item.nodeId || ""), escapeValue(item.mediaPath || "")]
+            .concat(binFields(item.binPath)).join(SEPARATOR));
+    });
+    return lines.join(LINE) + (lines.length ? LINE : "");
+}
+
 module.exports = {
     SEPARATOR: SEPARATOR,
     LINE: LINE,
@@ -137,5 +175,7 @@ module.exports = {
     encodeCommand: encodeCommand,
     encodePlan: encodePlan,
     decodeResultLine: decodeResultLine,
-    decodeResults: decodeResults
+    decodeResults: decodeResults,
+    parseIndex: parseIndex,
+    encodeIndex: encodeIndex
 };

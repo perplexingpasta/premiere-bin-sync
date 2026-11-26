@@ -14,9 +14,9 @@
  *      bin deletions go to the panel's approval list and wait for a human. The dangerous
  *      ExtendScript paths have never run in a real project, so nothing dangerous runs unattended.
  *   4. THE BINDING RULE every cycle, not once at startup: the mirror only runs when the open
- *      project's file lives inside the watched folder. Switch to another project and it goes quiet
+ *      project has a watch folder in its sidecar. Switch to another project and it goes quiet
  *      (and drops its plan, because a plan is only valid for the project it was made against).
- *   5. STATE IS WRITTEN IMMEDIATELY, THE PROJECT ONLY WHEN IDLE. The state file is the mirror's
+ *   5. MEMORY IS WRITTEN IMMEDIATELY, THE PROJECT ONLY WHEN IDLE. The memory file is the mirror's
  *      memory and costs one small write; project.save() is deferred until saveIdleMs after the last
  *      change, so a run of imports produces one save instead of one per batch.
  */
@@ -231,7 +231,7 @@ function createLoop(options) {
                 if (bound !== isBound) {
                     bound = isBound;
                     if (isBound) {
-                        log("Mirror running: the open project is inside the watched folder.", "good");
+                        log("Mirror running: watching " + ((binding && binding.folderLabel) || "the project's watch folder") + ".", "good");
                     } else {
                         log("Mirror paused: " + (binding && binding.reason ? binding.reason : "no project"), "warn");
                     }

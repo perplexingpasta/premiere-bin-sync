@@ -14,7 +14,7 @@ var path = require("path");
 
 var planner = require("../extension/engine/planner");
 var configModule = require("../extension/engine/config");
-var stateModule = require("../extension/engine/state");
+var stateModule = require("../extension/engine/memory");
 var fixture = require("./helpers/fixture");
 
 var ROOT = "C:\\fake-ads";
@@ -29,7 +29,7 @@ function run(o) {
         snapshot: o.snapshot,
         previous: o.previous === undefined ? null : o.previous,
         project: o.project || { items: [], bins: [] },
-        state: o.state || stateModule.emptyState(ROOT),
+        state: o.state || stateModule.emptyFolder(),
         config: cfg(),
         now: Date.now()
     });
@@ -125,7 +125,7 @@ test("an item already in the project is adopted where it is - never re-filed, ne
 });
 
 test("an item the mirror tracks that MOVED is a question, not a correction", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
 
     var result = run({
@@ -147,7 +147,7 @@ test("an item the mirror tracks that MOVED is a question, not a correction", fun
 /* One recorded file that has vanished from a tree that is otherwise fine. */
 function disappearance(options) {
     var opts = options || {};
-    var state = withLiveFile(stateModule.emptyState(ROOT));
+    var state = withLiveFile(stateModule.emptyFolder());
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1",
                                      mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
     if (opts.absence !== false) {
@@ -255,7 +255,7 @@ test("a decision about one file does not carry over to a different file at the s
 });
 
 test("a rename is a question, and saying no falls back to a plain import", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/old.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1",
                                         mediaPath: path.join(ROOT, "b-rolls/old.mp4") };
     var project = {
@@ -279,7 +279,7 @@ test("a rename is a question, and saying no falls back to a plain import", funct
 });
 
 test("a replaced file is refreshed in place, not re-imported", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
     var now = Date.now() - 5000;
 
@@ -300,7 +300,7 @@ test("a replaced file is refreshed in place, not re-imported", function () {
 });
 
 test("a bin the mirror created is removed once its folder is gone - after removals, deepest first", function () {
-    var state = withLiveFile(stateModule.emptyState(ROOT));
+    var state = withLiveFile(stateModule.emptyFolder());
     state.binsCreated = ["b-rolls", "projects/A/clips"];
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
     markAbsent(state, "b-rolls/x.mp4");
@@ -318,7 +318,7 @@ test("a bin the mirror created is removed once its folder is gone - after remova
 });
 
 test("an item you deleted in the project is a question, not a silent re-import", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
 
     var result = run({
@@ -395,7 +395,7 @@ test("a file whose contents contradict its name is never handed to Premiere", fu
 /* ---------- identity: the bug class that deleted a real project item ---------- */
 
 test("identity comes from the fresh index, never from a stored nodeId", function () {
-    var state = withLiveFile(stateModule.emptyState(ROOT));
+    var state = withLiveFile(stateModule.emptyFolder());
     /* Stored id is from a previous Premiere session (AAA); the project reports ZZZ now. */
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "AAA", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
     markAbsent(state, "b-rolls/x.mp4");
@@ -410,7 +410,7 @@ test("identity comes from the fresh index, never from a stored nodeId", function
 });
 
 test("a stale stored nodeId can never reach a different item", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/gone.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "AAA", mediaPath: path.join(ROOT, "b-rolls/gone.mp4") };
     /* The project does know AAA - as a completely different file. */
     var project = {
@@ -425,7 +425,7 @@ test("a stale stored nodeId can never reach a different item", function () {
 /* ---------- renames ---------- */
 
 test("a rename is re-pointed in place so timeline references survive", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/old.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/old.mp4") };
     var project = {
         items: [{ nodeId: "n1", name: "old.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/old.mp4") }],
@@ -449,7 +449,7 @@ test("a rename is re-pointed in place so timeline references survive", function 
 });
 
 test("an ambiguous rename is no rename: it falls back to import + remove", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.files["b-rolls/a.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/a.mp4") };
     state.files["b-rolls/b.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n2", mediaPath: path.join(ROOT, "b-rolls/b.mp4") };
     var project = {
@@ -474,7 +474,7 @@ test("an ambiguous rename is no rename: it falls back to import + remove", funct
 /* ---------- backoff: failing work must not hammer the host every three seconds ---------- */
 
 test("a removal that keeps being refused is flagged, not retried forever", function () {
-    var state = withLiveFile(stateModule.emptyState(ROOT));
+    var state = withLiveFile(stateModule.emptyFolder());
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
     state.failures["b-rolls/x.mp4"] = { attempts: 3, lastError: "item is used in a sequence" };
     markAbsent(state, "b-rolls/x.mp4");
@@ -491,7 +491,7 @@ test("a removal that keeps being refused is flagged, not retried forever", funct
 });
 
 test("a manual retry gets exactly one more attempt", function () {
-    var state = withLiveFile(stateModule.emptyState(ROOT));
+    var state = withLiveFile(stateModule.emptyFolder());
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1", mediaPath: path.join(ROOT, "b-rolls/x.mp4") };
     state.failures["b-rolls/x.mp4"] = { attempts: 5, lastError: "item is used in a sequence" };
     state.retryRequested["b-rolls/x.mp4"] = true;
@@ -507,7 +507,7 @@ test("a manual retry gets exactly one more attempt", function () {
 });
 
 test("an import that keeps failing is flagged; below the threshold it is retried", function () {
-    var state = stateModule.emptyState(ROOT);
+    var state = stateModule.emptyFolder();
     state.failures["b-rolls/hard.mp4"] = { attempts: 3, lastError: "unsupported codec" };
     var givenUp = run({ snapshot: snap({ "b-rolls/hard.mp4": f(10, OLD) }), state: state });
     assert.deepEqual(types(givenUp), []);

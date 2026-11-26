@@ -1,20 +1,22 @@
 /*
  * dryrun.js - turn a real folder into the action list the mirror would execute.
  *
- *   node extension/engine/dryrun.js                                  preview the configured watched root
- *   node extension/engine/dryrun.js --root "D:\\some\\folder"
- *   node extension/engine/dryrun.js --index project-index.tsv        preview against a captured project
- *   node extension/engine/dryrun.js --state path/to/state.json       use a real state file (read-only)
+ *   node extension/engine/dryrun.js --project "D:\\Edits\\MyEdit.prproj"   the exact Preview of a project:
+ *                                    its sidecar (or the one the ads/ migration would create) and its memory
+ *   node extension/engine/dryrun.js --index index-<key>.tsv          against a real project index, as
+ *                                    written by the panel's Export index button
+ *   node extension/engine/dryrun.js --root "D:\\some\\folder"        a plain folder, no memory, v1 layout
+ *   node extension/engine/dryrun.js --state-dir DIR                  where the memory lives (default:
+ *                                    %LOCALAPPDATA%\PremiereBinSync)
+ *   node extension/engine/dryrun.js --legacy-root DIR                the old ads/ folder, for the migration
  *   node extension/engine/dryrun.js --json                           machine-readable output
  *   node extension/engine/dryrun.js --limit 15                       how many actions to print
  *
- * Nothing here touches Premiere and nothing is written: state is read-only, and the project index
- * is whatever you hand it. With no --index it previews a first run into an empty project, which is
- * exactly what the mirror does the first time it runs.
+ * Nothing here touches Premiere and nothing is written: the sidecar, the memory and the index are
+ * all read-only (no migration, no retiring, no moving aside). With no --index it previews a first
+ * run into an empty project, which is exactly what the mirror does the first time it runs.
  *
- * Index file format (tab-separated, same escaping as the wire protocol):
- *   item \t nodeId \t binPath \t mediaPath
- *   bin  \t binPath
+ * Index file format: the wire format of $._BSN_.index() (protocol.parseIndex).
  */
 "use strict";
 
@@ -24,8 +26,10 @@ var path = require("path");
 var configModule = require("./config");
 var scanner = require("./scanner");
 var planner = require("./planner");
-var stateModule = require("./state");
+var memoryModule = require("./memory");
+var watchconfig = require("./watchconfig");
 var protocol = require("./protocol");
+var paths = require("./paths");
 
 function parseArgs(argv) {
     var args = { limit: 12, json: false };
@@ -33,33 +37,47 @@ function parseArgs(argv) {
         var a = argv[i];
         if (a === "--json") { args.json = true; }
         else if (a === "--root") { args.root = argv[++i]; }
+        else if (a === "--project") { args.project = argv[++i]; }
         else if (a === "--index") { args.index = argv[++i]; }
-        else if (a === "--state") { args.state = argv[++i]; }
+        else if (a === "--state-dir") { args.stateDir = argv[++i]; }
+        else if (a === "--legacy-root") { args.legacyRoot = argv[++i]; }
         else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
         else if (a === "--help" || a === "-h") { args.help = true; }
     }
     return args;
 }
 
-/* Minimal index reader: enough to preview against a real project later, no dependencies. */
-function readIndexFile(file, unescape) {
-    var project = { items: [], bins: [] };
-    var text = fs.readFileSync(file, "utf8");
-    text.split(protocol.LINE).forEach(function (line) {
-        if (!line) { return; }
-        var parts = line.split(protocol.SEPARATOR);
-        var kind = parts[0];
-        if (kind === "item") {
-            project.items.push({
-                nodeId: unescape(parts[1]),
-                binPath: unescape(parts[2]),
-                mediaPath: unescape(parts[3])
-            });
-        } else if (kind === "bin") {
-            project.bins.push(unescape(parts[1]));
-        }
-    });
-    return project;
+function readIndexFile(file) {
+    return protocol.parseIndex(fs.readFileSync(file, "utf8"));
+}
+
+/*
+ * Which folder, with which settings and which memory, the panel would mirror for this project.
+ * Mirrors panel-host.js's pickFolder, read-only. Returns { folder, block, sidecar } or { reason }.
+ */
+function resolveProject(projectPath, stateDir, legacyRoot, config) {
+    var read = watchconfig.read(projectPath);
+    var doc = null;
+    var sidecar = read.file;
+    if (read.status === "ok") {
+        doc = read.doc;
+    } else if (read.status === "missing" && watchconfig.migrationApplies(projectPath, legacyRoot).applies) {
+        doc = watchconfig.migrationDoc(legacyRoot);
+        sidecar = "would be created by the migration";
+    } else if (read.status === "missing") {
+        return { reason: "this project has no watch folders yet" };
+    } else {
+        return { reason: "its watch-folder file cannot be used: " + (read.notes.join("; ") || read.status) };
+    }
+
+    var running = watchconfig.resolve(doc, path.dirname(projectPath), config).filter(function (r) { return !r.paused; });
+    if (!running.length) { return { reason: "this project has no watch folders yet (or all are paused)" }; }
+    if (running.length > 1) { return { reason: running.length + " watch folders are enabled, and this build mirrors one" }; }
+
+    var chosen = running[0];
+    var loaded = memoryModule.load(stateDir, projectPath, { readOnly: true });
+    var block = loaded.memory.folders[chosen.id] || memoryModule.emptyFolder();
+    return { folder: chosen, block: block, sidecar: sidecar, notes: loaded.notes };
 }
 
 function describeAction(action) {
@@ -86,29 +104,47 @@ function describeAction(action) {
 async function main() {
     var args = parseArgs(process.argv);
     if (args.help) {
-        console.log("usage: node extension/engine/dryrun.js [--root PATH] [--index FILE] [--state FILE] [--json] [--limit N]");
+        console.log("usage: node extension/engine/dryrun.js [--project PRPROJ | --root PATH] [--index FILE] " +
+                    "[--state-dir DIR] [--legacy-root DIR] [--json] [--limit N]");
         return 0;
     }
 
-    var config = configModule.defaults(args.root ? { watchedRoot: args.root } : {});
+    var base = configModule.defaults(args.stateDir ? { stateDir: args.stateDir } : {});
+    var config = base;
+    var block = memoryModule.emptyFolder();
+    var context = { sidecar: null, folderId: null };
+
+    if (args.project) {
+        var picked = resolveProject(path.resolve(args.project), base.stateDir,
+                                    args.legacyRoot || configModule.DEFAULT_WATCHED_ROOT, base);
+        if (!picked.folder) {
+            if (args.json) { console.log(JSON.stringify({ project: args.project, reason: picked.reason }, null, 2)); }
+            else { console.log("\nNot mirroring " + args.project + ": " + picked.reason + "\n"); }
+            return 0;
+        }
+        config = configModule.defaults({
+            stateDir: base.stateDir,
+            watchedRoot: picked.folder.root,
+            rootBinName: picked.folder.folder.looseFilesBin,
+            mediaExtensions: picked.folder.rules.mediaExtensions || base.mediaExtensions
+        });
+        block = picked.block;
+        context.sidecar = picked.sidecar;
+        context.folderId = picked.folder.id;
+    } else if (args.root) {
+        config = configModule.defaults({ stateDir: base.stateDir, watchedRoot: args.root });
+    }
+
     var snapshot = await scanner.scan(config.watchedRoot, { config: config });
 
     var project = { items: [], bins: [] };
-    if (args.index) { project = readIndexFile(args.index, protocol.unescapeValue); }
-
-    var state;
-    if (args.state) {
-        var loaded = stateModule.load({ stateDir: path.dirname(args.state) });
-        state = loaded.state;
-    } else {
-        state = stateModule.emptyState(config.watchedRoot);
-    }
+    if (args.index) { project = readIndexFile(args.index); }
 
     var result = planner.plan({
         snapshot: snapshot,
         previous: null,
         project: project,
-        state: state,
+        state: block,
         config: config,
         now: Date.now()
     });
@@ -116,6 +152,8 @@ async function main() {
     if (args.json) {
         console.log(JSON.stringify({
             root: config.watchedRoot,
+            sidecar: context.sidecar,
+            folderId: context.folderId,
             stats: result.stats,
             conflicts: result.conflicts,
             actions: result.actions
@@ -125,7 +163,13 @@ async function main() {
 
     var mediaCount = Object.keys(snapshot.files).length;
     console.log("");
-    console.log("watched root     " + config.watchedRoot);
+    if (args.project) {
+        console.log("project          " + args.project);
+        console.log("sidecar          " + context.sidecar);
+        console.log("watch folder     " + context.folderId + "   (memory: " +
+                    Object.keys(block.files).length + " files tracked)");
+    }
+    console.log("watched root     " + paths.toSlashes(config.watchedRoot));
     console.log("media on disk    " + mediaCount + "   (skipped: " + snapshot.skipped.files +
                 " files, " + snapshot.skipped.folders + " folders)");
     console.log("settled          " + result.stats.settled + "   unsettled: " + result.stats.unsettled);
@@ -186,7 +230,11 @@ async function main() {
     return 0;
 }
 
-main().then(function (code) { process.exit(code); }, function (error) {
-    console.error("dry run failed: " + (error && error.stack ? error.stack : error));
-    process.exit(1);
-});
+if (require.main === module) {
+    main().then(function (code) { process.exit(code); }, function (error) {
+        console.error("dry run failed: " + (error && error.stack ? error.stack : error));
+        process.exit(1);
+    });
+}
+
+module.exports = { readIndexFile: readIndexFile, resolveProject: resolveProject };

@@ -17,6 +17,8 @@ var path = require("path");
 
 var fake = require("./helpers/fake-premiere");
 var fixture = require("./helpers/fixture");
+var memory = require("../extension/engine/memory");
+var watchconfig = require("../extension/engine/watchconfig");
 
 var EXTENSION = path.join(__dirname, "..", "extension");
 var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js"];
@@ -27,7 +29,7 @@ var IDS = [
     "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
     "conflictsCard", "conflicts", "conflictsCount",
     "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
-    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget"
+    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex"
 ];
 
 function makeDom() {
@@ -107,6 +109,9 @@ function boot(options) {
     var opts = options || {};
     var root = fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
     var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
+    /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
+       a project anywhere at the temp tree. */
+    if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
     /* Items already in the project before the panel opens, given by their path under the root:
        the adoption cases. */
     var items = (opts.items || []).map(function (spec) {
@@ -123,10 +128,11 @@ function boot(options) {
 
     var windowStub = {
         __adobe_cep__: makeCep(context, extensionDir),
-        /* The mirror is pointed at the temp tree and a temp state directory: a test must never read
-           or write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync\state.json. */
+        /* The temp tree stands in for ads/ (so a project saved inside it is migrated, exactly like a
+           real one in ads/), and the memory goes to a temp directory: a test must never read or
+           write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync. */
         __binsyncConfig: {
-            watchedRoot: root,
+            legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
             stateDir: stateDir,
             scanIntervalMs: 200,
             settleMs: 0,
@@ -157,7 +163,8 @@ function boot(options) {
     return {
         root: root, context: context, dom: dom, window: windowStub, timers: timers,
         byId: dom.byId,
-        stateFile: path.join(stateDir, "state.json"),
+        stateDir: stateDir,
+        projectPath: projectPath,
         stop: function () {
             fixture.remove(root);
             try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
@@ -205,16 +212,20 @@ test("index.html and the panel scripts agree about what exists", function () {
     });
 });
 
-test("opening another project mirrors the folder into it too, instead of reporting conflicts", async function () {
+test("opening another project mirrors the folder into it too, and each keeps its own memory", async function () {
     var app = boot({ files: { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 } });
     try {
         await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
         app.byId.btnStart.onclick();
-        await waitFor("both files to be imported", function () { return app.context.allClips().length === 2; });
+        await waitFor("both files to be imported and recorded", function () {
+            var recorded = readState(app);
+            return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;
+        });
         app.byId.btnStop.onclick();
 
-        /* Same files, different project, nothing in it - the mirror's records are about project one. */
-        app.context.resetProject(path.join(app.root, "second.prproj"));
+        /* Same files, different project (also inside ads/), nothing in it. */
+        var second = path.join(app.root, "second.prproj");
+        app.context.resetProject(second);
         assert.equal(app.context.allClips().length, 0, "the new project is empty");
 
         await waitFor("the files to arrive in the second project as well", function () {
@@ -224,8 +235,14 @@ test("opening another project mirrors the folder into it too, instead of reporti
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "placed in the right bin again");
         assert.equal(app.byId.conflictsCard.hidden, true,
             "no 'on disk but not in the project' noise: " + app.byId.conflicts.text());
-        assert.ok(app.byId.log.text().indexOf("A different project is open") >= 0,
-            "and the panel says why the records started fresh");
+        assert.ok(fs.existsSync(watchconfig.sidecarPath(second)), "the second project got its own sidecar");
+
+        await waitFor("the second project's memory to be written", function () {
+            var recorded = readState(app, second);
+            return recorded && Object.keys(recorded.files).length === 2;
+        });
+        assert.equal(Object.keys(readState(app).files).length, 2, "the first project's memory is untouched");
+        assert.ok(app.byId.log.text().indexOf("start fresh") < 0, "nothing was wiped: " + app.byId.log.text());
     } finally {
         app.stop();
     }
@@ -258,9 +275,19 @@ test("a file whose name lies is reported with the fix, not retried", async funct
     }
 });
 
-function readState(app) {
-    if (!fs.existsSync(app.stateFile)) { return null; }
-    try { return JSON.parse(fs.readFileSync(app.stateFile, "utf8")); } catch (e) { return null; }
+/* The memory of one project as it is on disk (not as the panel holds it). */
+function readMemory(app, projectPath) {
+    var file = memory.memoryPath(app.stateDir, projectPath || app.projectPath);
+    if (!fs.existsSync(file)) { return null; }
+    try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return null; }
+}
+
+/* This build mirrors one folder per project: its block is the whole story. */
+function readState(app, projectPath) {
+    var recorded = readMemory(app, projectPath);
+    if (!recorded || !recorded.folders) { return null; }
+    var ids = Object.keys(recorded.folders);
+    return ids.length ? recorded.folders[ids[0]] : null;
 }
 
 function lastPreviewLine(app) {
@@ -345,7 +372,7 @@ test("an adopted file that changes on disk is refreshed", async function () {
     }
 });
 
-test("opening a project outside the watched folder leaves the mirror's memory alone", async function () {
+test("opening a project with no watch folders leaves the mirror's memory alone, and says why", async function () {
     var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
     var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-elsewhere-"));
     try {
@@ -357,19 +384,113 @@ test("opening a project outside the watched folder leaves the mirror's memory al
         });
         app.byId.btnStop.onclick();
 
-        app.context.resetProject(path.join(elsewhere, "other.prproj"));
+        var other = path.join(elsewhere, "other.prproj");
+        app.context.resetProject(other);
         app.byId.btnScan.onclick();
-        await waitFor("the panel to notice the project is outside", function () {
-            return app.byId.project.text().indexOf("outside the watched folder") >= 0;
+        await waitFor("the panel to notice the project has no watch folders", function () {
+            return app.byId.project.text().indexOf("no watch folders") >= 0;
         });
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
 
         assert.ok(readState(app).files["b-rolls/clip.mp4"], "the record survives on disk");
-        assert.ok(app.byId.log.text().indexOf("A different project is open") < 0,
-            "and nothing claims the records started fresh: " + app.byId.log.text());
+        assert.ok(/no watch folders/.test(app.byId.log.text()), "the log says why: " + app.byId.log.text());
+        assert.deepEqual(fs.readdirSync(elsewhere), [], "nothing was written next to that project");
+        assert.equal(readMemory(app, other), null, "and no memory was made up for it");
     } finally {
         app.stop();
         try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    }
+});
+
+test("a project inside ads/ gets its sidecar on first sight, and the log says so", async function () {
+    var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        await waitFor("the sidecar to be created", function () {
+            return fs.existsSync(watchconfig.sidecarPath(app.projectPath));
+        });
+        var doc = JSON.parse(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"));
+        assert.equal(doc.folders.length, 1);
+        assert.deepEqual(doc.folders[0].target, { kind: "root" });
+        assert.equal(doc.folders[0].looseFilesBin, "ads");
+        assert.ok(app.byId.log.text().indexOf("Created test.binsync.json from the old ads/ setup") >= 0,
+            app.byId.log.text());
+    } finally {
+        app.stop();
+    }
+});
+
+test("a project anywhere with its own sidecar mirrors the folder it names", async function () {
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-anywhere-"));
+    var app = boot({
+        files: { "b-rolls/clip.mp4": 50, "loose.png": 20 },
+        projectPath: path.join(elsewhere, "Edit.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push({
+                id: "f-123abc", path: root.split(path.sep).join("/"), pathMode: "absolute", enabled: true,
+                target: { kind: "root" }, subfolders: "nest", looseFilesBin: "Loose", label: null,
+                imageSequences: false, allowedExtensions: null, ignoreFolders: [], revision: 1
+            });
+            return doc;
+        }
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnStart.onclick();
+        await waitFor("both files to be imported", function () { return app.context.allClips().length === 2; });
+        app.byId.btnStop.onclick();
+        assert.ok(app.context.itemAt("b-rolls", "clip.mp4"));
+        assert.ok(app.context.itemAt("Loose", "loose.png"), "loose files go to the folder's own loose-files bin");
+        await waitFor("the memory to be keyed by the folder's id", function () {
+            var recorded = readMemory(app);
+            return recorded && recorded.folders["f-123abc"] &&
+                Object.keys(recorded.folders["f-123abc"].files).length === 2;
+        });
+    } finally {
+        app.stop();
+        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    }
+});
+
+test("every log line also lands in the day's panel log file, including the ones before startup", async function () {
+    var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        var d = new Date();
+        function p(n) { return (n < 10 ? "0" : "") + n; }
+        var file = path.join(app.stateDir, "logs",
+            "panel-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + ".log");
+        await waitFor("the log file to hold the startup lines", function () {
+            if (!fs.existsSync(file)) { return false; }
+            var text = fs.readFileSync(file, "utf8");
+            return text.indexOf("Bridge ready") >= 0 && text.indexOf("Escape self-test") >= 0;
+        });
+        var first = fs.readFileSync(file, "utf8").split("\n")[0];
+        assert.match(first, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /, "each line is timestamped: " + first);
+    } finally {
+        app.stop();
+    }
+});
+
+test("Export index writes the project index in the dry run's format", async function () {
+    var app = boot({
+        files: { "b-rolls/clip.mp4": 50 },
+        items: [{ rel: "b-rolls/clip.mp4", binPath: "b-rolls" }]
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnExportIndex.onclick();
+        var file = path.join(app.stateDir, "index-" + memory.projectKey(app.projectPath) + ".tsv");
+        await waitFor("the index file", function () { return fs.existsSync(file); });
+        var project = require("../extension/engine/protocol").parseIndex(fs.readFileSync(file, "utf8"));
+        assert.equal(project.items.length, 1);
+        assert.equal(project.items[0].binPath, "b-rolls");
+        assert.equal(project.items[0].mediaPath, path.join(app.root, "b-rolls", "clip.mp4"));
+        assert.ok(project.bins.indexOf("b-rolls") >= 0);
+    } finally {
+        app.stop();
     }
 });
 
@@ -397,8 +518,8 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
         assert.equal(app.window.__binsyncUi !== undefined, true, "ui.js loaded");
         assert.ok(app.window.__adobe_cep__.loadedJsx >= 1, "the panel loaded the host layer itself");
         assert.equal(app.byId.pill.textContent, "stopped", "it starts out stopped");
-        assert.ok(app.byId.project.textContent.indexOf("inside the watched folder") >= 0,
-            "the binding rule is reported: " + app.byId.project.textContent);
+        assert.ok(app.byId.project.textContent.indexOf("watching " + app.root.split(path.sep).join("/")) >= 0,
+            "the watch folder is reported: " + app.byId.project.textContent);
 
         app.byId.btnStart.onclick();                     /* Start mirror */
 
@@ -434,9 +555,8 @@ test("the panel shows a question, and the button in the list gets the removal do
         fs.unlinkSync(path.join(app.root, "b-rolls", "doomed.mp4"));
         app.byId.btnScan.onclick();
         await waitFor("the absence to be recorded", function () {
-            if (!fs.existsSync(app.stateFile)) { return false; }
-            var recorded = JSON.parse(fs.readFileSync(app.stateFile, "utf8"));
-            return !!(recorded.absent && recorded.absent["b-rolls/doomed.mp4"]);
+            var recorded = readState(app);
+            return !!(recorded && recorded.absent && recorded.absent["b-rolls/doomed.mp4"]);
         });
 
         await waitFor("a question to appear in the approvals list", function () {

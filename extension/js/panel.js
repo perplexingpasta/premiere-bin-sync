@@ -31,13 +31,61 @@
         return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
     }
 
-    function log(line, kind) {
+    /*
+     * The log file: every line the panel shows is also appended to
+     * <logDir>\panel-YYYY-MM-DD.log, so a check done in Premiere leaves evidence that can be read
+     * afterwards. panel-host.js says where (setLogDir) once it knows; lines logged before that are
+     * held and written then, so the startup lines are never missing from the file.
+     */
+    var logDir = null;
+    var heldLines = [];
+    var logFileBroken = false;
+
+    function fileStamp(d) {
+        function p(n) { return (n < 10 ? "0" : "") + n; }
+        return {
+            day: d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()),
+            time: p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds())
+        };
+    }
+
+    function writeToFile(entry) {
+        if (logFileBroken) { return; }
+        try {
+            var nodeFs = require("fs");
+            var nodePath = require("path");
+            var s = fileStamp(entry.at);
+            nodeFs.appendFileSync(nodePath.join(logDir, "panel-" + s.day + ".log"),
+                s.day + " " + s.time + " " + (entry.kind ? "[" + entry.kind + "] " : "") + entry.line + "\n", "utf8");
+        } catch (e) {
+            /* Never let the evidence channel break the panel - say so once, on screen only. */
+            logFileBroken = true;
+            show("Could not write the panel log file in " + logDir + ": " + e.message, "warn");
+        }
+    }
+
+    function setLogDir(dir) {
+        try { require("fs").mkdirSync(dir, { recursive: true }); } catch (e) { /* writeToFile reports it */ }
+        logDir = dir;
+        var held = heldLines;
+        heldLines = [];
+        held.forEach(writeToFile);
+    }
+
+    function show(line, kind) {
         if (!logEl) { return; }
         var div = document.createElement("div");
         div.className = "line" + (kind ? " " + kind : "");
         div.textContent = "[" + stamp() + "] " + line;
         logEl.appendChild(div);
         logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function log(line, kind) {
+        show(line, kind);
+        var entry = { at: new Date(), line: String(line), kind: kind || "" };
+        if (logDir) { writeToFile(entry); }
+        else if (heldLines.length < 1000) { heldLines.push(entry); }
     }
 
     /* Backslashes and quotes must survive the trip into an ExtendScript string literal. */
@@ -156,6 +204,7 @@
     window.__binsync = {
         evalScript: evalScript,
         log: log,
+        setLogDir: setLogDir,
         q: q,
         toFsPath: toFsPath,
         systemPath: systemPath,

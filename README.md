@@ -53,16 +53,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 ```
 
 Add `-ClearDebugFlags` to also remove the `PlayerDebugMode` values. The spike's test clip sits at
-`%LOCALAPPDATA%\PremiereBinSync\spike\test-clip.mp4`, and the mirror's memory at
-`%LOCALAPPDATA%\PremiereBinSync\state.json` - both can simply be deleted.
+`%LOCALAPPDATA%\PremiereBinSync\spike\test-clip.mp4`, the mirror's memory (one file per project) in
+`%LOCALAPPDATA%\PremiereBinSync\projects\`, and the panel's daily log files in
+`%LOCALAPPDATA%\PremiereBinSync\logs\` - all of it can simply be deleted. Each project's watch
+folders live beside it, in `<Project>.binsync.json`.
 
 ## Using it
 
 1. `Window > Extensions > Bin Sync` (the panel keeps working in Premiere builds this was never
    tested against, but it refuses to do anything until its own self-tests pass).
-2. Open a project saved **inside** your watched folder. The panel shows
-   `inside the watched folder` when the binding rule is satisfied; otherwise it stays paused and says
-   why.
+2. Open a project. The mirror runs for it if its `<Project>.binsync.json` (beside the `.prproj`)
+   names a watch folder; the panel then shows `watching <folder>`, and otherwise stays paused and
+   says why. A project saved inside `brands/cupidsgram/ads/` gets that file automatically the first
+   time the panel sees it, set up exactly as before (all of `ads/`, subfolders as top-level bins,
+   loose files in a bin called `ads`). This build mirrors one watch folder per project.
 3. **Preview only** to see what the mirror would do (read-only). Then **Start mirror**.
 4. Files you drop into the folder appear in the project within a few seconds. New subfolders become
    nested bins.
@@ -84,9 +88,10 @@ extension/             the panel itself, engine included (this is what gets copi
   js/panel-host.js     the app: engine + host layer + timer loop + approvals
   jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
   jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
-  engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, state,
-                       sniff (contents vs file name), loop
-    dryrun.js          preview the action list for a real folder - writes nothing
+  engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, sniff
+                       (contents vs file name), loop, memory (one file per project), watchconfig
+                       (the sidecar next to the project, and the ads/ migration)
+    dryrun.js          preview the action list for a real project or folder - writes nothing
 install.ps1 / .cmd     install (copy, or -Dev junction) + verify (and -Uninstall)
 make-package.ps1       build dist/bin-sync-<version>.zip for another PC
 test/                  unit + integration tests, no Premiere and no dependencies
@@ -99,14 +104,20 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 115 tests: paths, protocol, scanner, sniff, planner, state, the
-                              #             loop's budget/trust/save/stop rules, escape parity with
-                              #             the real .jsx, the whole loop through a mock Premiere, and
-                              #             the three real panel files against that mock + a DOM stub
-node extension/engine/dryrun.js         # the action list for the configured folder - writes nothing
-node extension/engine/dryrun.js --json  # machine-readable
-node extension/engine/dryrun.js --root "D:\some\folder" --limit 30
+node --test test/*.test.js    # 143 tests: paths, protocol, scanner, sniff, planner, memory, the
+                              #             sidecar and migration, the dry run, the loop's
+                              #             budget/trust/save/stop rules, escape parity with the real
+                              #             .jsx, the whole loop through a mock Premiere, and the three
+                              #             real panel files against that mock + a DOM stub
+node extension/engine/dryrun.js --project "D:\Edits\MyEdit.prproj"      # exact Preview of a project
+node extension/engine/dryrun.js --project "..." --index "...\index-<key>.tsv"   # against its real index
+node extension/engine/dryrun.js --root "D:\some\folder" --limit 30 --json
 ```
+
+`--index` takes the file the panel's **Export index** button (developer row) writes to
+`%LOCALAPPDATA%\PremiereBinSync\index-<key>.tsv`. With `--project` the dry run reads that project's
+sidecar - or, for a project in `ads/` that has none yet, the one the migration would create - and its
+memory, all read-only.
 
 Zero dependencies, no Premiere involved. The tests read the real shipped files and extract the
 functions they exercise, so they cannot drift from the code that runs. `helpers/fake-premiere.js` is

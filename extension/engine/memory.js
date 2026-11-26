@@ -1,0 +1,425 @@
+/*
+ * memory.js - what the mirror remembers between scans: one file per project, one block per folder.
+ *
+ *   %LOCALAPPDATA%\PremiereBinSync\projects\<key>.json
+ *
+ * <key> is the first 16 hex characters of SHA-1 of the normalized project path. The file also holds
+ * that path in clear text, for humans and as a check: a file whose projectPath is not this project's
+ * is another project's memory (a hash collision), and is moved aside rather than used or overwritten.
+ *
+ * Because every project has its own file, opening a project never costs another project anything.
+ * v1 kept one file for everything and wiped it whenever a different project was opened - that is
+ * the bug this layout exists to make impossible, which is why there is no ensureProject any more.
+ *
+ * Inside, `folders[<watch folder id>]` is a block with the v1 meanings, unchanged:
+ *
+ *   files[rel]        size + mtime as last accepted, the bin the mirror placed (or adopted) it in,
+ *                     and the nodeId as a HINT for display only. Identity for every action comes
+ *                     from the fresh project index, because a nodeId belongs to one Premiere
+ *                     session - reusing a stored one can point at the wrong item.
+ *   binsCreated[]     bins the mirror created itself. Only these may ever be deleted - a bin you
+ *                     made by hand is never touched, only emptied of mirror items that are gone.
+ *   failures[rel]     attempts + last error, so failing work is flagged for a human instead of
+ *                     being retried every three seconds forever.
+ *   retryRequested{}  paths you asked the panel to try again, honoured once.
+ *   absent[rel]       since when, and for how many consecutive scans, a recorded file has been
+ *                     missing from disk. Persisted, so restarting the panel cannot restart - or
+ *                     short-circuit - the grace period before a removal is believed.
+ *   approvals[rel]    your answer to a question the mirror asked (approve / deny / force), together
+ *                     with the file identity it was asked about.
+ *   binAliases, sequences, appliedRevision   reserved for later steps (bin renames, image
+ *                     sequences, re-filing); present so the file format does not change again.
+ *
+ * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
+ *
+ * If a file is lost or corrupt the mirror rebuilds: nothing matches, everything is adopted in place,
+ * and the only cost is one refresh pass. There is no unrecoverable state in this design.
+ * Writes are atomic (temp file + rename) so a crash mid-write cannot leave a half-written file.
+ */
+"use strict";
+
+var fs = require("fs");
+var path = require("path");
+var crypto = require("crypto");
+
+var paths = require("./paths");
+
+var VERSION = 2;
+
+function emptyCounters() {
+    return { cycles: 0, imports: 0, refreshes: 0, renames: 0, removals: 0, failed: 0 };
+}
+
+function emptyFolder() {
+    return {
+        files: {},
+        binsCreated: [],
+        binAliases: {},
+        failures: {},
+        retryRequested: {},
+        absent: {},
+        approvals: {},
+        sequences: {},
+        appliedRevision: 1
+    };
+}
+
+function emptyMemory(projectPath) {
+    return {
+        version: VERSION,
+        projectPath: paths.normalizeForCompare(projectPath || ""),
+        lastStartedAt: 0,
+        updatedAt: Date.now(),
+        folders: {},
+        pending: { unwatch: {}, refile: {} },
+        counters: emptyCounters()
+    };
+}
+
+function projectKey(projectPath) {
+    return crypto.createHash("sha1").update(paths.normalizeForCompare(projectPath || ""), "utf8")
+        .digest("hex").slice(0, 16);
+}
+
+function memoryPath(stateDir, projectPath) {
+    return path.join(stateDir, "projects", projectKey(projectPath) + ".json");
+}
+
+/* The block for one watch folder, created on first use. */
+function folder(memory, folderId) {
+    if (!memory.folders[folderId]) { memory.folders[folderId] = emptyFolder(); }
+    return memory.folders[folderId];
+}
+
+function isObject(value) { return !!value && typeof value === "object" && !Array.isArray(value); }
+
+/* Every field a block should have, so a file written before a field existed still works. */
+function repairFolder(block) {
+    var fresh = emptyFolder();
+    var out = isObject(block) ? block : {};
+    Object.keys(fresh).forEach(function (key) {
+        var want = fresh[key];
+        var have = out[key];
+        if (Array.isArray(want)) { if (!Array.isArray(have)) { out[key] = want; } }
+        else if (isObject(want)) { if (!isObject(have)) { out[key] = want; } }
+        else if (typeof have !== typeof want) { out[key] = want; }
+    });
+    return out;
+}
+
+/*
+ * v1 kept a single state.json. Its records are not carried over (it was last wiped by the very bug
+ * this layout fixes, and every project re-adopts its items in place at no cost). It is renamed once,
+ * not deleted, so it can still be read by a human.
+ */
+function retireLegacy(stateDir) {
+    var legacy = path.join(stateDir, "state.json");
+    var retired = path.join(stateDir, "state.v1-retired.json");
+    if (!fs.existsSync(legacy) || fs.existsSync(retired)) { return false; }
+    fs.renameSync(legacy, retired);
+    return true;
+}
+
+function aside(file, label) {
+    return file.replace(/\.json$/, "") + "." + label + "-" + Date.now() + ".json";
+}
+
+/**
+ * Load one project's memory, tolerating every kind of damage. Returns { memory, notes[], file }.
+ * options.readOnly: change nothing on disk (no retiring, no moving aside) - for the dry run.
+ */
+function load(stateDir, projectPath, options) {
+    var readOnly = !!(options && options.readOnly);
+    var file = memoryPath(stateDir, projectPath);
+    var notes = [];
+    var fresh = function () { return { memory: emptyMemory(projectPath), notes: notes, file: file }; };
+
+    if (!readOnly) {
+        try {
+            if (retireLegacy(stateDir)) { notes.push("the v1 state.json was retired to state.v1-retired.json"); }
+        } catch (e) {
+            notes.push("could not retire the v1 state.json: " + e.message);
+        }
+    }
+
+    if (!fs.existsSync(file)) {
+        notes.push("no memory for this project yet");
+        return fresh();
+    }
+
+    var parsed;
+    try {
+        parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (e) {
+        if (!readOnly) {
+            var moved = aside(file, "corrupt");
+            try { fs.renameSync(file, moved); notes.push("memory was corrupt, moved to " + moved); }
+            catch (renameError) { notes.push("memory was corrupt and could not be moved aside: " + renameError.message); }
+        } else {
+            notes.push("memory is corrupt (left as it is)");
+        }
+        return fresh();
+    }
+
+    if (!isObject(parsed) || parsed.version !== VERSION) {
+        notes.push("memory version mismatch, starting fresh");
+        return fresh();
+    }
+
+    if (parsed.projectPath !== paths.normalizeForCompare(projectPath || "")) {
+        if (!readOnly) {
+            var other = aside(file, "other-project");
+            try { fs.renameSync(file, other); } catch (e) { /* the fresh memory overwrites it later */ }
+            notes.push("the memory file under this key belongs to a different project (" + parsed.projectPath +
+                       "), moved to " + other);
+        } else {
+            notes.push("the memory file under this key belongs to a different project");
+        }
+        return fresh();
+    }
+
+    if (!isObject(parsed.folders)) { parsed.folders = {}; }
+    Object.keys(parsed.folders).forEach(function (id) { parsed.folders[id] = repairFolder(parsed.folders[id]); });
+    if (!isObject(parsed.pending)) { parsed.pending = {}; }
+    if (!isObject(parsed.pending.unwatch)) { parsed.pending.unwatch = {}; }
+    if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
+    if (!isObject(parsed.counters)) { parsed.counters = emptyCounters(); }
+    if (typeof parsed.lastStartedAt !== "number") { parsed.lastStartedAt = 0; }
+
+    return { memory: parsed, notes: notes, file: file };
+}
+
+/* Atomic: write beside the target, then rename over it. A crash leaves the old file intact. */
+function save(stateDir, memory) {
+    var file = path.join(stateDir, "projects", projectKey(memory.projectPath) + ".json");
+    var dir = path.dirname(file);
+    if (!fs.existsSync(dir)) { fs.mkdirSync(dir, { recursive: true }); }
+
+    memory.updatedAt = Date.now();
+    var tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(memory, null, 2), "utf8");
+    fs.renameSync(tmp, file);
+    return file;
+}
+
+/* Deliberate, and safe: losing a project's memory costs nothing - every item is adopted where it is. */
+function forget(stateDir, projectPath) {
+    var file = memoryPath(stateDir, projectPath);
+    if (fs.existsSync(file)) { fs.unlinkSync(file); return true; }
+    return false;
+}
+
+/**
+ * Apply a planner result to one folder's block. Only actions the host confirmed are applied; failed
+ * work is counted against the path instead, so the planner can stop retrying it and flag it.
+ *
+ * @param {object} block        memory.folders[id]
+ * @param {object} planResult   as returned by planner.plan(). Only `actions`, `observations` and
+ *                              `mismatched` are read: the counters follow what the host CONFIRMED.
+ * @param {object} hostResults  { "<actionIndex>": { status, payload } } for every action attempted
+ * @param {object} snapshot     the snapshot the plan was built from
+ * @param {object} [counters]   the project's counters (memory.counters); omitted, nothing is counted
+ */
+function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
+    var applied = { observations: 0, actions: 0, failed: 0, byType: {} };
+    var now = Date.now();
+    var tally = counters || emptyCounters();
+
+    function remember(rel, update, size, mtimeMs) {
+        var existing = block.files[rel] || {};
+        block.files[rel] = {
+            size: size !== undefined ? size : existing.size,
+            mtimeMs: mtimeMs !== undefined ? mtimeMs : existing.mtimeMs,
+            binPath: update.binPath !== undefined ? update.binPath : existing.binPath,
+            nodeId: update.nodeId !== undefined ? update.nodeId : existing.nodeId,
+            mediaPath: update.mediaPath !== undefined ? update.mediaPath : existing.mediaPath,
+            lastSeen: now
+        };
+    }
+
+    function noteFailure(rel, result, status) {
+        var record = block.failures[rel] || { attempts: 0, lastError: "" };
+        record.attempts = (record.attempts || 0) + 1;
+        record.lastAttemptAt = now;
+        record.lastError = (result && result.payload) || status || "unknown";
+        block.failures[rel] = record;
+    }
+
+    /* A file whose contents contradict its name was never handed to Premiere at all, so a record of
+       it failing an import is about a different attempt - and left standing it surfaces later as a
+       file that "gave up", which nothing ever tried. The verdict supersedes the history. */
+    (planResult.mismatched || []).forEach(function (entry) {
+        if (!entry || !entry.rel) { return; }
+        delete block.failures[entry.rel];
+        delete block.retryRequested[entry.rel];
+    });
+
+    (planResult.observations || []).forEach(function (observation) {
+        remember(observation.rel, observation, observation.size, observation.mtimeMs);
+        applied.observations++;
+    });
+
+    (planResult.actions || []).forEach(function (action, index) {
+        var result = hostResults ? hostResults[index] : null;
+        var status = result && result.status ? result.status : "unknown";
+        var rel = action.rel || (action.update ? action.update.rel : null);
+        var entry = snapshot && snapshot.files ? snapshot.files[action.rel] : null;
+        var ok = status === "ok";
+
+        /* Host contract: an import that cannot report which item it produced did not land.
+           Treating it as success would remember an item that does not exist. */
+        if (action.type === "import" && ok && !(result && result.payload)) { ok = false; }
+
+        if (!ok) {
+            applied.failed++;
+            if (rel) { noteFailure(rel, result, status); }
+            return;
+        }
+
+        if (rel) {
+            delete block.failures[rel];
+            delete block.retryRequested[rel];
+            delete block.absent[rel];
+        }
+        applied.actions++;
+        applied.byType[action.type] = (applied.byType[action.type] || 0) + 1;
+
+        var update = action.update || {};
+
+        if (action.type === "ensureBin") {
+            if (update.createdBin && block.binsCreated.indexOf(action.binPath) === -1) {
+                block.binsCreated.push(action.binPath);
+            }
+            return;
+        }
+        if (action.type === "removeBin") {
+            block.binsCreated = block.binsCreated.filter(function (b) { return b !== action.binPath; });
+            delete block.approvals["bin:" + action.binPath];
+            return;
+        }
+        if (action.type === "remove") {
+            delete block.files[action.rel];
+            delete block.absent[action.rel];
+            /* The question is settled: forget the answer, or a future file at the same path would
+               inherit a decision made about a different file. */
+            delete block.approvals[action.rel];
+            return;
+        }
+        if (action.type === "import") {
+            remember(action.rel, {
+                binPath: action.binPath,
+                nodeId: result.payload,
+                mediaPath: action.mediaPath
+            }, entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
+            return;
+        }
+        if (action.type === "refresh") {
+            remember(action.rel, {
+                nodeId: action.nodeId,
+                binPath: update.binPath,
+                mediaPath: update.mediaPath
+            }, entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
+            return;
+        }
+        if (action.type === "changePath") {
+            /* The item was re-pointed at the new path: the old path's entry is gone, and so is any
+               record of the old path failing - the mirror may have tried it under that name. */
+            if (update.removeRel) {
+                delete block.files[update.removeRel];
+                delete block.absent[update.removeRel];
+                delete block.failures[update.removeRel];
+                delete block.retryRequested[update.removeRel];
+            }
+            delete block.approvals[action.rel];
+            remember(action.rel, {
+                nodeId: result.payload || action.nodeId,
+                binPath: update.binPath,
+                mediaPath: action.mediaPath
+            }, entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
+            return;
+        }
+        if (action.type === "move") {
+            remember(action.rel, { binPath: action.binPath, nodeId: action.nodeId },
+                   entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
+        }
+    });
+
+    /* Counters follow what the host CONFIRMED, not what was planned. */
+    tally.cycles = (tally.cycles || 0) + 1;
+    tally.imports = (tally.imports || 0) + (applied.byType.import || 0);
+    tally.refreshes = (tally.refreshes || 0) + (applied.byType.refresh || 0);
+    tally.renames = (tally.renames || 0) + (applied.byType.changePath || 0);
+    tally.removals = (tally.removals || 0) + (applied.byType.remove || 0);
+    tally.failed = (tally.failed || 0) + applied.failed;
+
+    return applied;
+}
+
+/*
+ * Absence bookkeeping: for every path the mirror recorded, how long has it been missing?
+ *
+ * This is what stands between a flaky drive and a removed project item, so it is deliberately
+ * persisted and deliberately slow: a path needs removalGrace.scans AND removalGrace.ms before the
+ * planner will even propose the removal. Called once per cycle with the fresh snapshot.
+ */
+function updateAbsence(block, snapshot, now) {
+    var present = (snapshot && snapshot.files) || {};
+    var changed = 0;
+    var at = now || Date.now();
+
+    Object.keys(block.files).forEach(function (rel) {
+        if (present[rel]) {
+            if (block.absent[rel]) { delete block.absent[rel]; changed++; }   /* it came back */
+            return;
+        }
+        var record = block.absent[rel];
+        if (!record) {
+            block.absent[rel] = { sinceMs: at, scans: 1, lastAbsentAt: at };
+            changed++;
+            return;
+        }
+        record.scans = (record.scans || 0) + 1;
+        record.lastAbsentAt = at;
+        delete record.lastSeenMs;
+        changed++;
+    });
+
+    /* Records for paths the mirror no longer tracks are noise; a removal deletes its own entry. */
+    Object.keys(block.absent).forEach(function (rel) {
+        if (!block.files[rel]) { delete block.absent[rel]; }
+    });
+
+    return changed;
+}
+
+/* Your answer to a question the mirror asked, remembered until the situation changes. */
+function setApproval(block, rel, decision, fingerprint, reason) {
+    block.approvals[rel] = {
+        decision: decision,                 /* "approve" | "deny" | "force" */
+        fingerprint: fingerprint || "",
+        reason: reason || "",
+        at: Date.now()
+    };
+    return block.approvals[rel];
+}
+
+function clearApproval(block, rel) {
+    delete block.approvals[rel];
+}
+
+module.exports = {
+    VERSION: VERSION,
+    projectKey: projectKey,
+    memoryPath: memoryPath,
+    emptyMemory: emptyMemory,
+    emptyFolder: emptyFolder,
+    folder: folder,
+    load: load,
+    save: save,
+    forget: forget,
+    retireLegacy: retireLegacy,
+    applyPlanResult: applyPlanResult,
+    updateAbsence: updateAbsence,
+    setApproval: setApproval,
+    clearApproval: clearApproval
+};

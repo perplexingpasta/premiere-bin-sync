@@ -19,14 +19,14 @@ var fixture = require("./helpers/fixture");
 var hostModule = require("../extension/js/host");
 var scanner = require("../extension/engine/scanner");
 var planner = require("../extension/engine/planner");
-var stateModule = require("../extension/engine/state");
+var stateModule = require("../extension/engine/memory");
 var configModule = require("../extension/engine/config");
 
 /* Exactly what the panel will do on every scan tick. */
 function makeRunner(context, config) {
     var host = hostModule.createHost(context.invoke);
     var previous = null;
-    var state = stateModule.emptyState(config.watchedRoot);
+    var state = stateModule.emptyFolder();
 
     return {
         host: host,

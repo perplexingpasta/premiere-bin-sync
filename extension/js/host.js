@@ -133,24 +133,7 @@ function createHost(invoke) {
         /* The fresh project index: { items: [{nodeId, binPath, mediaPath}], bins: [binPath] }.
            Bin paths arrive as one field per component and are re-joined here. */
         index: function () {
-            return call("$._BSN_.index()").then(function (text) {
-                var items = [];
-                var bins = [];
-                text.split(protocol.LINE).forEach(function (line) {
-                    if (!line) { return; }
-                    var fields = line.split(protocol.SEPARATOR);
-                    if (fields[0] === "bin") {
-                        bins.push(protocol.parseBinPath(fields.slice(1)));
-                    } else if (fields[0] === "item") {
-                        items.push({
-                            nodeId: protocol.unescapeValue(fields[1]),
-                            mediaPath: protocol.unescapeValue(fields[2]),
-                            binPath: protocol.parseBinPath(fields.slice(3))
-                        });
-                    }
-                });
-                return { items: items, bins: bins };
-            });
+            return call("$._BSN_.index()").then(function (text) { return protocol.parseIndex(text); });
         },
 
         inUse: function () {
