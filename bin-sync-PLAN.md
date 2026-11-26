@@ -17,8 +17,8 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
 | 2. Self-contained + copy install | **done** except the friend's PC | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). The `-Dev` junction is installed, and Premiere opened the panel through it on 2026-11-26. Open: friend's PC with `dist\bin-sync-0.2.0.zip` (blocks nothing). |
 | 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
-| 4. Multi-folder engine | **code done**, one Premiere check open | `39fc936` | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). Open: the throwaway-project check below. |
-| 5–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). |
+| 4. Multi-folder engine | **done**, verified in Premiere 2026-11-26 | `39fc936` | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). In Premiere: bins `SFX`, `SFX/Hits`, `Shoot` and 4 items; `Footage` renamed away → logged offline once, a new file in `SFX` still imported; renamed back → logged back, same node ids, no second import. |
+| 5–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
 
 **State of this PC at hand-over:**
 - Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
@@ -26,14 +26,14 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
   Premiere restart (or panel reload).
 - The v1 `state.json` was retired to `%LOCALAPPDATA%\PremiereBinSync\state.v1-retired.json` on
-  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (none written yet: nothing has
-  been applied since), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
+  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (only the step 4 fixture's so
+  far), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
   project `ads\_binsync-test` was deleted after the step 3 checks.
 - `B2A4_26.binsync.json` exists beside `B2A4_26.prproj` (migrated, all of `ads/`). B2A4_26 has
   not been mirrored since 01-10-2026: Preview shows 104 imports, 10 of them moved files.
-- The step 4 fixture is on disk at `C:\Temp\binsync-fixture\` with its sidecar
-  `fixture.binsync.json` (`SFX` wrapper/nest, `Footage` bin `Shoot`/flatten). A Premiere project
-  saved there as `fixture.prproj` picks it up. Delete the folder once the step 4 check passes.
+- The step 4 fixture `C:\Temp\binsync-fixture\` (sidecar for `SFX` wrapper/nest and `Footage` bin
+  `Shoot`/flatten, real media, `fixture.prproj`) has done its job. Delete it, and its memory file
+  `PremiereBinSync\projects\d098340b90546952.json`, once Premiere no longer has `fixture.prproj` open.
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
   open (D20). Start is still manual until step 6.
 - Tests: `node --test test/*.test.js` from `TOOL\` → **176 pass**. If the suite ever hangs, run it with
@@ -554,7 +554,7 @@ Tasks:
       `SFX\b.wav`, `Footage\Day1\c.mp4`, `Footage\Day1\Sub\d.mp4`), with a sidecar for two folders
       (`SFX` wrapper/nest, `Footage` bin `Shoot`/flatten). Expected bins: `SFX`, `SFX/Hits`,
       `Shoot`, with 4 imports, matching the mapping table.
-- [ ] In Premiere (throwaway project): the same fixture, Start → the Project panel shows exactly
+- [x] In Premiere (throwaway project): the same fixture, Start → the Project panel shows exactly
       those bins and items. Rename the `Footage` folder on disk (so it goes offline) → the log
       shows the `Footage` folder offline and `SFX` keeps working (drop a file into `SFX` → it
       appears). Rename it back → `Footage` resumes with no duplicates.
