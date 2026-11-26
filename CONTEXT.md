@@ -89,7 +89,7 @@ Destructive or surprising work held as a question until someone answers yes: rem
 _Avoid_: approvals, pending
 
 **Remove anyway**:
-The stronger question asked after Premiere refused a removal because the item is used in a sequence.
+The stronger question asked after Premiere refused a removal because the item is used in a sequence. Saying yes removes the item and Premiere takes its clips out of every sequence that used it.
 
 **Gave up**:
 Work that failed too often and is retried only when asked.

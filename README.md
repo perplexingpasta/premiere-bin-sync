@@ -3,7 +3,7 @@
 A CEP panel that mirrors a folder on disk into Premiere project bins — so media you drop into
 `brands/cupidsgram/ads/` appears in the project without being imported by hand.
 
-**Status: built, and running the real folder into the real project.** 112 tests pass
+**Status: built, and running the real folder into the real project.** 201 tests pass
 (`node --test test/*.test.js`). The first full run mirrored `B2A4_26.prproj` on 01-10-2026 - 195
 actions in 2m22s, **268 files on disk = 170 imported + 98 already there**, a bin holding 76 items
 placed by hand left untouched, 25 bins created, 0 conflicts, and the project saved after quiet.
@@ -71,8 +71,13 @@ folders live beside it, in `<Project>.binsync.json`.
    shown as offline, the others carry on, and it resumes by itself. A project saved inside
    `brands/cupidsgram/ads/` gets that file automatically the first time the panel sees it, set up
    exactly as before (all of `ads/`, subfolders as top-level bins, loose files in a bin called `ads`).
-   Adding folders from the panel comes later; until then the file can be edited by hand.
-3. **Preview only** to see what the mirror would do (read-only). Then **Start mirror**.
+   Folders are added in the panel's **Watch folders** card: **+ Add** (a folder picker), dragging a
+   folder from Explorer onto the panel, or **Watch this project's folder**. Click a folder's row to
+   change its settings (each change is saved to the file at once) or to **Stop watching** it, which
+   then asks under **Needs you** whether to keep or remove what it brought in. The project has to be
+   saved first, because the file lives next to it.
+3. A project the mirror has run on before starts by itself when it is opened. A project it has never
+   run on gets a **Preview** (read-only) automatically and waits: check it, then press **Start mirror**.
 4. Files you drop into the folder appear in the project within a few seconds. New subfolders become
    nested bins.
 5. Anything destructive - a file deleted on disk, a rename, a bin whose folder is gone - arrives in
@@ -89,8 +94,10 @@ extension/             the panel itself, engine included (this is what gets copi
   index.html           panel UI
   js/host.js           Node-side driver: index/apply/save/selfTest, chunking, result parsing
   js/panel.js          CEP glue: the ExtendScript bridge (two routes), the log
-  js/ui.js             everything on screen: status, approvals, preview, flagged items, conflicts
-  js/panel-host.js     the app: engine + host layer + timer loop + approvals
+  js/ui.js             everything on screen: status, the folder list and its editor, approvals,
+                       preview, flagged items, conflicts
+  js/panel-host.js     the app: engine + host layer + timer loop + approvals, the folder edits, the
+                       supervisor (auto-start or Preview when a project is opened), unwatch
   jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
   jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
   jsx/spike2.jsx       the v2 step-5 probes (labels, Import Date, Events, stills sequences, batch
@@ -99,7 +106,8 @@ extension/             the panel itself, engine included (this is what gets copi
   engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, sniff
                        (contents vs file name), loop (every folder, one shared budget), mapping
                        (which bin a file goes in), memory (one file per project), watchconfig
-                       (the sidecar next to the project, and the ads/ migration)
+                       (the sidecar next to the project, its edits, and the ads/ migration),
+                       unwatch (keep or remove what a folder brought in once it is not watched)
     dryrun.js          preview the action list for a real project or folder - writes nothing
 install.ps1 / .cmd     install (copy, or -Dev junction) + verify (and -Uninstall)
 make-package.ps1       build dist/bin-sync-<version>.zip for another PC
@@ -115,8 +123,8 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 180 tests: paths, protocol, scanner, sniff, planner, the bin
-                              #             mapping, memory, the sidecar and migration, the dry run,
+node --test test/*.test.js    # 201 tests: paths, protocol, scanner, sniff, planner, the bin
+                              #             mapping, memory, the sidecar and migration, unwatch, the dry run,
                               #             the loop's budget/trust/save/stop rules across several
                               #             folders, escape parity with the real .jsx, the whole loop
                               #             through a mock Premiere, and the three real panel files

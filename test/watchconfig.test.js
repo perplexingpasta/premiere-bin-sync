@@ -313,3 +313,64 @@ test("watchconfig: resolve hands the scanner each folder's own subfolder mode an
     assert.equal(resolved[0].rules.subfolders, "ignore");
     assert.deepEqual(resolved[0].rules.ignoreFolders, ["skip"]);
 });
+
+/* ---------- step 6: editing a folder from the panel ---------- */
+
+test("watchconfig: updateFolder changes one folder and bumps the revision only for placement", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.folders.push(folder());
+    var labelled = watchconfig.updateFolder(doc, "f-aaaaaa", { label: 3 });
+    assert.equal(labelled.ok, true, labelled.error);
+    assert.equal(doc.folders[0].label, 3);
+    assert.equal(doc.folders[0].revision, 1, "a colour is not a placement change");
+
+    var flat = watchconfig.updateFolder(doc, "f-aaaaaa", { subfolders: "flatten" });
+    assert.equal(flat.ok, true, flat.error);
+    assert.equal(doc.folders[0].subfolders, "flatten");
+    assert.equal(doc.folders[0].revision, 2, "subfolder mode moves items: new revision");
+
+    var target = watchconfig.updateFolder(doc, "f-aaaaaa", { target: { kind: "bin", binPath: "Footage/Day 1" } });
+    assert.equal(target.ok, true, target.error);
+    assert.equal(doc.folders[0].revision, 3);
+
+    var same = watchconfig.updateFolder(doc, "f-aaaaaa", { subfolders: "flatten" });
+    assert.equal(same.ok, true);
+    assert.equal(doc.folders[0].revision, 3, "setting the same value again is not a change");
+});
+
+test("watchconfig: updateFolder refuses a bad value or a shared target, and leaves the doc as it was", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.folders.push(folder());
+    doc.folders.push(folder({ id: "f-bbbbbb", path: "media/Music", target: { kind: "wrapper", binName: "Music" } }));
+    var before = JSON.stringify(doc);
+
+    var bad = watchconfig.updateFolder(doc, "f-aaaaaa", { label: 99 });
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /label/);
+
+    var clash = watchconfig.updateFolder(doc, "f-aaaaaa", { target: { kind: "wrapper", binName: "Music" } });
+    assert.equal(clash.ok, false);
+    assert.match(clash.error, /same bin/);
+
+    var missing = watchconfig.updateFolder(doc, "f-nope00", { label: 1 });
+    assert.equal(missing.ok, false);
+
+    var regex = watchconfig.updateFolder(doc, "f-aaaaaa", { ignoreFolders: ["/([/"] });
+    assert.equal(regex.ok, false, "an invalid pattern is refused when it is saved");
+
+    var id = watchconfig.updateFolder(doc, "f-aaaaaa", { id: "f-cccccc", path: "elsewhere" });
+    assert.equal(id.ok, false, "id and path are not editable fields");
+
+    assert.equal(JSON.stringify(doc), before, "nothing changed");
+});
+
+test("watchconfig: removeFolder drops exactly that folder", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.folders.push(folder());
+    doc.folders.push(folder({ id: "f-bbbbbb", path: "media/Music", target: { kind: "wrapper", binName: "Music" } }));
+    var removed = watchconfig.removeFolder(doc, "f-aaaaaa");
+    assert.equal(removed.ok, true);
+    assert.equal(removed.folder.id, "f-aaaaaa");
+    assert.deepEqual(doc.folders.map(function (f) { return f.id; }), ["f-bbbbbb"]);
+    assert.equal(watchconfig.removeFolder(doc, "f-aaaaaa").ok, false, "a second remove finds nothing");
+});

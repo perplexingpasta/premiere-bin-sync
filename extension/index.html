@@ -80,6 +80,18 @@
   #log .bad  { color: var(--bad); }
 
   details summary { color: var(--dim); cursor: pointer; }
+
+  .item.folder { cursor: pointer; }
+  .editor { border-left: 2px solid var(--line); margin: 0 0 6px 4px; padding: 4px 0 4px 8px; }
+  .editor .field { margin-bottom: 4px; flex-wrap: nowrap; }
+  .editor .flabel { min-width: 92px; }
+  .editor input[type=text] {
+    flex: 1; min-width: 0; padding: 4px 6px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 3px; font: inherit;
+  }
+  .editor .hint { font-size: 10px; margin: -2px 0 4px 100px; }
+  #folderNote.bad { color: var(--bad); }
+  #folderNote.warn { color: var(--warn); }
 </style>
 </head>
 <body>
@@ -104,6 +116,15 @@
   </div>
   <div id="project" class="dim" style="margin-top:6px">project: &mdash;</div>
   <div id="numbers" class="dim">waiting for the host layer</div>
+</section>
+
+<section class="card" id="foldersCard">
+  <div class="cardhead"><span>Watch folders</span><button id="btnAddFolder" class="small" disabled>+ Add</button></div>
+  <div id="folderNote" class="dim"></div>
+  <div id="folders"></div>
+  <div id="dropHint" class="dim" style="margin-top:4px">
+    drop folders here &middot; <button id="btnWatchProjectFolder" class="link" disabled>Watch this project's folder</button>
+  </div>
 </section>
 
 <section class="card">
@@ -158,8 +179,8 @@
 </details>
 
 <script src="js/panel.js?v=6"></script>
-<script src="js/ui.js?v=3"></script>
-<script src="js/panel-host.js?v=6"></script>
+<script src="js/ui.js?v=5"></script>
+<script src="js/panel-host.js?v=8"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>

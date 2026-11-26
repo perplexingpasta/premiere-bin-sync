@@ -29,7 +29,8 @@ var IDS = [
     "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
     "conflictsCard", "conflicts", "conflictsCount",
     "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
-    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean"
+    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean",
+    "foldersCard", "folders", "folderNote", "btnAddFolder", "btnWatchProjectFolder", "dropHint"
 ];
 
 function makeDom() {
@@ -112,6 +113,9 @@ function boot(options) {
     /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
        a project anywhere at the temp tree. */
     if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
+    /* Anything else on disk before the panel opens (a memory file, a second folder). */
+    var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
+    if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
     /* Items already in the project before the panel opens, given by their path under the root:
        the adoption cases. */
     var items = (opts.items || []).map(function (spec) {
@@ -121,8 +125,9 @@ function boot(options) {
     /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
        plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
     var extensionDir = opts.extensionDir || EXTENSION;
-    var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
     var dom = makeDom();
+    /* The folder picker (spike S8's shape): the test says which folder the user "chooses". */
+    var picker = { next: null, calls: 0 };
     var timers = [];
     var listeners = {};
 
@@ -141,9 +146,18 @@ function boot(options) {
             removalGrace: { scans: 1, ms: 0 },
             loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 }
         },
+        cep: {
+            fs: {
+                showOpenDialogEx: function (multi, chooseDir, title, initial) {
+                    picker.calls++;
+                    picker.lastInitial = initial;
+                    return { err: 0, data: picker.next ? [picker.next.split(path.sep).join("/")] : [] };
+                }
+            }
+        },
         addEventListener: function (name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
-        dispatch: function (name) {
-            (listeners[name] || []).forEach(function (fn) { fn(); });
+        dispatch: function (name, event) {
+            (listeners[name] || []).forEach(function (fn) { fn(event); });
         }
     };
 
@@ -165,6 +179,13 @@ function boot(options) {
         byId: dom.byId,
         stateDir: stateDir,
         projectPath: projectPath,
+        picker: picker,
+        /* The supervisor's poll, fired by hand (the panel's timers never fire on their own here). */
+        supervise: function () {
+            var due = timers.filter(function (t) { return t.ms === 2000; });
+            due.forEach(function (t) { timers.splice(timers.indexOf(t), 1); t.fn(); });
+            return due.length;
+        },
         stop: function () {
             fixture.remove(root);
             try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
@@ -256,9 +277,10 @@ test("a file whose name lies is reported with the fix, not retried", async funct
             Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
 
         await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
-        await waitFor("the mismatch to be reported", function () {
+        /* The automatic Preview (D15) already shows the card; a real cycle has to run as well. */
+        await waitFor("the mismatch to be reported by a real cycle", function () {
             app.byId.btnScan.onclick();
-            return app.byId.mismatchCard.hidden === false;
+            return app.byId.mismatchCard.hidden === false && app.context.itemAt("b-rolls", "clip.mp4") !== null;
         });
 
         var shown = app.byId.mismatch.text();
@@ -634,6 +656,347 @@ test("the panel shows a question, and the button in the list gets the removal do
         });
         assert.ok(app.byId.preview.text().indexOf("doomed") < 0 || true,
             "nothing else mentions the file");
+    } finally {
+        app.stop();
+    }
+});
+
+/* ---------- step 6: the folder list, auto-start, unwatch ---------- */
+
+function findAll(node, predicate, out) {
+    var list = out || [];
+    if (predicate(node)) { list.push(node); }
+    (node.children || []).forEach(function (child) { findAll(child, predicate, list); });
+    return list;
+}
+
+function buttonIn(node, pattern) {
+    var found = findAll(node, function (n) { return n.tagName === "button" && pattern.test(n.textContent); });
+    return found[0] || null;
+}
+
+function fieldIn(node, name) {
+    var found = findAll(node, function (n) { return n.name === name; });
+    return found[0] || null;
+}
+
+function sidecarOf(app) {
+    var file = watchconfig.sidecarPath(app.projectPath);
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+}
+
+/* A project outside ads/ whose sidecar watches <root>/SFX as a wrapper bin "SFX". */
+function bootWithSfx(extra) {
+    var folders = require("./helpers/folders");
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-s6-"));
+    var opts = {
+        files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10 },
+        projectPath: path.join(elsewhere, "Edit.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "SFX"),
+                { target: { kind: "wrapper", binName: (extra && extra.binName) || "SFX" }, looseFilesBin: null }, "f-sfx001"));
+            return doc;
+        }
+    };
+    Object.keys(extra || {}).forEach(function (k) { if (k !== "binName") { opts[k] = extra[k]; } });
+    var app = boot(opts);
+    var stop = app.stop;
+    app.stop = function () { stop(); try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ } };
+    app.elsewhere = elsewhere;
+    return app;
+}
+
+test("the folder list shows each watch folder, and a row opens an editor that writes to the sidecar", async function () {
+    var app = bootWithSfx();
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        await waitFor("the folder row", function () { return /SFX/.test(app.byId.folders.text()); });
+        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
+        assert.ok(row, "the row carries its folder id");
+        assert.ok(/nest/.test(app.byId.folders.text()), "the subfolder mode is shown: " + app.byId.folders.text());
+
+        row.onclick();
+        var mode = fieldIn(app.byId.folders, "subfolders");
+        assert.ok(mode, "the editor has a subfolder control");
+        mode.value = "flatten";
+        mode.onchange();
+        await waitFor("the sidecar to hold the edit", function () {
+            var doc = sidecarOf(app);
+            return doc && doc.folders[0].subfolders === "flatten";
+        });
+        assert.equal(sidecarOf(app).folders[0].revision, 2, "a placement change is a new revision");
+
+        var label = fieldIn(app.byId.folders, "label");
+        label.value = "5";
+        label.onchange();
+        await waitFor("the label to be saved", function () { return sidecarOf(app).folders[0].label === 5; });
+    } finally {
+        app.stop();
+    }
+});
+
+test("adding an overlapping folder is refused and the sidecar is left as it was", async function () {
+    var app = bootWithSfx();
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        var before = fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8");
+        app.picker.next = app.root;                                 /* the parent of SFX */
+        app.byId.btnAddFolder.onclick();
+        await waitFor("the refusal", function () { return /overlaps/.test(app.byId.folderNote.textContent); });
+        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"), before);
+
+        app.picker.next = path.join(app.root, "SFX", "Hits");      /* a child of SFX */
+        app.byId.btnAddFolder.onclick();
+        await waitFor("the second refusal", function () {
+            return /overlaps/.test(app.byId.folderNote.textContent) && app.picker.calls === 2;
+        });
+        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"), before);
+    } finally {
+        app.stop();
+    }
+});
+
+test("a folder inside the project's folder is saved relative, one outside absolute (by button and by drop)", async function () {
+    var outside = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-outside-"));
+    var app = boot({
+        files: { "media/SFX/a.wav": 10 },
+        projectPath: undefined,
+        legacyRoot: path.join(outside, "not-ads")
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        assert.equal(sidecarOf(app), null, "no sidecar to begin with");
+
+        app.picker.next = path.join(app.root, "media", "SFX");
+        app.byId.btnAddFolder.onclick();
+        await waitFor("the first folder", function () { var d = sidecarOf(app); return d && d.folders.length === 1; });
+        var first = sidecarOf(app).folders[0];
+        assert.equal(first.pathMode, "relative");
+        assert.equal(first.path, "media/SFX");
+        assert.deepEqual(first.target, { kind: "wrapper", binName: "SFX" }, "default target: a wrapper bin named after it");
+        assert.equal(first.subfolders, "nest");
+
+        /* Dropped from Explorer: the event carries the folder's absolute path (spike S7). */
+        var prevented = 0;
+        app.window.dispatch("drop", {
+            preventDefault: function () { prevented++; },
+            dataTransfer: { files: [{ path: outside, name: path.basename(outside) }] }
+        });
+        await waitFor("the dropped folder", function () { var d = sidecarOf(app); return d && d.folders.length === 2; });
+        assert.ok(prevented >= 1, "the drop does not navigate the panel away");
+        var second = sidecarOf(app).folders[1];
+        assert.equal(second.pathMode, "absolute");
+        assert.equal(second.path, outside.split(path.sep).join("/"));
+    } finally {
+        app.stop();
+        try { fs.rmSync(outside, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    }
+});
+
+test("'Watch this project's folder' adds it as a wrapper bin, and refuses when it would overlap", async function () {
+    var lone = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-lone-"));
+    var app = boot({ files: { "a.wav": 10 }, projectPath: path.join(lone, "Lone.prproj"), legacyRoot: path.join(lone, "x") });
+    var app2 = null;
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnWatchProjectFolder.onclick();
+        await waitFor("the folder", function () { var d = sidecarOf(app); return d && d.folders.length === 1; });
+        var f = sidecarOf(app).folders[0];
+        assert.equal(f.path, ".");
+        assert.equal(f.pathMode, "relative");
+        assert.deepEqual(f.target, { kind: "wrapper", binName: path.basename(lone) });
+
+        app2 = bootWithSfx({ projectPath: undefined });
+        await waitFor("the second panel to become ready", function () { return app2.byId.btnStart.disabled === false; });
+        var before = fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8");
+        app2.byId.btnWatchProjectFolder.onclick();              /* the project sits in root, which holds SFX */
+        await waitFor("the refusal", function () { return /overlaps/.test(app2.byId.folderNote.textContent); });
+        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8"), before);
+    } finally {
+        app.stop();
+        if (app2) { app2.stop(); }
+        try { fs.rmSync(lone, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    }
+});
+
+test("an unsaved project disables the folder section and says why", async function () {
+    var app = boot({ files: { "a.wav": 10 }, projectPath: "" });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        await waitFor("the reason", function () { return /Save the project first/.test(app.byId.folderNote.textContent); });
+        assert.equal(app.byId.btnAddFolder.disabled, true);
+        assert.equal(app.byId.btnWatchProjectFolder.disabled, true);
+    } finally {
+        app.stop();
+    }
+});
+
+test("a project the mirror has run on before starts by itself after the supervisor's first look", async function () {
+    var app = bootWithSfx({
+        before: function (env) {
+            var m = memory.emptyMemory(env.projectPath);
+            m.lastStartedAt = Date.now() - 86400000;
+            memory.save(env.stateDir, m);
+        }
+    });
+    try {
+        await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+        await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
+        assert.ok(/Mirror started/.test(app.byId.log.text()));
+        assert.ok(!/First time for this project/.test(app.byId.log.text()), "no Preview prompt");
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+    }
+});
+
+test("a project the mirror has never run on gets a Preview and waits for Start; Start remembers it", async function () {
+    var app = bootWithSfx();
+    try {
+        await waitFor("the automatic Preview", function () { return /Preview \(nothing applied\)/.test(app.byId.log.text()); });
+        assert.ok(/First time for this project: check the Preview, then Start/.test(app.byId.log.text()), app.byId.log.text());
+        await new Promise(function (resolve) { setTimeout(resolve, 150); });
+        assert.notEqual(app.byId.pill.textContent, "watching", "the loop is not running");
+        assert.equal(app.context.allClips().length, 0, "nothing was imported");
+        assert.equal(readMemory(app), null, "nothing remembered yet");
+
+        app.byId.btnStart.onclick();
+        await waitFor("the files to arrive after Start", function () { return app.context.allClips().length === 2; });
+        assert.ok(readMemory(app).lastStartedAt > 0, "Start is remembered, so next time it starts by itself");
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+    }
+});
+
+test("adding a folder before Start runs the Preview again, so it covers every folder", async function () {
+    var app = bootWithSfx({ files: { "SFX/a.wav": 10, "Music/m.wav": 10 } });
+    try {
+        await waitFor("the automatic Preview", function () { return /Preview \(nothing applied\)/.test(app.byId.log.text()); });
+        app.picker.next = path.join(app.root, "Music");
+        app.byId.btnAddFolder.onclick();
+        await waitFor("a Preview of both folders", function () {
+            return /reading the 2 folders/.test(app.byId.log.text()) &&
+                   app.byId.log.text().split("Preview (nothing applied):").length === 3;
+        });
+        assert.equal(app.byId.log.text().split("First time for this project").length, 2, "the prompt is said once");
+        assert.equal(app.context.allClips().length, 0, "still nothing imported");
+    } finally {
+        app.stop();
+    }
+});
+
+test("switching to a never-seen project while running stops the mirror and previews instead", async function () {
+    var app = bootWithSfx({
+        before: function (env) {
+            var m = memory.emptyMemory(env.projectPath);
+            m.lastStartedAt = 1;
+            memory.save(env.stateDir, m);
+        }
+    });
+    try {
+        await waitFor("the mirror to start by itself", function () { return app.context.allClips().length === 2; });
+        var other = path.join(app.elsewhere, "Other.prproj");
+        fs.copyFileSync(watchconfig.sidecarPath(app.projectPath), watchconfig.sidecarPath(other));
+        app.context.resetProject(other);
+        app.supervise();
+        await waitFor("the Preview for the new project", function () {
+            return /First time for this project/.test(app.byId.log.text());
+        });
+        await new Promise(function (resolve) { setTimeout(resolve, 400); });
+        assert.equal(app.context.allClips().length, 0, "nothing imported into the new project without Start");
+        assert.notEqual(app.byId.pill.textContent, "watching");
+    } finally {
+        app.stop();
+    }
+});
+
+async function mirrorSfx(app) {
+    await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+    app.byId.btnStart.onclick();
+    await waitFor("both files imported and recorded", function () {
+        var recorded = readState(app);
+        return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;
+    });
+    app.byId.btnStop.onclick();
+}
+
+function stopWatching(app) {
+    var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
+    row.onclick();
+    var remove = buttonIn(app.byId.folders, /^Stop watching/);
+    assert.ok(remove, "the editor offers Stop watching");
+    remove.onclick();
+}
+
+test("unwatch -> Keep everything: the folder leaves the sidecar, its memory goes, the project is untouched", async function () {
+    var app = bootWithSfx();
+    try {
+        await mirrorSfx(app);
+        var bins = app.context.allBins();
+        stopWatching(app);
+        await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
+        await waitFor("the question", function () { return /Stopped watching/.test(app.byId.approvals.text()); });
+        assert.equal(app.byId.needsCount.textContent, "1");
+
+        buttonIn(app.byId.approvals, /^Keep everything/).onclick();
+        await waitFor("the question to go", function () { return !/Stopped watching/.test(app.byId.approvals.text()); });
+        var recorded = readMemory(app);
+        assert.equal(recorded.folders["f-sfx001"], undefined, "the memory block is deleted");
+        assert.deepEqual(recorded.pending.unwatch, {});
+        assert.equal(app.context.allClips().length, 2, "the items stay");
+        assert.deepEqual(app.context.allBins(), bins, "the bins stay");
+    } finally {
+        app.stop();
+    }
+});
+
+test("unwatch -> Remove: unused items go, an in-use one is refused with Remove anyway, a hand-made bin survives", async function () {
+    var app = bootWithSfx();
+    try {
+        await mirrorSfx(app);
+        var used = app.context.itemAt("SFX", "a.wav");
+        app.context.addSequenceWith([used]);
+        var sfxBin = app.context.root.children.filter(function (c) { return c.type === 2 && c.name === "SFX"; })[0];
+        sfxBin.createBin("Mine");                                   /* made by hand inside the target */
+
+        stopWatching(app);
+        await waitFor("the question", function () { return /Stopped watching/.test(app.byId.approvals.text()); });
+        var removeAll = buttonIn(app.byId.approvals, /^Remove 2 items and 2 bins/);
+        assert.ok(removeAll, "the question says what it removes: " + app.byId.approvals.text());
+        removeAll.onclick();
+
+        await waitFor("the unused item to go", function () { return app.context.itemAt("SFX/Hits", "b.wav") === null; });
+        await waitFor("the refusal to be listed", function () { return /a\.wav/.test(app.byId.approvals.text()) &&
+                                                                       buttonIn(app.byId.approvals, /^Remove anyway/); });
+        assert.ok(app.context.itemAt("SFX", "a.wav"), "the item on a timeline is still there");
+        assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "the hand-made bin survives");
+        assert.equal(app.context.allBins().indexOf("SFX/Hits"), -1, "the emptied mirror bin is gone");
+        assert.ok(/also takes it out of sequences/.test(buttonIn(app.byId.approvals, /^Remove anyway/).textContent),
+                  "the button says what Premiere does to the sequences");
+
+        buttonIn(app.byId.approvals, /^Remove anyway/).onclick();
+        await waitFor("the forced removal", function () { return app.context.itemAt("SFX", "a.wav") === null; });
+        await waitFor("the question to be finished", function () { return !/Stopped watching/.test(app.byId.approvals.text()); });
+        assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "still there");
+        assert.ok(app.context.allBins().indexOf("SFX") >= 0, "and so is the bin that holds it");
+        assert.deepEqual(readMemory(app).pending.unwatch, {});
+    } finally {
+        app.stop();
+    }
+});
+
+test("text from disk is shown as text: a bin name that looks like markup stays a string", async function () {
+    var app = bootWithSfx({ binName: "<img src=x onerror=alert(1)>" });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        await waitFor("the row", function () { return /<img src=x onerror=alert\(1\)>/.test(app.byId.folders.text()); });
+        var withHtml = findAll(app.byId.folders, function (n) { return n.innerHTML !== undefined; });
+        assert.deepEqual(withHtml, [], "nothing in the folder list is set through innerHTML");
+        var ui = fs.readFileSync(path.join(EXTENSION, "js", "ui.js"), "utf8");
+        assert.equal(/innerHTML/.test(ui.replace(/\/\*[\s\S]*?\*\//g, "")), false, "ui.js never uses innerHTML");
     } finally {
         app.stop();
     }

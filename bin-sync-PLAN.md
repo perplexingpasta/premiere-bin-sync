@@ -19,7 +19,8 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
 | 4. Multi-folder engine | **done**, verified in Premiere 2026-11-26 | `39fc936` | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). In Premiere: bins `SFX`, `SFX/Hits`, `Shoot` and 4 items; `Footage` renamed away → logged offline once, a new file in `SFX` still imported; renamed back → logged back, same node ids, no second import. |
 | 5. Spikes | **done**, run in Premiere 2026-11-27 | `e2c949b` | 180 tests pass (176 + 4 new, all seen failing first). Dev-only **Run spikes** / **Clean up spikes** buttons (`js/spike2.js`, `jsx/spike2.jsx`). S1-S8 pass; S9 takes its fallback (labels go in their own batch after the import, which is what step 7's `setLabel` actions already do). No locked decision changes. Results, with exact values, in section 14.2. S2's on-screen column is checked in step 7. |
-| 6–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
+| 6. Folders UI, auto-start, unwatch | **done**, verified in Premiere 2026-11-27 | | 201 tests pass (180 + 21 new, all seen failing first). In Premiere (`C:\Temp\binsync-bench`, real clips): `footage` added by + Add, `stills` by drag-drop, Watch this project's folder refused as overlapping; label and subfolder edits each landed in the sidecar (the other settings share that write path and are covered by tests only); Start → 8 items in `footage`, `footage/gifts`, `stills`, `stills/couple`. Reopen → "starting by itself", no Preview prompt; a new `bench2` with the sidecar copied → Preview of 8 files, nothing imported. Stop watching `footage` → Remove took 3 clips and `gifts`, kept `dancing.mp4` (on a timeline) with Remove anyway, and kept `footage` because it held a hand-made bin and a sequence; Remove anyway then removed the clip, **and Premiere took it out of the sequence too**. Fixed after the run: adding a folder before Start now runs the Preview again (it had covered only the first folder), and both Remove anyway buttons now say "(also takes it out of sequences)". New: `engine/unwatch.js`, `watchconfig.updateFolder` / `removeFolder` / `corruptAside`, the **Watch folders** card (rows, inline editor, + Add, drag-drop, Watch this project's folder), the supervisor (2 s poll), D15 and the unwatch question under **Needs you**. Choice made here: **Scan now** also counts as your go-ahead for the open project in this session (it applies work, like Start), but only Start records `lastStartedAt`. Carry forward to step 9: changing a folder's target leaves a `removeBin` question for the old mirror bins (the host refuses it while they hold items). |
+| 7–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
 
 **State of this PC at hand-over:**
 - Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
@@ -36,10 +37,11 @@ decision while implementing**: if one turns out to be impossible, stop and repor
   fixture: rebuild it as step 4's verification describes, with **real** media (a filler-byte file with
   a media extension triggers Premiere's modal import-failure dialog).
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
-  open (D20). Start is still manual until step 6.
+  open (D20). Since step 6 a project the mirror has started before (`lastStartedAt > 0` in its
+  memory) starts by itself when opened; B2A4_26 has never been started, so it gets a Preview first.
 - The step 5 spike buttons (**Run spikes** / **Clean up spikes**) stay in the developer row: dev
   only, throwaway projects only. Their media is recreated in `PremiereBinSync\spike2\` on each run.
-- Tests: `node --test test/*.test.js` from `TOOL\` → **180 pass**. If the suite ever hangs, run it with
+- Tests: `node --test test/*.test.js` from `TOOL\` → **201 pass**. If the suite ever hangs, run it with
   `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
 - Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
   open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,
@@ -626,13 +628,13 @@ Tasks:
   text).
 
 ### Verification
-- [ ] All tests pass.
-- [ ] In Premiere (throwaway project): add folders by button and by drag-drop, edit each setting,
+- [x] All tests pass.
+- [x] In Premiere (throwaway project): add folders by button and by drag-drop, edit each setting,
       and confirm the sidecar file reflects each edit (read it after each).
-- [ ] Close and reopen the project → the mirror auto-starts (log: `Mirror started`) with no
+- [x] Close and reopen the project → the mirror auto-starts (log: `Mirror started`) with no
       Preview prompt. Open a brand-new saved project with a sidecar copied in → Preview runs and
       the mirror does **not** start until Start is pressed.
-- [ ] Unwatch → Remove on a folder with one clip on a timeline → that clip is refused and offered
+- [x] Unwatch → Remove on a folder with one clip on a timeline → that clip is refused and offered
       "Remove anyway". The others are removed. Hand-made bins survive.
 
 ---

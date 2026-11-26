@@ -72,6 +72,19 @@
     var previewPlan = null;
     var intervalMs = 3000;
 
+    /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
+    var folderView = { enabled: false, list: [], note: "" };
+    var folderMessage = null;       /* { text, kind } - the last refusal from Add / an edit */
+
+    /* D15. `consented`: the mirror may change the open project in this session (Start, Scan now, or
+       a project it has run on before with autoStart). `startDecision`: what the supervisor should do
+       about a project it has just met - "auto" | "preview" | "manual" - consumed once. */
+    var consented = false;
+    var startDecision = null;
+    var lastDecisionKey = null;
+    var SUPERVISE_MS = 2000;
+    var unwatchBusy = false;
+
     function loadModules() {
         if (modules) { return modules; }
         modules = {
@@ -82,6 +95,7 @@
             loop: nodeRequire(path.join(engineDir, "loop.js")),
             memory: nodeRequire(path.join(engineDir, "memory.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
+            unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             config: nodeRequire(path.join(engineDir, "config.js")),
             paths: nodeRequire(path.join(engineDir, "paths.js"))
         };
@@ -134,6 +148,31 @@
         };
     }
 
+    /* The folder rows with the loop's view of each (offline is only known to the loop). */
+    function foldersForUi(status) {
+        var offline = {};
+        (status.folders || []).forEach(function (f) { if (f.state === "offline") { offline[f.id] = true; } });
+        var list = folderView.list.map(function (entry) {
+            var copy = {};
+            Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
+            if (copy.status === "watching" && offline[copy.id]) { copy.status = "offline"; copy.statusText = "the folder cannot be read"; }
+            return copy;
+        });
+        var note = folderView.note;
+        var kind = folderView.enabled ? "dim" : "warn";
+        if (folderView.enabled && folderMessage) { note = folderMessage.text; kind = folderMessage.kind; }
+        return { enabled: folderView.enabled, list: list, note: note, noteKind: kind };
+    }
+
+    function unwatchQuestions() {
+        var pending = memory && memory.pending && memory.pending.unwatch ? memory.pending.unwatch : {};
+        return Object.keys(pending).map(function (id) {
+            var counts = modules.unwatch.counts(pending[id]);
+            return { id: id, label: pending[id].label, items: counts.items, bins: counts.bins,
+                     refused: Object.keys(pending[id].refused).sort() };
+        });
+    }
+
     function renderNow() {
         if (!ui) { return; }
         var status = (loop && loop.getStatus()) || {};
@@ -141,6 +180,8 @@
             ready: ready && escapeVerified,
             status: status,
             binding: binding,
+            folders: foldersForUi(status),
+            unwatch: unwatchQuestions(),
             plan: currentPlanView(),
             planWarnings: currentPlanView() ? currentPlanView().warnings : [],
             /* Only offered when Premiere has already refused this removal because the item is used in
@@ -163,6 +204,8 @@
         memory = loaded.memory;
         contexts = {};
         previewPlan = null;
+        consented = false;              /* a different project: it has to earn its start again */
+        folderMessage = null;
     }
 
     /* The folders this project mirrors (enabled, not overlapping), or why there are none. */
@@ -183,26 +226,49 @@
         var read = wc.read(projectPath);
         read.notes.forEach(function (note) { logNoteOnce(note, "bad"); });
         if (read.status === "missing" || read.status === "corrupt") {
-            return { reason: "this project has no watch folders yet" };
+            var aside = wc.corruptAside(projectPath);
+            return { reason: "this project has no watch folders yet", all: [], editable: !aside,
+                     note: aside ? "Its watch-folder file was broken and moved aside to " + aside +
+                                   ". Fix it and rename it back, or delete it to start over." : "" };
         }
         if (read.readOnly) {
-            return { reason: read.status === "readonly"
+            var why = read.status === "readonly"
                 ? "its watch-folder file was made by a newer Bin Sync, so it is left alone"
-                : "its watch-folder file cannot be used (see the log)" };
+                : "its watch-folder file cannot be used (see the log)";
+            return { reason: why, all: [], editable: false, note: "Not editable: " + why + "." };
         }
 
         var resolved = wc.resolve(read.doc, path.dirname(projectPath), config);
-        if (!resolved.length) { return { reason: "this project has no watch folders yet" }; }
+        var base = { all: resolved, editable: true, note: "", doc: read.doc };
+        if (!resolved.length) { base.reason = "this project has no watch folders yet"; return base; }
         resolved.filter(function (r) { return r.paused && r.enabled; }).forEach(function (r) {
             logNoteOnce("Not mirroring " + modules.paths.toSlashes(r.root) + ": " + r.pauseReason);
         });
         var running = resolved.filter(function (r) { return !r.paused; });
         if (!running.length) {
-            return { reason: "every watch folder is paused (" + resolved.map(function (r) {
+            base.reason = "every watch folder is paused (" + resolved.map(function (r) {
                 return modules.paths.toSlashes(r.root) + ": " + r.pauseReason;
-            }).join("; ") + ")" };
+            }).join("; ") + ")";
+            return base;
         }
-        return { folders: running };
+        base.folders = running;
+        return base;
+    }
+
+    /* One row per folder in the sidecar, in its order. */
+    function folderRows(all) {
+        return (all || []).map(function (r) {
+            var status = !r.enabled ? "paused" : (r.paused ? "error" : "watching");
+            return {
+                id: r.id,
+                name: path.basename(r.root) || modules.paths.toSlashes(r.root),
+                path: r.folder.pathMode === "relative" ? r.folder.path : modules.paths.toSlashes(r.root),
+                root: r.root,
+                status: status,
+                statusText: status === "watching" ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason),
+                settings: r.folder
+            };
+        });
     }
 
     /* Each folder's memory block and its config: the global rules plus its own file types. */
@@ -235,7 +301,8 @@
 
             if (!projectPath) {
                 picked = { reason: "the project has never been saved - save it first, because watch folders " +
-                                   "are kept next to the .prproj" };
+                                   "are kept next to the .prproj", all: [], editable: false,
+                           note: "Save the project first: watch folders are saved next to the .prproj." };
             } else {
                 useProject(projectPath);
                 picked = pickFolders(projectPath);
@@ -243,6 +310,7 @@
 
             if (picked.folders) { useFolders(picked.folders); }
             else { contexts = {}; }
+            folderView = { enabled: !!picked.editable, list: folderRows(picked.all), note: picked.note || "" };
 
             var list = (picked.folders || []).map(function (r) {
                 return { id: r.id, label: modules.paths.toSlashes(r.root) };
@@ -269,7 +337,78 @@
                     log("Not mirroring " + (info.project || "this project") + ": " + binding.reason, "warn");
                 }
             }
+
+            /* D15, decided once each time the open project (or whether it has anything to mirror)
+               changes. Acted on by the supervisor; until then the loop is held by `consented`. */
+            var decisionKey = (projectPath ? modules.memory.projectKey(projectPath) : "-") + ":" + binding.ok;
+            if (decisionKey !== lastDecisionKey) {
+                lastDecisionKey = decisionKey;
+                startDecision = null;
+                if (binding.ok && memory) {
+                    var seen = memory.lastStartedAt > 0;
+                    var auto = !(picked.doc && picked.doc.autoStart === false);
+                    startDecision = !seen ? "preview" : (auto ? "auto" : "manual");
+                    if (startDecision === "auto") { consented = true; }
+                }
+            }
             return binding;
+        });
+    }
+
+    /* What the loop sees: the binding, held back while this project has not been started. */
+    function loopBinding() {
+        return checkBinding().then(function (b) {
+            if (!b.ok || consented) { return b; }
+            var seen = memory && memory.lastStartedAt > 0;
+            return {
+                ok: false, project: b.project, projectPath: b.projectPath, folders: [],
+                reason: seen ? "waiting for Start (this project's watch-folder file says not to start by itself)"
+                             : "first time for this project - check the Preview, then press Start"
+            };
+        });
+    }
+
+    /* The supervisor's half of D15: start a project seen before, preview one that is new. */
+    function actOnStartDecision() {
+        var decision = startDecision;
+        startDecision = null;
+        if (!decision) { return; }
+        var running = !!(loop && loop.isRunning());
+        if (decision === "auto") {
+            if (!running) {
+                log("This project has been mirrored before - starting by itself.", "good");
+                createTheLoop().start();
+            }
+        } else {
+            if (running) { loop.stop(); }
+            if (decision === "preview") {
+                log("First time for this project: check the Preview, then Start.", "warn");
+                previewOnly();
+            } else {
+                log("This project's watch-folder file says not to start by itself - press Start to mirror it.", "");
+            }
+        }
+        renderNow();
+    }
+
+    /* A light poll that runs whether or not the mirror does: it notices a project being opened. */
+    function supervise() {
+        checkBinding()
+            .then(actOnStartDecision)
+            .then(renderNow)
+            .catch(function (error) { log("Could not check the open project: " + error.message, "warn"); })
+            .then(function () { setTimeout(supervise, SUPERVISE_MS); });
+    }
+
+    /* Start and Scan now are the user's say-so for the project that is open right now. */
+    function consentNow(recordStart) {
+        return checkBinding().then(function () {
+            consented = true;
+            startDecision = null;
+            if (recordStart && binding.ok && memory) {
+                memory.lastStartedAt = Date.now();
+                saveMemory("Start");
+            }
         });
     }
 
@@ -330,7 +469,7 @@
                 renderNow();
             },
             steps: {
-                checkBinding: checkBinding,
+                checkBinding: loopBinding,
                 scan: scanFolder,
                 index: function () { return host.index(); },
                 plan: function (input) { return planFolder(input, input.previous); },
@@ -446,6 +585,176 @@
         });
     }
 
+    /* ---------- watch folders: add, edit, stop watching ---------- */
+
+    function refuseEdit(text) {
+        folderMessage = { text: text, kind: "bad" };
+        log("Not saved: " + text, "warn");
+        renderNow();
+        return Promise.resolve({ ok: false, error: text });
+    }
+
+    /*
+     * Every edit reads the sidecar fresh, changes it, and writes it at once (D5: "edits are written
+     * to the sidecar immediately"). A file that cannot be understood is never written over.
+     *   change(doc, projectDir) -> { ok, error? }      after(result) runs only once it is on disk.
+     */
+    function editSidecar(change, describe, after) {
+        if (!ready || !escapeVerified) { return refuseEdit("the panel is not ready yet"); }
+        var projectPath = binding.projectPath || "";
+        if (!projectPath) { return refuseEdit("save the project first: watch folders are saved next to the .prproj"); }
+        var wc = modules.watchconfig;
+        var read = wc.read(projectPath);
+        var doc;
+        if (read.status === "ok") {
+            doc = read.doc;
+        } else if (read.status === "missing") {
+            var aside = wc.corruptAside(projectPath);
+            if (aside) { return refuseEdit("the watch-folder file was broken and moved aside to " + aside + " - fix it first"); }
+            doc = wc.emptyDoc();
+        } else {
+            return refuseEdit("this project's watch-folder file cannot be changed by this Bin Sync (see the log)");
+        }
+
+        var result = change(doc, path.dirname(projectPath));
+        if (!result.ok) { return refuseEdit(result.error); }
+        try {
+            wc.write(projectPath, doc);
+        } catch (e) {
+            return refuseEdit("could not write the watch-folder file: " + e.message);
+        }
+        folderMessage = null;
+        log(describe(result), "good");
+        if (after) { after(result); }
+        previewPlan = null;
+        return checkBinding().then(function () {
+            /* Not started yet: the Preview on screen is out of date, so run it again. */
+            var refresh = binding.ok && !consented && !startDecision;
+            actOnStartDecision();
+            if (refresh) { previewOnly(); }
+            renderNow();
+            return result;
+        });
+    }
+
+    function addFolderPath(absPath) {
+        var abs = path.resolve(String(absPath || ""));
+        var stat = null;
+        try { stat = fs.statSync(abs); } catch (e) { stat = null; }
+        if (!stat) { return refuseEdit(abs + " cannot be found"); }
+        if (!stat.isDirectory()) { return refuseEdit(path.basename(abs) + " is a file - only folders can be watched"); }
+        return editSidecar(function (doc, projectDir) {
+            return modules.watchconfig.addFolder(doc, projectDir, abs);
+        }, function (result) {
+            return "Watching " + modules.paths.toSlashes(abs) + " -> bin " + result.folder.target.binName;
+        });
+    }
+
+    /* S8: window.cep.fs.showOpenDialogEx(false, true, title, dir) -> { err, data: [path] }; Cancel -> []. */
+    function pickFolder() {
+        var cepFs = window.cep && window.cep.fs;
+        if (!cepFs || typeof cepFs.showOpenDialogEx !== "function") {
+            return refuseEdit("the folder picker is not available here - drag the folder onto the panel instead");
+        }
+        var start = binding.projectPath ? path.dirname(binding.projectPath) : "";
+        var picked = cepFs.showOpenDialogEx(false, true, "Choose a folder to watch", start);
+        if (!picked || picked.err || !picked.data || !picked.data.length) { return Promise.resolve(null); }
+        return addFolderPath(picked.data[0]);
+    }
+
+    function watchProjectFolder() {
+        if (!binding.projectPath) { return refuseEdit("save the project first: watch folders are saved next to the .prproj"); }
+        return addFolderPath(path.dirname(binding.projectPath));
+    }
+
+    function folderLabel(id) {
+        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
+        return row ? row.name : id;
+    }
+
+    function editFolder(id, changes) {
+        return editSidecar(function (doc) {
+            return modules.watchconfig.updateFolder(doc, id, changes);
+        }, function (result) {
+            return "Saved " + folderLabel(id) + ": " + Object.keys(changes).join(", ") +
+                (result.placementChanged ? " - items already in the project stay where they are; new files follow" : "");
+        });
+    }
+
+    /* D11: the folder leaves the sidecar at once; its items wait for an answer under Needs you. */
+    function removeFolder(id) {
+        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
+        var label = row ? row.name : id;
+        return editSidecar(function (doc) {
+            return modules.watchconfig.removeFolder(doc, id);
+        }, function () {
+            return "Stopped watching " + label + ".";
+        }, function () {
+            if (!memory) { return; }
+            var entry = modules.unwatch.begin(memory, id, { label: label, root: row ? row.root : "" });
+            var counts = modules.unwatch.counts(entry);
+            if (!counts.items && !counts.bins) { modules.unwatch.finish(memory, id); }
+            saveMemory("stopping watching " + label);
+        });
+    }
+
+    function answerUnwatch(id, decision, rel) {
+        var entry = memory && memory.pending.unwatch[id];
+        if (!entry) { log("That question belongs to a project that is no longer open.", "warn"); return Promise.resolve(); }
+        if (decision === "keep") {
+            modules.unwatch.finish(memory, id);
+            saveMemory("keeping " + entry.label);
+            log("Kept everything " + entry.label + " brought in. The mirror has forgotten that folder.", "");
+            renderNow();
+            return Promise.resolve();
+        }
+        if (unwatchBusy) { return Promise.resolve(); }
+        unwatchBusy = true;
+        log(decision === "force" ? "Removing anyway: " + rel : "Removing what " + entry.label + " brought in ...", "");
+        return host.index().then(function (index) {
+            var actions = modules.unwatch.planRemoval(entry, index, decision === "force" ? { force: [rel] } : null);
+            if (!actions.length) { return { summary: modules.unwatch.applyResults(entry, [], {}) }; }
+            return host.apply(actions, config.batchSize).then(function (results) {
+                return { summary: modules.unwatch.applyResults(entry, actions, results) };
+            });
+        }).then(function (out) {
+            var s = out.summary;
+            log("Removed " + s.removed + " item" + (s.removed === 1 ? "" : "s") + " and " + s.binsRemoved + " bin" +
+                (s.binsRemoved === 1 ? "" : "s") + " of " + entry.label + ".", "good");
+            s.refused.forEach(function (r) {
+                log("  kept " + r + ": it is used in a sequence (Remove anyway is under Needs you)", "warn");
+            });
+            s.failed.forEach(function (r) { log("  could not remove " + r + " - press Remove again to retry", "bad"); });
+            if (s.done) {
+                if (entry.binsCreated.length) {
+                    log("  left " + entry.binsCreated.join(", ") + ": still holds things the mirror did not put there", "");
+                }
+                modules.unwatch.finish(memory, id);
+            }
+            saveMemory("removing " + entry.label);
+        }).catch(function (error) {
+            log("Removing " + entry.label + " failed: " + error.message, "bad");
+        }).then(function () {
+            unwatchBusy = false;
+            renderNow();
+        });
+    }
+
+    /* S7: a folder dropped from Explorer arrives as dataTransfer.files[i].path, absolute. */
+    function armDrop() {
+        window.addEventListener("dragover", function (e) { if (e && e.preventDefault) { e.preventDefault(); } });
+        window.addEventListener("drop", function (e) {
+            if (!e) { return; }
+            if (e.preventDefault) { e.preventDefault(); }
+            var files = (e.dataTransfer && e.dataTransfer.files) || [];
+            var list = [];
+            for (var i = 0; i < files.length; i++) { if (files[i] && files[i].path) { list.push(files[i].path); } }
+            if (!list.length) { refuseEdit("nothing usable was dropped - drop a folder from Explorer"); return; }
+            var chain = Promise.resolve();
+            list.forEach(function (p) { chain = chain.then(function () { return addFolderPath(p); }); });
+        });
+    }
+
     /* ---------- dev buttons ---------- */
 
     function reportIndex() {
@@ -553,12 +862,15 @@
         intervalMs = intervalEl ? (parseInt(intervalEl.value, 10) || config.scanIntervalMs) : config.scanIntervalMs;
 
         ui = window.__binsyncUi.createUi({
-            onStart: function () { createTheLoop().start(); renderNow(); },
+            onStart: function () {
+                consentNow(true).then(function () { createTheLoop().start(); renderNow(); })
+                    .catch(function (error) { log("Start failed: " + error.message, "bad"); });
+            },
             onStop: function () { if (loop) { loop.stop(); } renderNow(); },
             onScanNow: function () {
-                var active = createTheLoop();
                 log("Scanning now ...", "");
-                active.tick().then(renderNow, renderNow);
+                consentNow(false).then(function () { return createTheLoop().tick(); })
+                    .then(renderNow, function (error) { log("Scan failed: " + error.message, "bad"); renderNow(); });
             },
             onPreview: previewOnly,
             onInterval: function (ms) {
@@ -567,8 +879,14 @@
                 log("Looking for changes every " + Math.round(ms / 1000) + "s.", "");
             },
             onApproval: answer,
-            onRetry: retry
+            onRetry: retry,
+            onAddFolder: pickFolder,
+            onWatchProjectFolder: watchProjectFolder,
+            onEditFolder: editFolder,
+            onRemoveFolder: removeFolder,
+            onUnwatch: answerUnwatch
         });
+        armDrop();
         renderNow();
 
         bridge.whenReady(function () {
@@ -588,9 +906,10 @@
                     if (devForget) { devForget.onclick = forgetMemory; }
 
                     ready = true;
-                    log("Ready. The mirror runs for the open project's watch folder, which lives in " +
+                    log("Ready. The mirror runs for the open project's watch folders, which live in " +
                         "<Project>.binsync.json beside the .prproj.", "good");
                     renderNow();
+                    supervise();
                 })
                 .catch(function (error) {
                     log("Startup failed: " + error.message, "bad");
