@@ -27,18 +27,18 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
   Premiere restart (or panel reload).
 - The v1 `state.json` was retired to `%LOCALAPPDATA%\PremiereBinSync\state.v1-retired.json` on
-  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (only the step 4 fixture's so
-  far), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
+  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (none at the moment), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
   project `ads\_binsync-test` was deleted after the step 3 checks.
 - `B2A4_26.binsync.json` exists beside `B2A4_26.prproj` (migrated, all of `ads/`). B2A4_26 has
   not been mirrored since 01-10-2026: Preview shows 104 imports, 10 of them moved files.
-- The step 4 fixture `C:\Temp\binsync-fixture\` (sidecar for `SFX` wrapper/nest and `Footage` bin
-  `Shoot`/flatten, real media, `fixture.prproj`) has done its job. Delete it, and its memory file
-  `PremiereBinSync\projects\d098340b90546952.json`, once Premiere no longer has `fixture.prproj` open.
+- The step 4/5 fixture `C:\Temp\binsync-fixture\`, its memory file and the spike media
+  (`PremiereBinSync\spike2\`) were deleted on 2026-11-27. Step 6 needs a new throwaway project and
+  fixture: rebuild it as step 4's verification describes, with **real** media (a filler-byte file with
+  a media extension triggers Premiere's modal import-failure dialog).
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
   open (D20). Start is still manual until step 6.
 - The step 5 spike buttons (**Run spikes** / **Clean up spikes**) stay in the developer row: dev
-  only, throwaway projects only. Their media lives in `PremiereBinSync\spike2\` and can be deleted.
+  only, throwaway projects only. Their media is recreated in `PremiereBinSync\spike2\` on each run.
 - Tests: `node --test test/*.test.js` from `TOOL\` → **180 pass**. If the suite ever hangs, run it with
   `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
 - Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
