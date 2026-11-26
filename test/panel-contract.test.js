@@ -75,11 +75,11 @@ function makeDom() {
  * The panel talks to Premiere through cep.evalScript. Two kinds of script arrive: the .jsx source
  * itself (load it, like the host does) and expressions to evaluate (run them against the mock).
  */
-function makeCep(context) {
+function makeCep(context, extensionDir) {
     var cep = {
         loadedJsx: 0,
         getSystemPath: function (what) {
-            return what === "extension" ? "file:///" + EXTENSION.split(path.sep).join("/") : null;
+            return what === "extension" ? "file:///" + extensionDir.split(path.sep).join("/") : null;
         },
         getHostEnvironment: function () { return { appName: "PPRO", appVersion: "26.5.1" }; },
         evalScript: function (script, callback) {
@@ -113,13 +113,16 @@ function boot(options) {
         return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
     });
     var context = fake.create({ projectPath: projectPath, items: items });
+    /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
+       plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
+    var extensionDir = opts.extensionDir || EXTENSION;
     var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
     var dom = makeDom();
     var timers = [];
     var listeners = {};
 
     var windowStub = {
-        __adobe_cep__: makeCep(context),
+        __adobe_cep__: makeCep(context, extensionDir),
         /* The mirror is pointed at the temp tree and a temp state directory: a test must never read
            or write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync\state.json. */
         __binsyncConfig: {
@@ -138,7 +141,7 @@ function boot(options) {
         }
     };
 
-    var sourceOf = function (file) { return fs.readFileSync(path.join(EXTENSION, file), "utf8"); };
+    var sourceOf = function (file) { return fs.readFileSync(path.join(extensionDir, file), "utf8"); };
     var load = function (file) {
         var factory = new Function("window", "document", "require", "setTimeout", "clearTimeout", "console",
                                    sourceOf(file) + "\n//# sourceURL=" + file);
@@ -381,8 +384,11 @@ async function waitFor(description, condition, timeoutMs) {
     throw new Error("timed out waiting for: " + description);
 }
 
-test("the panel boots, finds the engine through the junction and starts a mirroring cycle", async function () {
-    var app = boot();
+test("the panel boots from a plain copy of the extension folder and starts a mirroring cycle", async function () {
+    var copyParent = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-installed-"));
+    var installed = path.join(copyParent, "com.rishabh.binsync");
+    fs.cpSync(EXTENSION, installed, { recursive: true });
+    var app = boot({ extensionDir: installed });
     try {
         await waitFor("the panel to become ready", function () {
             return app.byId.btnStart.disabled === false;
@@ -408,6 +414,7 @@ test("the panel boots, finds the engine through the junction and starts a mirror
         assert.equal(app.byId.pill.textContent, "stopped");
     } finally {
         app.stop();
+        fs.rmSync(copyParent, { recursive: true, force: true });
     }
 });
 

@@ -17,10 +17,10 @@ var assert = require("node:assert/strict");
 var fake = require("./helpers/fake-premiere");
 var fixture = require("./helpers/fixture");
 var hostModule = require("../extension/js/host");
-var scanner = require("../engine/scanner");
-var planner = require("../engine/planner");
-var stateModule = require("../engine/state");
-var configModule = require("../engine/config");
+var scanner = require("../extension/engine/scanner");
+var planner = require("../extension/engine/planner");
+var stateModule = require("../extension/engine/state");
+var configModule = require("../extension/engine/config");
 
 /* Exactly what the panel will do on every scan tick. */
 function makeRunner(context, config) {
@@ -294,7 +294,7 @@ test("an in-use item is refused, and only a deliberate force removes it", async 
 });
 
 test("the loop holds a removal for approval, and only then applies it", async function () {
-    var loopModule = require("../engine/loop");
+    var loopModule = require("../extension/engine/loop");
     var t = setup({ "b-rolls/doomed.mp4": 50, "statics/keep.png": 20 });
     var rel = "b-rolls/doomed.mp4";
     try {

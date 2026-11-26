@@ -8,8 +8,8 @@ var test = require("node:test");
 var assert = require("node:assert/strict");
 var path = require("path");
 
-var scanner = require("../engine/scanner");
-var configModule = require("../engine/config");
+var scanner = require("../extension/engine/scanner");
+var configModule = require("../extension/engine/config");
 var fixture = require("./helpers/fixture");
 
 function cfgFor(root) {

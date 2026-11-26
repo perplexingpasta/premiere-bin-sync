@@ -1,13 +1,10 @@
 /*
- * tool-path - the bug that broke the first real Premiere session.
+ * tool-path - the extension folder is self-contained.
  *
- * panel-host.js needs the engine folder, and it cannot get there with path arithmetic: the extension
- * folder in AppData is a JUNCTION, and "junction/.." resolves through the LINK's parent (Adobe's
- * CEP\extensions folder), not the real tool folder. The first session died with
- * "Cannot find module '...\Adobe\CEP\extensions\engine\protocol.js'".
- *
- * These tests extract the real resolver from the shipped file and run it against a real junction, so
- * the same mistake cannot come back quietly.
+ * v1 kept the engine beside the extension and reached it through the AppData junction, which broke
+ * the first real session ("Cannot find module '...\Adobe\CEP\extensions\engine\protocol.js'") and
+ * made a copy-install impossible. v2 ships the engine INSIDE extension/, so a plain copy of that one
+ * folder - what install.ps1 makes on a PC that has never seen this repo - is all the panel needs.
  */
 "use strict";
 
@@ -17,75 +14,37 @@ var fs = require("fs");
 var os = require("os");
 var path = require("path");
 
-var fixture = require("./helpers/fixture");
+var EXTENSION = path.join(__dirname, "..", "extension");
 
-var PANEL_HOST = path.join(__dirname, "..", "extension", "js", "panel-host.js");
-var TOOL_DIR = path.join(__dirname, "..");
-
-function loadResolver() {
-    var source = fs.readFileSync(PANEL_HOST, "utf8");
-    var at = source.indexOf("function resolveToolDir");
-    if (at < 0) { throw new Error("panel-host.js no longer defines resolveToolDir"); }
-    var open = source.indexOf("{", at);
-    var depth = 0;
-    for (var i = open; i < source.length; i++) {
-        if (source[i] === "{") { depth++; }
-        else if (source[i] === "}") {
-            depth--;
-            if (depth === 0) {
-                var body = source.slice(at, i + 1);
-                return new Function("fs", "path", body + "\nreturn resolveToolDir;")(fs, path);
-            }
-        }
-    }
-    throw new Error("unbalanced braces after resolveToolDir");
+function copyExtension() {
+    var parent = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-copy-"));
+    var copy = path.join(parent, "com.rishabh.binsync");
+    fs.cpSync(EXTENSION, copy, { recursive: true });
+    return { parent: parent, dir: copy };
 }
 
-test("resolveToolDir sees through a junction to the real tool folder", function (t) {
-    var resolveToolDir = loadResolver();
-    var linkParent = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-junction-"));
-    var link = path.join(linkParent, "com.rishabh.binsync");
-
-    if (!fixture.tryJunction(link, path.join(TOOL_DIR, "extension"))) {
-        t.diagnostic("junctions unavailable here - asserting the plain-path case only");
-        try {
-            assert.equal(path.resolve(resolveToolDir(path.join(TOOL_DIR, "extension"))),
-                         path.resolve(TOOL_DIR));
-        } finally {
-            fs.rmSync(linkParent, { recursive: true, force: true });
-        }
-        return;
-    }
-
+test("a plain copy of the extension folder carries its whole engine", function () {
+    var copy = copyExtension();
     try {
-        var found = resolveToolDir(link);
-        assert.ok(found, "a junction to the extension folder must resolve to the tool folder");
-        assert.equal(path.resolve(found), path.resolve(TOOL_DIR), "resolved " + found);
-        assert.ok(fs.existsSync(path.join(found, "engine", "protocol.js")));
-        assert.ok(fs.existsSync(path.join(found, "extension", "js", "host.js")));
+        ["protocol", "paths", "scanner", "planner", "loop", "state", "config", "sniff"].forEach(function (name) {
+            var file = path.join(copy.dir, "engine", name + ".js");
+            assert.ok(fs.existsSync(file), "engine/" + name + ".js is inside the extension");
+            assert.ok(require(file), "and loads from the copy");
+        });
+        /* host.js reaches the engine by a path relative to itself: it must resolve inside the copy. */
+        var host = require(path.join(copy.dir, "js", "host.js"));
+        assert.equal(typeof host.createHost, "function");
+        var protocolPath = require.resolve(path.join(copy.dir, "engine", "protocol.js"));
+        assert.ok(require.cache[protocolPath], "host.js used the copy's own engine/protocol.js");
     } finally {
-        try { require("child_process").execFileSync("cmd.exe", ["/c", "rmdir", link], { stdio: "ignore" }); }
-        catch (e) { /* best effort */ }
-        fs.rmSync(linkParent, { recursive: true, force: true });
+        fs.rmSync(copy.parent, { recursive: true, force: true });
     }
 });
 
-test("resolveToolDir returns null when the engine is genuinely absent", function () {
-    var resolveToolDir = loadResolver();
-    var lonely = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-lonely-"));
-    try {
-        /* A copy of extension/ alone: the honest answer is null, so the panel can say why instead of
-           reporting a baffling module error. */
-        fs.mkdirSync(path.join(lonely, "js"), { recursive: true });
-        assert.equal(resolveToolDir(path.join(lonely, "js")), null);
-    } finally {
-        fs.rmSync(lonely, { recursive: true, force: true });
-    }
-});
-
-test("resolveToolDir does not walk past the tool folder into the repo", function () {
-    var resolveToolDir = loadResolver();
-    var found = resolveToolDir(path.join(TOOL_DIR, "extension", "js"));
-    assert.equal(path.resolve(found), path.resolve(TOOL_DIR),
-        "the first ancestor holding engine/protocol.js is the tool folder itself");
+test("the panel finds its engine inside the extension folder, with no walking up", function () {
+    var source = fs.readFileSync(path.join(EXTENSION, "js", "panel-host.js"), "utf8");
+    assert.ok(source.indexOf("resolveToolDir") < 0, "the junction resolver is gone");
+    assert.ok(source.indexOf("toolDir") < 0, "no tool folder outside the extension is used");
+    var host = fs.readFileSync(path.join(EXTENSION, "js", "host.js"), "utf8");
+    assert.ok(host.indexOf("../../engine") < 0, "host.js does not reach outside the extension");
 });

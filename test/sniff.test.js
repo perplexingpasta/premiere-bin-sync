@@ -16,7 +16,7 @@ var assert = require("node:assert/strict");
 var fs = require("fs");
 var path = require("path");
 
-var sniff = require("../engine/sniff");
+var sniff = require("../extension/engine/sniff");
 var fixture = require("./helpers/fixture");
 
 /* The real first bytes, taken from the files that failed. */

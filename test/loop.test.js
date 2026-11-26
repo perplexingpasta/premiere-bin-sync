@@ -11,8 +11,8 @@
 var test = require("node:test");
 var assert = require("node:assert/strict");
 
-var loopModule = require("../engine/loop");
-var configModule = require("../engine/config");
+var loopModule = require("../extension/engine/loop");
+var configModule = require("../extension/engine/config");
 
 function action(type, extra) {
     var base = { type: type, rel: type + ".mp4" };

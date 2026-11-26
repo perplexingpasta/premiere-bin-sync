@@ -13,14 +13,14 @@
  */
 "use strict";
 
-var protocol = require("../../engine/protocol");
+var protocol = require("../engine/protocol");
 
 /* Fixed vectors for the startup parity check. Deliberately awkward: spaces, backslashes, a literal
    backslash-t that must not become a tab, and non-ASCII that must survive the bridge. */
 var ESCAPE_VECTORS = [
     "",
     "plain.mp4",
-    "C:\\Users\\rexon\\Creative Strategy\\brands\\cupidsgram\\ads\\b-rolls\\clip.mp4",
+    "C:\\Users\\editor\\Creative Work\\media\\b-rolls\\clip.mp4",
     "references/ai people/sarah lexis - ugc girl in bedroom/1.png",
     "C:\\t",
     "back\\\\slash.mp4",

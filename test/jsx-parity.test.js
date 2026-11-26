@@ -16,8 +16,8 @@ var fs = require("fs");
 
 var fake = require("./helpers/fake-premiere");
 var hostModule = require("../extension/js/host");
-var protocol = require("../engine/protocol");
-var paths = require("../engine/paths");
+var protocol = require("../extension/engine/protocol");
+var paths = require("../extension/engine/paths");
 
 test("binsync.jsx loads and exposes the expected entry points", function () {
     var context = fake.create({ projectPath: "C:\\ads\\test.prproj" });
@@ -80,7 +80,7 @@ test("the escape table survives non-ASCII, backslashes and literal escape sequen
     var context = fake.create({});
     var host = hostModule.createHost(context.invoke);
     var vectors = [
-        "C:\\Users\\rexon\\Creative Strategy\\brands\\cupidsgram\\ads\\b-rolls\\clip.mp4",
+        "C:\\Users\\editor\\Creative Work\\media\\b-rolls\\clip.mp4",
         "C:\\t",                                  /* literal backslash-t: must NOT become a tab */
         "back\\\\slash.mp4",
         "unicode \u00e9\u00e8\u00fc\u00f1 \u2013 em dash",

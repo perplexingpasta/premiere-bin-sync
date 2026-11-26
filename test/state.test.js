@@ -11,7 +11,7 @@ var fs = require("fs");
 var os = require("os");
 var path = require("path");
 
-var stateModule = require("../engine/state");
+var stateModule = require("../extension/engine/state");
 
 function tmpConfig(root) {
     return { stateDir: fs.mkdtempSync(path.join(os.tmpdir(), "binsync-state-")), watchedRoot: root || "C:\\ads" };

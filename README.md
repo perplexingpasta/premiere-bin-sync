@@ -28,8 +28,10 @@ install.cmd
 
 What it writes, so nothing is a surprise:
 
-- `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync` — a **junction** pointing at `extension\`
-  in this folder, so edits here are live in Premiere
+- `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync` — a **copy** of `extension\` (which
+  holds the panel and the engine, so it works on a PC without this repo). For development,
+  `install.ps1 -Dev` makes a **junction** to `extension\` instead, so edits here are live in Premiere.
+  `make-package.ps1` builds `distin-sync-<version>.zip` to install on another PC.
 - `HKCU\Software\Adobe\CSXS.9 … CSXS.15` → `PlayerDebugMode = "1"` (string) — Adobe's flag that
   lets unsigned CEP extensions load. Required for any self-built panel. Applied to the whole range
   because it is unclear which version key 26.5 reads.
@@ -73,7 +75,7 @@ in [SESSION.md](SESSION.md).
 ## Layout
 
 ```
-extension/             the panel itself (this is what gets junctioned into AppData)
+extension/             the panel itself, engine included (this is what gets copied into AppData)
   CSXS/manifest.xml    bundle id, host range, CEF flags + ScriptPath for the ExtendScript
   index.html           panel UI
   js/host.js           Node-side driver: index/apply/save/selfTest, chunking, result parsing
@@ -82,10 +84,11 @@ extension/             the panel itself (this is what gets junctioned into AppDa
   js/panel-host.js     the app: engine + host layer + timer loop + approvals
   jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
   jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
-engine/                pure Node, no Premiere: config, paths, protocol, scanner, planner, state,
+  engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, state,
                        sniff (contents vs file name), loop
-  dryrun.js            preview the action list for a real folder - writes nothing
-install.ps1 / .cmd     install + verify (and -Uninstall)
+    dryrun.js          preview the action list for a real folder - writes nothing
+install.ps1 / .cmd     install (copy, or -Dev junction) + verify (and -Uninstall)
+make-package.ps1       build dist/bin-sync-<version>.zip for another PC
 test/                  unit + integration tests, no Premiere and no dependencies
   helpers/fake-premiere.js   a mock Premiere, so the real .jsx can be executed in Node
   panel-contract.test.js     the three real panel files, run against that mock and a DOM stub
@@ -96,13 +99,13 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 112 tests: paths, protocol, scanner, sniff, planner, state, the
+node --test test/*.test.js    # 115 tests: paths, protocol, scanner, sniff, planner, state, the
                               #             loop's budget/trust/save/stop rules, escape parity with
                               #             the real .jsx, the whole loop through a mock Premiere, and
                               #             the three real panel files against that mock + a DOM stub
-node engine/dryrun.js         # the action list for the configured folder - writes nothing
-node engine/dryrun.js --json  # machine-readable
-node engine/dryrun.js --root "D:\some\folder" --limit 30
+node extension/engine/dryrun.js         # the action list for the configured folder - writes nothing
+node extension/engine/dryrun.js --json  # machine-readable
+node extension/engine/dryrun.js --root "D:\some\folder" --limit 30
 ```
 
 Zero dependencies, no Premiere involved. The tests read the real shipped files and extract the

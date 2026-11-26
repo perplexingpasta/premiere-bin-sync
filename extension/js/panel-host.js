@@ -35,39 +35,13 @@
         return;
     }
 
-    /*
-     * The extension folder in AppData is a JUNCTION to this repo. Path arithmetic cannot see through
-     * it: `extDir + "/.."` resolves through the LINK's parent, which is Adobe's CEP\extensions folder,
-     * not the tool folder. So ask the filesystem for the real path first, then walk upward looking for
-     * engine/protocol.js. Walking up also covers a copy-install, where the engine simply is not there
-     * and the honest answer is "cannot load" with a reason, not a confusing module error.
-     */
-    function resolveToolDir(startDir) {
-        var candidates = [];
-        try { candidates.push(fs.realpathSync(startDir)); } catch (e) { /* not a link, or gone */ }
-        candidates.push(startDir);
-
-        for (var c = 0; c < candidates.length; c++) {
-            var dir = candidates[c];
-            for (var depth = 0; depth < 4; depth++) {
-                var probe = path.join(dir, "engine", "protocol.js");
-                try { if (fs.existsSync(probe)) { return dir; } } catch (e) { /* keep walking */ }
-                var parent = path.dirname(dir);
-                if (!parent || parent === dir) { break; }
-                dir = parent;
-            }
-        }
-        return null;
-    }
-
-    var toolDir = resolveToolDir(extDir);
-    if (!toolDir) {
-        log("The engine folder is not reachable from " + extDir + ".", "bad");
-        log("install.ps1 keeps the engine beside the extension by junction; a copy of extension/ alone " +
-            "cannot work. Re-run install.cmd, then restart Premiere.", "bad");
+    /* The engine ships inside the extension folder, so a plain copy of that one folder (what
+       install.ps1 makes) is complete. Nothing outside it is ever reached for. */
+    var engineDir = path.join(extDir, "engine");
+    if (!fs.existsSync(path.join(engineDir, "protocol.js"))) {
+        log("The engine folder is missing from " + extDir + ". Re-run install.cmd, then restart Premiere.", "bad");
         return;
     }
-    log("Tool folder resolved to " + toolDir, "");
 
     var modules = null;
     var host = null;
@@ -84,14 +58,14 @@
     function loadModules() {
         if (modules) { return modules; }
         modules = {
-            protocol: nodeRequire(path.join(toolDir, "engine", "protocol.js")),
-            host: nodeRequire(path.join(toolDir, "extension", "js", "host.js")),
-            scanner: nodeRequire(path.join(toolDir, "engine", "scanner.js")),
-            planner: nodeRequire(path.join(toolDir, "engine", "planner.js")),
-            loop: nodeRequire(path.join(toolDir, "engine", "loop.js")),
-            state: nodeRequire(path.join(toolDir, "engine", "state.js")),
-            config: nodeRequire(path.join(toolDir, "engine", "config.js")),
-            paths: nodeRequire(path.join(toolDir, "engine", "paths.js"))
+            protocol: nodeRequire(path.join(engineDir, "protocol.js")),
+            host: nodeRequire(path.join(extDir, "js", "host.js")),
+            scanner: nodeRequire(path.join(engineDir, "scanner.js")),
+            planner: nodeRequire(path.join(engineDir, "planner.js")),
+            loop: nodeRequire(path.join(engineDir, "loop.js")),
+            state: nodeRequire(path.join(engineDir, "state.js")),
+            config: nodeRequire(path.join(engineDir, "config.js")),
+            paths: nodeRequire(path.join(engineDir, "paths.js"))
         };
         return modules;
     }
@@ -371,7 +345,7 @@
         try {
             modules = loadModules();
         } catch (e) {
-            log("Cannot load the engine through the junction: " + e.message, "bad");
+            log("Cannot load the engine: " + e.message, "bad");
             return;
         }
 

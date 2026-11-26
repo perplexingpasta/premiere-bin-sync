@@ -1,12 +1,12 @@
 /*
  * dryrun.js - turn a real folder into the action list the mirror would execute.
  *
- *   node engine/dryrun.js                                  preview the configured watched root
- *   node engine/dryrun.js --root "D:\\some\\folder"
- *   node engine/dryrun.js --index project-index.tsv        preview against a captured project
- *   node engine/dryrun.js --state path/to/state.json       use a real state file (read-only)
- *   node engine/dryrun.js --json                           machine-readable output
- *   node engine/dryrun.js --limit 15                       how many actions to print
+ *   node extension/engine/dryrun.js                                  preview the configured watched root
+ *   node extension/engine/dryrun.js --root "D:\\some\\folder"
+ *   node extension/engine/dryrun.js --index project-index.tsv        preview against a captured project
+ *   node extension/engine/dryrun.js --state path/to/state.json       use a real state file (read-only)
+ *   node extension/engine/dryrun.js --json                           machine-readable output
+ *   node extension/engine/dryrun.js --limit 15                       how many actions to print
  *
  * Nothing here touches Premiere and nothing is written: state is read-only, and the project index
  * is whatever you hand it. With no --index it previews a first run into an empty project, which is
@@ -86,7 +86,7 @@ function describeAction(action) {
 async function main() {
     var args = parseArgs(process.argv);
     if (args.help) {
-        console.log("usage: node engine/dryrun.js [--root PATH] [--index FILE] [--state FILE] [--json] [--limit N]");
+        console.log("usage: node extension/engine/dryrun.js [--root PATH] [--index FILE] [--state FILE] [--json] [--limit N]");
         return 0;
     }
 

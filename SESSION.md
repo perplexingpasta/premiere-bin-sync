@@ -112,5 +112,5 @@ leaves the item exactly as it was. The cheapest deliberate test is to delete one
 **Forget the mirror's memory** (developer row) makes the mirror treat the open project as a stranger:
 next cycle it adopts whatever is already there and imports only what is missing. It deletes nothing.
 
-Uninstall: `powershell -File install.ps1 -Uninstall` (the junction, and with `-ClearDebugFlags` the
+Uninstall: `powershell -File install.ps1 -Uninstall` (the installed panel, and with `-ClearDebugFlags` the
 registry values too).

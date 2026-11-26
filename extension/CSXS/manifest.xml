@@ -8,10 +8,10 @@
 -->
 <ExtensionManifest Version="7.0"
                    ExtensionBundleId="com.rishabh.binsync"
-                   ExtensionBundleVersion="0.1.0"
+                   ExtensionBundleVersion="0.2.0"
                    ExtensionBundleName="Bin Sync">
   <ExtensionList>
-    <Extension Id="com.rishabh.binsync.panel" Version="0.1.0"/>
+    <Extension Id="com.rishabh.binsync.panel" Version="0.2.0"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

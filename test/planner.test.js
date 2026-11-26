@@ -12,9 +12,9 @@ var test = require("node:test");
 var assert = require("node:assert/strict");
 var path = require("path");
 
-var planner = require("../engine/planner");
-var configModule = require("../engine/config");
-var stateModule = require("../engine/state");
+var planner = require("../extension/engine/planner");
+var configModule = require("../extension/engine/config");
+var stateModule = require("../extension/engine/state");
 var fixture = require("./helpers/fixture");
 
 var ROOT = "C:\\fake-ads";

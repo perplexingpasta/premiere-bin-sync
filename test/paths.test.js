@@ -7,8 +7,8 @@
 var test = require("node:test");
 var assert = require("node:assert/strict");
 
-var paths = require("../engine/paths");
-var protocol = require("../engine/protocol");
+var paths = require("../extension/engine/paths");
+var protocol = require("../extension/engine/protocol");
 
 test("isUnder: containment with a separator guard", function () {
     var root = "C:\\Users\\rexon\\Creative Strategy\\creative-strategy-workspace\\brands\\cupidsgram\\ads";
