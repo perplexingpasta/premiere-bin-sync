@@ -460,14 +460,26 @@ Tasks:
   sidecar does nothing, and the log says why.
 
 ### Verification
-- [ ] All tests pass.
-- [ ] Offline exactness: in Premiere, open `B2A4_26.prproj` **with the mirror stopped**, use
+Results of 26-11-2026 (evidence: `logs\panel-2026-11-26.log`). The sidecar was created with the
+task-3 contents, and Preview and the dry run against the exported index agreed exactly: 360 files,
+104 imports, 6 bins to create, 256 adopted, 0 moves, 0 removals. Of the 104 imports, 94 are
+genuinely new (the new `B3A1C2` project folder and new `pixar refs` files, which is why the 6 bins
+are needed). The other 10 are files moved on disk from `references/pixar refs/` into
+`references/pixar refs/extra/`. The project still holds their old, now offline, items, and with no
+memory for this project nothing links the old path to the new one, so Start would import them a
+second time. That is a known gap, not a step-3 regression: v1 had no memory for B2A4_26 either.
+Recognising a moved file from an offline item (same name and size) belongs to the rename work, not
+to this step. Start was not pressed. The three project switches logged no memory reset; no memory
+file has been written yet, because nothing has been applied.
+
+- [x] All tests pass.
+- [x] Offline exactness: in Premiere, open `B2A4_26.prproj` **with the mirror stopped**, use
       Export index, then run
       `node extension/engine/dryrun.js --project "<B2A4_26.prproj>" --index "<tsv>"`. Expected:
       `imports` = the number of media files in `ads/` that are genuinely not in the project (0 if
       nothing new was added since 01-10-2026), `bins to create: 0`, everything else adopted, and no
       `move` actions.
-- [ ] In Premiere, `B2A4_26.prproj`: the panel creates `B2A4_26.binsync.json` next to it (check
+- [~] In Premiere, `B2A4_26.prproj`: the panel creates `B2A4_26.binsync.json` next to it (check
       the file contents against task 3). Preview matches the dry run's numbers exactly. Start runs
       without importing duplicates.
 - [ ] In Premiere: switch to an unrelated project and back three times. The memory file for
