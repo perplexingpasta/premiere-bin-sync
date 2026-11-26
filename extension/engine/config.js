@@ -66,7 +66,12 @@ function defaults(overrides) {
             refresh: true,
             changePath: false,
             remove: false,
-            removeBin: false
+            removeBin: false,
+            /* Step 7: a colour is harmless (D12) and a quiet image sequence is an import; a sequence
+               that grew after it was imported is re-read only after a yes. */
+            setLabel: true,
+            importSequence: true,
+            extendSequence: false
         },
 
         /* How absent a file has to be before the mirror believes it is gone: at least this many
@@ -79,6 +84,11 @@ function defaults(overrides) {
            project, so a tick applies at most this many actions and shrinks its own chunk when a
            chunk turns out to be slow. The project is saved only after this long with no changes. */
         loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 120000 },
+
+        /* Image sequences (D14), for folders with imageSequences on: a run is this many numbered
+           stills or more, and it is imported only once nothing about it has changed for this long. */
+        sequenceMinFrames: 3,
+        sequenceQuietMs: 10000,
 
         mediaExtensions: MEDIA_EXTENSIONS.slice(),
         ignoredExtensions: IGNORED_EXTENSIONS.slice(),

@@ -651,3 +651,157 @@ test("every action, question and flag says which folder it belongs to", function
     assert.equal(result.flagged[0].folderId, "f-sfx001");
     assert.equal(result.folderId, "f-sfx001");
 });
+
+/* ---------- step 7: labels, Import Date, image sequences ---------- */
+
+var sequencesModule = require("../extension/engine/sequences");
+
+function sfxItem(rel, extra) {
+    var item = { nodeId: "n-" + rel, binPath: "SFX", mediaPath: path.join(SFX_ROOT, rel) };
+    Object.keys(extra || {}).forEach(function (k) { item[k] = extra[k]; });
+    return item;
+}
+function tracked(state, rel, binPath) {
+    state.files[rel] = { size: 10, mtimeMs: OLD, binPath: binPath || "SFX", nodeId: "n-" + rel };
+    return state;
+}
+
+test("labels: a tracked item whose colour differs from the folder's gets setLabel, which runs by itself", function () {
+    var state = tracked(tracked(stateModule.emptyFolder(), "a.wav"), "b.wav");
+    var result = run({
+        snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD), "b.wav": f(10, OLD) }),
+        folder: sfxFolder({ label: 4 }), state: state,
+        project: { items: [sfxItem("a.wav", { label: 2 }), sfxItem("b.wav", { label: 4 })], bins: ["SFX"] }
+    });
+    var labels = result.actions.filter(function (x) { return x.type === "setLabel"; });
+    assert.equal(labels.length, 1, "only the one that differs");
+    assert.equal(labels[0].label, 4);
+    assert.equal(labels[0].mediaPath, path.join(SFX_ROOT, "a.wav"));
+    assert.ok(!labels[0].needsApproval, "harmless (D12): no question");
+    assert.equal(result.stats.labels, 1);
+    assert.equal(configModule.defaults().autoApply.setLabel, true);
+});
+
+test("labels: no label set, or a colour the index could not read, means no setLabel", function () {
+    var state = tracked(stateModule.emptyFolder(), "a.wav");
+    var snapshot = fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) });
+    var none = run({ snapshot: snapshot, folder: sfxFolder({ label: null }), state: state,
+                     project: { items: [sfxItem("a.wav", { label: 2 })], bins: ["SFX"] } });
+    assert.equal(none.actions.length, 0);
+    var unknown = run({ snapshot: snapshot, folder: sfxFolder({ label: 4 }), state: state,
+                        project: { items: [sfxItem("a.wav")], bins: ["SFX"] } });
+    assert.equal(unknown.actions.length, 0);
+});
+
+test("labels: the bins the mirror made get the folder's colour too; a bin made by hand does not", function () {
+    var state = tracked(stateModule.emptyFolder(), "a.wav");
+    state.binsCreated = ["SFX"];
+    var result = run({
+        snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) }),
+        folder: sfxFolder({ label: 4 }), state: state,
+        project: { items: [sfxItem("a.wav", { label: 4 })], bins: ["SFX", "Mine"], binLabels: { "SFX": 0, "Mine": 0 } }
+    });
+    assert.deepEqual(result.actions.map(function (x) { return x.type + ":" + (x.binPath || x.rel); }), ["setLabel:SFX"]);
+    assert.equal(result.actions[0].target, "bin");
+});
+
+test("Import Date: every import carries the local time it was planned, as YYYY-MM-DD HH:MM", function () {
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) }), folder: sfxFolder() });
+    var imp = result.actions.filter(function (x) { return x.type === "import"; })[0];
+    assert.match(imp.importDate, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    assert.equal(planner.importDateText(new Date(2026, 10, 27, 9, 5).getTime()), "2026-11-27 09:05");
+});
+
+function frameFiles(from, to, mtimeMs) {
+    var out = {};
+    for (var n = from; n <= to; n++) { out["Shots/frame_" + ("00" + n).slice(-3) + ".png"] = f(10, mtimeMs || OLD); }
+    return out;
+}
+function quietState(files, extra) {
+    var state = stateModule.emptyFolder();
+    var run1 = sequencesModule.detect(files, { minFrames: 3 }).runs[0];
+    state.sequences[run1.key] = sequencesModule.track(run1, files, null, Date.now() - 60000);
+    Object.keys(extra || {}).forEach(function (k) { state.sequences[run1.key][k] = extra[k]; });
+    return { state: state, key: run1.key };
+}
+
+test("sequences off: numbered stills are imported one by one, as before", function () {
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, frameFiles(1, 5)), folder: sfxFolder() });
+    assert.equal(result.stats.imports, 5);
+});
+
+test("sequences: a run that is still changing is invisible - no stills, no sequence yet", function () {
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, frameFiles(1, 5)), folder: sfxFolder({ imageSequences: true }) });
+    assert.equal(result.actions.length, 0, types(result).join(","));
+    assert.equal(result.stats.sequencesWaiting, 1);
+    assert.equal(result.sequences.length, 1, "the quiet clock is handed to memory");
+});
+
+test("sequences: a quiet run becomes ONE importSequence of its first frame, into the bin its folder maps to", function () {
+    var files = frameFiles(1, 60);
+    files["Shots/poster.png"] = f(10, OLD);
+    var q = quietState(files);
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: sfxFolder({ imageSequences: true }), state: q.state });
+    assert.deepEqual(types(result).sort(), ["ensureBin", "ensureBin", "import", "importSequence"].sort());
+    var seq = result.actions.filter(function (x) { return x.type === "importSequence"; })[0];
+    assert.equal(seq.mediaPath, path.join(SFX_ROOT, "Shots/frame_001.png"));
+    assert.equal(seq.binPath, "SFX/Shots");
+    assert.equal(seq.frames, 60);
+    assert.equal(seq.seqKey, q.key);
+    assert.match(seq.importDate, /^\d{4}-/);
+    assert.equal(result.actions.filter(function (x) { return x.type === "import"; })[0].rel, "Shots/poster.png",
+                 "a still that is not part of a run imports as usual");
+});
+
+test("sequences: growth after import is a question; yes is remembered by frame count, no stays quiet", function () {
+    var files = frameFiles(1, 90);
+    var q = quietState(files, { importedFrames: 60 });
+    var project = { items: [sfxItem("Shots/frame_001.png", { binPath: "SFX/Shots" })], bins: ["SFX", "SFX/Shots"] };
+    var folder = sfxFolder({ imageSequences: true });
+    var asked = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
+    assert.deepEqual(types(asked), ["extendSequence"]);
+    var question = asked.actions[0];
+    assert.equal(question.needsApproval, true);
+    assert.equal(question.fromFrames, 60);
+    assert.equal(question.frames, 90);
+    assert.equal(question.name, "Shots/frame_[001-090].png");
+
+    q.state.approvals["seq:" + q.key] = { decision: "approve", fingerprint: "90" };
+    var yes = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
+    assert.equal(yes.actions[0].approved, true);
+    assert.equal(yes.actions[0].needsApproval, false);
+
+    q.state.approvals["seq:" + q.key] = { decision: "deny", fingerprint: "90" };
+    var no = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
+    assert.equal(no.actions.length, 0);
+});
+
+test("sequences: frames removed after import are left alone, said as a warning", function () {
+    var files = frameFiles(1, 40);
+    var q = quietState(files, { importedFrames: 60 });
+    var project = { items: [sfxItem("Shots/frame_001.png", { binPath: "SFX/Shots" })], bins: ["SFX", "SFX/Shots"] };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: sfxFolder({ imageSequences: true }),
+                       state: q.state, project: project });
+    assert.equal(result.actions.length, 0);
+    assert.ok(result.warnings.some(function (w) { return /20 frames fewer/.test(w); }), result.warnings.join(" | "));
+});
+
+test("sequences: a first frame already in the project is adopted as the sequence, not imported again", function () {
+    var files = frameFiles(1, 10);
+    var q = quietState(files);
+    var project = { items: [sfxItem("Shots/frame_001.png", { binPath: "Mine" })], bins: ["Mine"] };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: sfxFolder({ imageSequences: true }),
+                       state: q.state, project: project });
+    assert.equal(result.actions.length, 0, types(result).join(","));
+    assert.equal(result.sequences[0].entry.importedFrames, 10);
+});
+
+test("labels: an imported sequence's clip is labelled like any other item", function () {
+    var files = frameFiles(1, 10);
+    var q = quietState(files, { importedFrames: 10 });
+    var project = { items: [sfxItem("Shots/frame_001.png", { binPath: "SFX/Shots", label: 0 })], bins: ["SFX", "SFX/Shots"] };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: sfxFolder({ imageSequences: true, label: 4 }),
+                       state: q.state, project: project });
+    assert.deepEqual(types(result), ["setLabel"]);
+    assert.equal(result.actions[0].mediaPath, path.join(SFX_ROOT, "Shots/frame_001.png"));
+});

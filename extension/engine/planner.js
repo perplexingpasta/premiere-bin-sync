@@ -37,6 +37,16 @@
 var path = require("path");
 var paths = require("./paths");
 var mapping = require("./mapping");
+var sequences = require("./sequences");
+
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+/* The Import Date value (D17): local time, minutes, the way an editor reads it in a column. */
+function importDateText(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+           pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
 
 function emptyStats() {
     return {
@@ -55,7 +65,11 @@ function emptyStats() {
         binsToCreate: 0,
         binsToRemove: 0,
         conflicts: 0,
-        flagged: 0
+        flagged: 0,
+        labels: 0,
+        sequenceImports: 0,
+        sequencesWaiting: 0,
+        sequenceQuestions: 0
     };
 }
 
@@ -186,7 +200,15 @@ function plan(input) {
         });
     }
 
-    var relPaths = Object.keys(snapshot.files).sort();
+    /* Numbered stills that form a run (imageSequences on) are not files to this planner: the run is
+       handled as one clip in section 2b, and a frame must never be imported as a still on its own. */
+    var detected = settings.imageSequences
+        ? sequences.detect(snapshot.files, { minFrames: config.sequenceMinFrames || 3 })
+        : { runs: [], members: {} };
+    var frameOf = detected.members;
+    var sequenceUpdates = [];
+
+    var relPaths = Object.keys(snapshot.files).filter(function (rel) { return !frameOf[rel]; }).sort();
 
     /* ---------- 1. classify what appeared and what vanished, to spot renames ---------- */
     var appeared = {};      /* rel -> { size, mtimeMs } - settled, unknown to state, not in project */
@@ -317,6 +339,7 @@ function plan(input) {
                 rel: rel,
                 mediaPath: mediaPath,
                 binPath: expectedBin,
+                importDate: importDateText(now),
                 update: { rel: rel, binPath: expectedBin, mediaPath: mediaPath }
             });
             return;
@@ -372,6 +395,89 @@ function plan(input) {
             });
         }
     });
+
+    /* ---------- 2b. image sequences: one clip per quiet run (D14) ---------- */
+    var quietMs = config.sequenceQuietMs === undefined ? 10000 : config.sequenceQuietMs;
+    var sequenceMemory = state.sequences || {};
+    stats.filesOnDisk += Object.keys(frameOf).length;
+    detected.runs.forEach(function (run) {
+        var entry = sequences.track(run, snapshot.files, sequenceMemory[run.key] || null, now);
+        sequenceUpdates.push({ key: run.key, entry: entry });
+        if (!sequences.isReady(entry, now, quietMs)) { stats.sequencesWaiting++; return; }
+
+        var firstRel = entry.importedFrames ? entry.firstRel : run.firstRel;
+        var binPath = mapping.binPathFor(settings, firstRel, aliases);
+        if (binPath === null) { return; }
+        var item = itemForRel(firstRel);
+
+        if (!entry.importedFrames) {
+            /* Already in the project (imported by hand): adopted as the sequence, never imported twice. */
+            if (item) { entry.importedFrames = run.count; entry.firstRel = firstRel; stats.adopts++; return; }
+            if (isGivenUp(firstRel)) { flag(firstRel, "image sequence import keeps failing"); return; }
+            needBin(binPath);
+            stats.sequenceImports++;
+            actions.push({
+                type: "importSequence",
+                rel: firstRel,
+                seqKey: run.key,
+                name: run.name,
+                mediaPath: mediaPathFor(firstRel),
+                binPath: binPath,
+                frames: run.count,
+                importDate: importDateText(now),
+                update: { rel: firstRel, binPath: binPath, mediaPath: mediaPathFor(firstRel) }
+            });
+            return;
+        }
+
+        if (!item) { return; }                                  /* removed in the project: left alone */
+        if (run.count > entry.importedFrames) {
+            /* Re-reading the longer range changes a clip you already have, so it is a question. The
+               answer is tied to the frame count, so more frames later ask again. */
+            var fingerprint = String(run.count);
+            var answer = approvals["seq:" + run.key];
+            var decision = answer && answer.fingerprint === fingerprint ? answer.decision : null;
+            if (decision === "deny") { stats.suppressed++; return; }
+            stats.sequenceQuestions++;
+            actions.push({
+                type: "extendSequence",
+                rel: firstRel,
+                seqKey: run.key,
+                name: run.name,
+                mediaPath: mediaPathFor(firstRel),
+                fromFrames: entry.importedFrames,
+                frames: run.count,
+                fingerprint: fingerprint,
+                needsApproval: decision !== "approve",
+                approved: decision === "approve",
+                update: {}
+            });
+        } else if (run.count < entry.importedFrames) {
+            warnings.push(run.name + ": " + (entry.importedFrames - run.count) + " frames fewer on disk than when " +
+                          "it was imported - the clip is left as it is");
+        }
+    });
+
+    /* ---------- 2c. colour labels (D5, D12: applied at once, no question) ---------- */
+    var label = typeof settings.label === "number" ? settings.label : null;
+    function labelItem(rel) {
+        var item = itemForRel(rel);
+        /* A colour the index could not read is unknown, not wrong: leave it. */
+        if (!item || typeof item.label !== "number" || item.label === label) { return; }
+        stats.labels++;
+        actions.push({ type: "setLabel", target: "item", rel: rel, mediaPath: mediaPathFor(rel), label: label, update: {} });
+    }
+    if (label !== null) {
+        Object.keys(state.files).sort().forEach(labelItem);
+        sequenceUpdates.forEach(function (u) { if (u.entry.importedFrames) { labelItem(u.entry.firstRel); } });
+        /* Only bins the mirror made: a bin made by hand keeps whatever colour you gave it. */
+        (state.binsCreated || []).forEach(function (binPath) {
+            var current = project.binLabels ? project.binLabels[binPath] : undefined;
+            if (!projectBins[binPath] || typeof current !== "number" || current === label) { return; }
+            stats.labels++;
+            actions.push({ type: "setLabel", target: "bin", binPath: binPath, label: label, update: {} });
+        });
+    }
 
     /* ---------- 3. project <- disk (files that vanished) ---------- */
 
@@ -495,6 +601,7 @@ function plan(input) {
         flagged: flagged,
         mismatched: mismatched,
         warnings: warnings,
+        sequences: sequenceUpdates,
         stats: stats,
         folderId: folderId,
         generatedAt: now
@@ -503,6 +610,7 @@ function plan(input) {
 
 module.exports = {
     plan: plan,
+    importDateText: importDateText,
     isSettled: isSettled,
     binExistsOnDisk: binExistsOnDisk,
     binsOnDisk: binsOnDisk,

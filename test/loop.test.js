@@ -115,6 +115,7 @@ function harness(options) {
                 return { changed: actions.length, failed: 0 };
             },
             saveState: function () { calls.saveState++; },
+            notify: function (message) { (calls.notify = calls.notify || []).push(message); },
             saveProject: function () {
                 calls.saveProject++;
                 if (saveProjectFails) { return Promise.reject(new Error("premiere said no")); }
@@ -605,4 +606,35 @@ test("a folder that goes offline is skipped and said once; the others carry on; 
     assert.deepEqual(h.calls.plans.slice(-2), ["A", "B"]);
     assert.equal(h.logLines(/A is back/).length, 1, "and its return is said too: " + JSON.stringify(h.logs));
     assert.deepEqual(h.loop.getStatus().folders.map(function (f) { return f.state; }), ["watching", "watching"]);
+});
+
+/* ---------- step 7: one Events-panel line per cycle that imported something ---------- */
+
+test("the Events line counts what landed per bin, and the failures, and says nothing on a quiet cycle", function () {
+    var slice = [
+        { type: "ensureBin", binPath: "SFX" },
+        { type: "import", rel: "a.wav", binPath: "SFX" },
+        { type: "import", rel: "b.wav", binPath: "SFX" },
+        { type: "import", rel: "c.mp4", binPath: "Shoot" },
+        { type: "importSequence", rel: "f_001.png", binPath: "Shoot" },
+        { type: "import", rel: "bad.mp4", binPath: "Shoot" },
+        { type: "setLabel", rel: "a.wav" },
+        { type: "import", rel: "top.mp4", binPath: "" }
+    ];
+    var results = { 0: { status: "ok" }, 1: { status: "ok" }, 2: { status: "ok" }, 3: { status: "ok" },
+                    4: { status: "ok" }, 5: { status: "fail" }, 6: { status: "ok" }, 7: { status: "ok" } };
+    assert.equal(loopModule.notifyMessage(slice, results),
+                 "Bin Sync: 2 imported into SFX, 2 into Shoot, 1 into the project root; 1 failed - see the panel");
+    assert.equal(loopModule.notifyMessage([{ type: "import", rel: "x", binPath: "A" }], { 0: { status: "fail" } }),
+                 "Bin Sync: 1 failed - see the panel");
+    assert.equal(loopModule.notifyMessage([{ type: "setLabel", rel: "x" }], { 0: { status: "ok" } }), null,
+                 "a colour change alone is not news");
+    assert.equal(loopModule.notifyMessage([], {}), null);
+});
+
+test("the loop sends one Events line per cycle that applied imports, and none on a quiet one", async function () {
+    var h = harness({ plans: [planOf([action("import", { binPath: "SFX" }), action("import", { rel: "b.mp4", binPath: "SFX" })])] });
+    await h.loop.tick();
+    await h.loop.tick();
+    assert.deepEqual(h.calls.notify, ["Bin Sync: 2 imported into SFX"]);
 });

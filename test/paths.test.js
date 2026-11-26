@@ -75,11 +75,32 @@ test("protocol: encodeCommand shapes (bin paths are one field per component)", f
                  ["removeBin", "a", "b"].join(tab));
     assert.equal(protocol.encodeCommand({ type: "refresh", mediaPath: "C:\\ads\\x.mp4" }),
                  ["refresh", protocol.escapeValue("C:\\ads\\x.mp4")].join(tab));
-    assert.equal(protocol.encodeCommand({ type: "import", mediaPath: "C:\\ads\\x.mp4", binPath: "b-rolls" }),
-                 ["import", protocol.escapeValue("C:\\ads\\x.mp4"), "b-rolls"].join(tab));
+    assert.equal(protocol.encodeCommand({ type: "import", mediaPath: "C:\\ads\\x.mp4", binPath: "b-rolls", importDate: "2026-11-27 09:05" }),
+                 ["import", protocol.escapeValue("C:\\ads\\x.mp4"), "2026-11-27 09:05", "b-rolls"].join(tab));
+    assert.equal(protocol.encodeCommand({ type: "importSequence", mediaPath: "C:\\a\\f_001.png", binPath: "SFX/Shots", importDate: "d" }),
+                 ["importSequence", protocol.escapeValue("C:\\a\\f_001.png"), "d", "SFX", "Shots"].join(tab));
+    assert.equal(protocol.encodeCommand({ type: "extendSequence", mediaPath: "C:\\a\\f_001.png", frames: 90 }),
+                 ["extendSequence", protocol.escapeValue("C:\\a\\f_001.png")].join(tab));
+    assert.equal(protocol.encodeCommand({ type: "setLabel", target: "item", mediaPath: "C:\\a\\x.wav", label: 4 }),
+                 ["setLabel", "4", "item", protocol.escapeValue("C:\\a\\x.wav")].join(tab));
+    assert.equal(protocol.encodeCommand({ type: "setLabel", target: "bin", binPath: "SFX/Hits", label: 0 }),
+                 ["setLabel", "0", "bin", "SFX", "Hits"].join(tab));
     assert.equal(protocol.encodeCommand({ type: "changePath", oldMediaPath: "C:\\a\\old.mp4", mediaPath: "C:\\a\\new.mp4" }),
                  ["changePath", protocol.escapeValue("C:\\a\\old.mp4"), protocol.escapeValue("C:\\a\\new.mp4")].join(tab));
     assert.throws(function () { protocol.encodeCommand({ type: "nonsense" }); });
+});
+
+test("protocol: the index carries each item's and each bin's colour label, and round-trips", function () {
+    var tab = protocol.SEPARATOR;
+    var text = ["bin" + tab + "SFX", "label" + tab + "4",
+                "item" + tab + "n1" + tab + protocol.escapeValue("C:\\a\\x.wav") + tab + "SFX", "label" + tab + "2",
+                "item" + tab + "n2" + tab + protocol.escapeValue("C:\\a\\y.wav") + tab + "SFX"].join("\n");
+    var parsed = protocol.parseIndex(text);
+    assert.equal(parsed.items[0].label, 2);
+    assert.equal(parsed.items[1].label, undefined, "no label line: unknown");
+    assert.deepEqual(parsed.binLabels, { "SFX": 4 });
+    assert.deepEqual(protocol.parseIndex(protocol.encodeIndex(parsed)), parsed);
+    assert.deepEqual(protocol.parseIndex("item" + tab + "n" + tab + "p").binLabels, {}, "an index without labels still parses");
 });
 
 test("protocol: identity never travels as a nodeId, only as a media path", function () {

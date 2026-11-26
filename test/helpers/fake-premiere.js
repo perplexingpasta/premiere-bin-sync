@@ -7,6 +7,9 @@
  *     expects them in a specific bin must move them there itself
  *   - moveBin / deleteBin / changeMediaPath return `true` on success (the docs claim 0)
  *   - a project item is identified by a nodeId that only means something inside one session
+ *   - step 5's findings: colour labels read back what was set (S1), the Import Date field is added
+ *     once and written through XMP (S2), Events lines (S3), and importFiles with its fourth argument
+ *     makes ONE item from a run of numbered stills, whose media path is the first frame's (S4)
  *
  * This cannot prove the real ExtendScript engine behaves the same. It proves the protocol, the
  * batching, the ordering and the guards agree - and those are the parts that are testable here.
@@ -20,6 +23,21 @@ var JSX_PATH = path.join(__dirname, "..", "..", "extension", "jsx", "binsync.jsx
 var JSX_SOURCE = fs.readFileSync(JSX_PATH, "utf8");
 
 var nextNodeId = 1;
+
+/* Enough of ExtendScript's XMP library for the Import Date write: properties in, properties out. */
+function XMPMeta(text) { this.props = text ? JSON.parse(text) : {}; }
+XMPMeta.prototype.setProperty = function (ns, name, value) { this.props[ns + name] = String(value); };
+XMPMeta.prototype.getProperty = function (ns, name) { return this.props[ns + name]; };
+XMPMeta.prototype.serialize = function () { return JSON.stringify(this.props); };
+function ExternalObject(lib) { this.lib = lib; }
+var XMP_URI = "http://ns.adobe.com/premierePrivateProjectMetaData/1.0/";
+
+function withLabel(target) {
+    target.colorLabel = 0;
+    target.getColorLabel = function () { return target.colorLabel; };
+    target.setColorLabel = function (n) { target.colorLabel = n; return true; };
+    return target;
+}
 
 function makeChildren() {
     var children = [];
@@ -79,7 +97,7 @@ function makeBin(name, log) {
             return true;
         }
     };
-    return bin;
+    return withLabel(bin);
 }
 
 function makeClip(filePath, log) {
@@ -108,9 +126,12 @@ function makeClip(filePath, log) {
             clip.name = path.basename(newPath);
             if (log) { log.push("changeMediaPath:" + clip.name); }
             return true;
-        }
+        },
+        projectMetadata: "",
+        getProjectMetadata: function () { return clip.projectMetadata; },
+        setProjectMetadata: function (text, fields) { clip.projectMetadata = text; return true; }
     };
-    return clip;
+    return withLabel(clip);
 }
 
 /**
@@ -137,9 +158,17 @@ function create(options) {
             /* The quirk that forced the whole design: the target bin is ignored, items land at root. */
             for (var i = 0; i < paths.length; i++) {
                 var clip = makeClip(paths[i], log);
+                if (asNumberedStills) { clip.numberedStills = true; }
                 addChild(root, clip);
-                log.push("importFiles:" + path.basename(paths[i]));
+                log.push("importFiles:" + path.basename(paths[i]) + (asNumberedStills ? " (numbered stills)" : ""));
             }
+            return true;
+        },
+        /* S2: true the first time a field is added, undefined on every later call. */
+        metadataSchema: {},
+        addPropertyToProjectMetadataSchema: function (name, label, type) {
+            if (project.metadataSchema[name]) { return undefined; }
+            project.metadataSchema[name] = { label: label, type: type };
             return true;
         },
         save: function () { project.saved = (project.saved || 0) + 1; return true; }
@@ -159,16 +188,18 @@ function create(options) {
         addChild(bin, makeClip(spec.mediaPath, log));
     });
 
+    var events = [];
     var app = {
         version: "26.5.1",
         project: project,
-        enableQE: function () { return true; }
+        enableQE: function () { return true; },
+        setSDKEventMessage: function (message, type) { events.push({ message: message, type: type }); return true; }
     };
 
     /* Load the real binsync.jsx against this fake host. */
     var dollar = {};
-    var loader = new Function("app", "$", JSX_SOURCE + "\nreturn $._BSN_;");
-    dollar._BSN_ = loader(app, dollar);
+    var loader = new Function("app", "$", "ExternalObject", "XMPMeta", JSX_SOURCE + "\nreturn $._BSN_;");
+    dollar._BSN_ = loader(app, dollar, ExternalObject, XMPMeta);
 
     /* An invoke() that behaves like cep.evalScript against a loaded extension. */
     function invoke(script) {
@@ -192,8 +223,25 @@ function create(options) {
         },
         /* Evaluating the .jsx source, the way cep.evalScript does when it is handed a script rather
            than an expression. Tests that drive the panel need this route too. */
-        loadJsx: function (source) { return new Function("app", "$", String(source))(app, dollar); },
+        loadJsx: function (source) {
+            return new Function("app", "$", "ExternalObject", "XMPMeta", String(source))(app, dollar, ExternalObject, XMPMeta);
+        },
         log: log,
+        events: events,
+        importDateOf: function (clip) {
+            return clip.projectMetadata ? new XMPMeta(clip.projectMetadata).getProperty(XMP_URI, "BinSyncImportDate") : undefined;
+        },
+        binAt: function (binPath) {
+            var bin = root;
+            binPath.split("/").forEach(function (part) {
+                var next = null;
+                for (var i = 0; i < bin.children.length; i++) {
+                    if (bin.children[i].type === 2 && bin.children[i].name === part) { next = bin.children[i]; }
+                }
+                bin = next || {};
+            });
+            return bin.type === 2 ? bin : null;
+        },
         invoke: invoke,
 
         /* Helpers for assertions. */

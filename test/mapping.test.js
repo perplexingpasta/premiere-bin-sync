@@ -55,7 +55,7 @@ test("bin Footage/Day 1, flatten", function () {
 test("the project root is an empty bin path, which travels as no bin fields at all", function () {
     assert.deepEqual(protocol.binFields(""), []);
     assert.equal(protocol.encodeCommand({ type: "import", mediaPath: "C:\\x\\a.wav", binPath: "" }),
-                 "import\tC:\\\\x\\\\a.wav");
+                 "import\tC:\\\\x\\\\a.wav\t");
 });
 
 test("aliases (D13) apply last, by the longest matching prefix", function () {

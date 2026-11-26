@@ -7,8 +7,12 @@
  * surfaces as a bare "EvalScript error." with no line number.
  *
  * What lives here:
- *   index      walk the project, emit items and bins on the wire (identity is born here)
- *   apply      execute a batch of commands, one result line per command, in the same order
+ *   index      walk the project, emit items and bins on the wire (identity is born here), each with
+ *              its colour label when Premiere can read it
+ *   apply      execute a batch of commands, one result line per command, in the same order:
+ *              ensureBin, import (+ Import Date), importSequence, extendSequence, setLabel, move,
+ *              refresh, changePath, remove, removeBin
+ *   notify     one line in Window > Events
  *   ping       prove the bridge and report the project path for the binding rule
  *   selfTest   push known vectors through esc/unesc so the Node side can prove parity
  *   echoFields prove that multi-field arguments arrive intact, since that is how bin paths travel
@@ -35,6 +39,8 @@ $._BSN_ = (function () {
     var NL = "\n";
     var BS = String.fromCharCode(92);          /* a backslash, without escaping games */
     var SCRATCH_BIN = "__binsync_trash";
+    var DATE_FIELD = "BinSyncImportDate";      /* the Import Date column (step 5, S2) */
+    var XMP_URI = "http://ns.adobe.com/premierePrivateProjectMetaData/1.0/";
 
     function s(value) { return value === undefined || value === null ? "" : String(value); }
 
@@ -136,11 +142,19 @@ $._BSN_ = (function () {
         try { return item.getMediaPath() || ""; } catch (e) { return ""; }
     }
 
+    /* A colour label line for the index, or nothing when it cannot be read (unknown, not wrong). */
+    function pushLabel(lines, item) {
+        var value = null;
+        try { value = item.getColorLabel(); } catch (e) { value = null; }
+        if (typeof value === "number") { lines.push("label" + TAB + value); }
+    }
+
     /* --- the index: one walk per batch, not one per file --- */
 
     function collect(bin, prefixFields, byPath, binOfNode, lines) {
         if (lines && prefixFields.length > 0) {
             lines.push(["bin"].concat(prefixFields).join(TAB));
+            pushLabel(lines, bin);
         }
         var n = childCount(bin);
         for (var i = 0; i < n; i++) {
@@ -160,6 +174,7 @@ $._BSN_ = (function () {
                 if (lines) {
                     /* nodeId, mediaPath, then the bin components - fixed positions, no ambiguity. */
                     lines.push(["item", esc(child.nodeId), esc(mp)].concat(prefixFields).join(TAB));
+                    pushLabel(lines, child);
                 }
             }
         }
@@ -233,14 +248,56 @@ $._BSN_ = (function () {
         return ok(esc((existed ? "existing:" : "created:") + binPathText(binFields)));
     }
 
+    /* The Import Date column (D17). The field is added to the project's metadata schema once per
+       project per session; writing the value goes through XMP. Either failing leaves the import
+       itself standing - the item landed, only its column is empty. */
+    var dateFieldFor = null;
+    function writeImportDate(item, value) {
+        if (!value) { return false; }
+        try {
+            var p = proj();
+            if (dateFieldFor !== p.path) {
+                p.addPropertyToProjectMetadataSchema(DATE_FIELD, "Import Date", 2);
+                dateFieldFor = p.path;
+            }
+            if (ExternalObject.AdobeXMPScript === undefined) {
+                ExternalObject.AdobeXMPScript = new ExternalObject("lib:AdobeXMPScript");
+            }
+            var xmp = new XMPMeta(item.getProjectMetadata());
+            xmp.setProperty(XMP_URI, DATE_FIELD, value);
+            return item.setProjectMetadata(xmp.serialize(), [DATE_FIELD]);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /* Find the item that now points at mediaPath and make sure it sits in the target bin. Returns a
+       result object, and the item on success (for the Import Date). */
+    function place(index, mediaPath, targetFields) {
+        var item = index.byPath[normalize(mediaPath)];
+        if (!item) { return { result: fail("imported but no project item points at that path") }; }
+        var target = binPathText(targetFields);
+        var currentFields = index.binOfNode[item.nodeId];
+        var current = currentFields ? binPathText(currentFields.split(NL)) : "";
+        if (current !== target) {
+            var bin = ensureBinPath(targetFields);
+            if (!bin) { return { result: fail("no target bin " + target) }; }
+            try { item.moveBin(bin); } catch (e2) {
+                return { result: fail("moveBin threw: " + e2.toString()) };
+            }
+        }
+        return { result: ok(esc(item.nodeId)), item: item };
+    }
+
     /* One importFiles call for the whole batch, then one lookup pass. The target bin argument is
-       passed but not trusted: this build ignores it, so placement is done explicitly afterwards. */
+       passed but not trusted: this build ignores it, so placement is done explicitly afterwards.
+       Fields: import, mediaPath, importDate, bin components. */
     function handleImportGroup(slots) {
         var paths = [];
         var i;
         for (i = 0; i < slots.length; i++) { paths.push(unesc(slots[i].fields[1])); }
 
-        var anchorBin = slots.length ? ensureBinPath(slots[0].fields.slice(2)) : null;
+        var anchorBin = slots.length ? ensureBinPath(slots[0].fields.slice(3)) : null;
         var thrown = null;
         try {
             app.project.importFiles(paths, true, anchorBin, false);
@@ -251,28 +308,65 @@ $._BSN_ = (function () {
         var index = buildIndex();
         for (i = 0; i < slots.length; i++) {
             var slot = slots[i];
-            var mediaPath = unesc(slot.fields[1]);
             if (thrown) { slot.result = fail("importFiles threw: " + thrown); continue; }
-
-            var item = index.byPath[normalize(mediaPath)];
-            if (!item) {
-                slot.result = fail("imported but no project item points at that path");
-                continue;
-            }
-            var targetFields = slot.fields.slice(2);
-            var target = binPathText(targetFields);
-            var currentFields = index.binOfNode[item.nodeId];
-            var current = currentFields ? binPathText(currentFields.split(NL)) : "";
-            if (current !== target) {
-                var bin = ensureBinPath(targetFields);
-                if (!bin) { slot.result = fail("no target bin " + target); continue; }
-                try { item.moveBin(bin); } catch (e2) {
-                    slot.result = fail("moveBin threw: " + e2.toString());
-                    continue;
-                }
-            }
-            slot.result = ok(esc(item.nodeId));
+            var placed = place(index, unesc(slot.fields[1]), slot.fields.slice(3));
+            slot.result = placed.result;
+            if (placed.item) { writeImportDate(placed.item, unesc(slot.fields[2])); }
         }
+    }
+
+    /* A run of numbered stills as ONE clip (D14, step 5 S4): importFiles of the first frame with the
+       fourth argument true. Same fields as import. */
+    function handleImportSequence(fields) {
+        var mediaPath = unesc(fields[1]);
+        var targetFields = fields.slice(3);
+        var bin = ensureBinPath(targetFields);
+        try {
+            app.project.importFiles([mediaPath], true, bin, true);
+        } catch (e) {
+            return fail("importFiles threw: " + e.toString());
+        }
+        var placed = place(buildIndex(), mediaPath, targetFields);
+        if (placed.item) { writeImportDate(placed.item, unesc(fields[2])); }
+        return placed.result;
+    }
+
+    /* The run grew after import: re-point the clip at its own first frame and refresh it, which makes
+       Premiere read the longer range in place (step 5 S5). Timeline clips keep their own length. */
+    function handleExtendSequence(fields, index) {
+        var mediaPath = unesc(fields[1]);
+        var item = index.byPath[normalize(mediaPath)];
+        if (!item) { return refuse("no project item points at " + mediaPath); }
+        var canChange = true;
+        try { canChange = item.canChangeMediaPath(); } catch (e) { canChange = true; }
+        if (canChange === false) { return refuse("this item's media path cannot be changed"); }
+        var changed = null;
+        try { changed = item.changeMediaPath(mediaPath, true); } catch (e2) {
+            return fail("changeMediaPath threw: " + e2.toString());
+        }
+        if (changed === false || changed === null) { return fail("changeMediaPath returned " + changed); }
+        try { item.refreshMedia(); } catch (e3) { return fail("refreshMedia threw: " + e3.toString()); }
+        return ok(esc(item.nodeId));
+    }
+
+    /* Fields: setLabel, 0-15, "item", mediaPath | setLabel, 0-15, "bin", bin components. */
+    function handleSetLabel(fields, index) {
+        var value = parseInt(fields[1], 10);
+        if (isNaN(value) || value < 0 || value > 15) { return fail("no such colour label " + fields[1]); }
+        var target = null;
+        var payload = "";
+        if (fields[2] === "bin") {
+            target = findBinPath(fields.slice(3));
+            if (!target) { return skip("bin is gone"); }
+            payload = binPathText(fields.slice(3));
+        } else {
+            var mediaPath = unesc(fields[3]);
+            target = index.byPath[normalize(mediaPath)];
+            if (!target) { return skip("no project item points at " + mediaPath); }
+            payload = target.nodeId;
+        }
+        try { target.setColorLabel(value); } catch (e) { return fail("setColorLabel threw: " + e.toString()); }
+        return ok(esc(payload));
     }
 
     function handleMove(fields, index) {
@@ -380,7 +474,13 @@ $._BSN_ = (function () {
         for (i = 0; i < slots.length; i++) {
             var slot = slots[i];
             if (slot.result) { continue; }
-            if (slot.verb === "move") { slot.result = handleMove(slot.fields, index); }
+            if (slot.verb === "importSequence") {
+                slot.result = handleImportSequence(slot.fields);
+                index = buildIndex();             /* the new clip is visible to what follows */
+            }
+            else if (slot.verb === "extendSequence") { slot.result = handleExtendSequence(slot.fields, index); }
+            else if (slot.verb === "setLabel") { slot.result = handleSetLabel(slot.fields, index); }
+            else if (slot.verb === "move") { slot.result = handleMove(slot.fields, index); }
             else if (slot.verb === "refresh") { slot.result = handleRefresh(slot.fields, index); }
             else if (slot.verb === "changePath") { slot.result = handleChangePath(slot.fields, index); }
             else if (slot.verb === "remove") {
@@ -416,6 +516,14 @@ $._BSN_ = (function () {
             return "fail" + TAB + "save" + TAB + esc("save threw: " + e.toString());
         }
         return "ok" + TAB + "save" + TAB + esc(p.path);
+    }
+
+    /* One line in Window > Events (D17, step 5 S3). The message arrives escaped. */
+    function notify(field) {
+        try { app.setSDKEventMessage(unesc(field), "info"); } catch (e) {
+            return "fail" + TAB + "notify" + TAB + esc("setSDKEventMessage threw: " + e.toString());
+        }
+        return "ok" + TAB + "notify" + TAB;
     }
 
     function ping() {
@@ -463,6 +571,7 @@ $._BSN_ = (function () {
         apply: apply,
         save: saveProject,
         inUse: inUse,
+        notify: notify,
         selfTest: selfTest,
         echoFields: echoFields
     };

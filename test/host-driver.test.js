@@ -463,3 +463,104 @@ test("two folders and a root folder with no loose-files bin, mirrored end to end
         fixture.remove(base);
     }
 });
+
+/* ---------- step 7: labels, Import Date, the Events panel, image sequences ---------- */
+
+/* Like makeRunner, but only what may run unattended is applied (questions wait, as in the loop),
+   and a cycle that imported something sends its Events line. */
+function step7Runner(context, config, folder) {
+    var loopModule = require("../extension/engine/loop");
+    var host = hostModule.createHost(context.invoke);
+    var state = stateModule.emptyFolder();
+    var previous = null;
+    return {
+        state: state,
+        tick: async function () {
+            var snapshot = await scanner.scan(folder.root, { config: config });
+            var result = planner.plan({ snapshot: snapshot, previous: previous, project: await host.index(), state: state,
+                                        config: config, folder: folder, now: Date.now() });
+            var auto = loopModule.partitionActions(result, config).auto;
+            var results = await host.apply(auto, config.batchSize);
+            stateModule.applyPlanResult(state, { actions: auto, observations: result.observations,
+                                                 sequences: result.sequences }, results, snapshot);
+            var message = loopModule.notifyMessage(auto, results);
+            if (message) { await host.notify(message); }
+            previous = snapshot;
+            return result;
+        }
+    };
+}
+
+test("step 7 end to end: a quiet run is ONE clip, imports get an Import Date and one Events line, then everything turns the folder's colour", async function () {
+    var spec = { "Stills/a.png": 10, "Stills/b.png": 10 };
+    for (var n = 1; n <= 5; n++) { spec["Shots/frame_00" + n + ".png"] = 10; }
+    var root = fixture.makeTree(spec);
+    fixture.ageTree(root, 60);
+    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0 });
+    var context = fake.create({ projectPath: require("path").join(root, "bench.prproj") });
+    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Bench" }, looseFilesBin: null,
+                                                label: 4, imageSequences: true });
+    var runner = step7Runner(context, config, folder);
+    var state = runner.state;
+    var tick = runner.tick;
+
+    try {
+        await tick();
+        var clips = context.allClips();
+        assert.deepEqual(clips.map(function (c) { return c.name; }).sort(), ["a.png", "b.png", "frame_001.png"],
+                         "five frames became one clip, and no frame was imported as a still");
+        var seqClip = context.itemAt("Bench/Shots", "frame_001.png");
+        assert.ok(seqClip, "the sequence sits in the bin its folder maps to");
+        assert.equal(seqClip.numberedStills, true, "imported as numbered stills");
+        clips.forEach(function (clip) {
+            assert.match(context.importDateOf(clip) || "", /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, clip.name + " has an Import Date");
+        });
+        assert.deepEqual(context.events, [{ message: "Bin Sync: 2 imported into Bench/Stills, 1 into Bench/Shots", type: "info" }]);
+        assert.equal(Object.values(state.sequences)[0].importedFrames, 5);
+
+        var second = await tick();
+        assert.ok(second.actions.every(function (a) { return a.type === "setLabel"; }), second.actions.map(function (a) { return a.type; }).join(","));
+        clips.forEach(function (clip) { assert.equal(clip.getColorLabel(), 4, clip.name); });
+        ["Bench", "Bench/Stills", "Bench/Shots"].forEach(function (binPath) {
+            assert.equal(context.binAt(binPath).getColorLabel(), 4, binPath);
+        });
+        assert.equal(context.events.length, 1, "a colour change is not an Events line");
+
+        var third = await tick();
+        assert.equal(third.actions.length, 0, "settled");
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("step 7: a grown sequence is re-read in place when you say yes, keeping its project item", async function () {
+    var spec = {};
+    for (var n = 1; n <= 5; n++) { spec["frame_00" + n + ".png"] = 10; }
+    var root = fixture.makeTree(spec);
+    fixture.ageTree(root, 60);
+    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0 });
+    var context = fake.create({ projectPath: require("path").join(root, "bench.prproj") });
+    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Seq" }, looseFilesBin: null, imageSequences: true });
+    var runner = step7Runner(context, config, folder);
+    try {
+        await runner.tick();
+        var clip = context.itemAt("Seq", "frame_001.png");
+        assert.ok(clip);
+        for (var m = 6; m <= 8; m++) { require("fs").writeFileSync(require("path").join(root, "frame_00" + m + ".png"), "x"); }
+        fixture.ageTree(root, 60);
+        var asked = await runner.tick();
+        var question = asked.actions.filter(function (a) { return a.type === "extendSequence"; })[0];
+        assert.ok(question && question.needsApproval, "a question, not a chore");
+
+        runner.state.approvals["seq:" + question.seqKey] = { decision: "approve", fingerprint: question.fingerprint };
+        var answered = await runner.tick();
+        assert.deepEqual(answered.actions.map(function (a) { return a.type; }), ["extendSequence"]);
+        assert.ok(context.log.indexOf("changeMediaPath:frame_001.png") >= 0, "re-pointed at its own first frame");
+        assert.ok(clip.refreshed >= 1, "and refreshed");
+        assert.equal(context.itemAt("Seq", "frame_001.png"), clip, "the same project item");
+        assert.equal(context.allClips().length, 1);
+        assert.equal(runner.state.sequences[question.seqKey].importedFrames, 8);
+    } finally {
+        fixture.remove(root);
+    }
+});

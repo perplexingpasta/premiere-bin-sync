@@ -44,6 +44,7 @@ test("every ExtendScript entry point returns a wire line, not an internal result
         { name: "save", script: "$._BSN_.save()", status: "ok" },
         { name: "selfTest", script: '$._BSN_.selfTest("x")', status: "ok" },
         { name: "echoFields", script: '$._BSN_.echoFields("a")', status: "ok" },
+        { name: "notify", script: '$._BSN_.notify("Bin Sync: test")', status: "ok" },
         { name: "index", script: "$._BSN_.index()", status: null }   /* a list of bin/item lines */
     ];
 

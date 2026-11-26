@@ -444,14 +444,16 @@
         /* The counters follow what the host confirmed. Adoptions (observations) are recorded too, or
            an item already in the project is never tracked and gets re-adopted every cycle. */
         var applied = modules.memory.applyPlanResult(block,
-            { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [] },
+            { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
+              sequences: plan.sequences || [] },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
-        /* Adoptions and the absence clock have to survive a restart, so they are written down even on
-           a cycle that applied nothing - but then only, so the common case is one write, not two.
-           Neither changes the project, so neither counts as "changed" (which would schedule a save). */
-        if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0)) {
-            saveMemory(applied.observations > 0 ? "adopted items" : "absence bookkeeping");
+        /* Adoptions, the absence clock and the image sequences' quiet clocks have to survive a
+           restart, so they are written down even on a cycle that applied nothing - but then only, so
+           the common case is one write, not two. None of them changes the project, so none counts as
+           "changed" (which would schedule a save). */
+        if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0)) {
+            saveMemory(applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" : "absence bookkeeping");
         }
         return { changed: applied.actions, failed: applied.failed };
     }
@@ -476,6 +478,7 @@
                 apply: function (actions) { return host.apply(actions, config.batchSize); },
                 remember: remember,
                 saveState: function () { modules.memory.save(config.stateDir, memory); },
+                notify: function (message) { return host.notify(message); },
                 saveProject: function () { return host.save(); }
             }
         });
@@ -485,7 +488,9 @@
     /* ---------- answers to the mirror's questions ---------- */
 
     function approvalKey(action) {
-        return action.type === "removeBin" ? "bin:" + action.binPath : action.rel;
+        if (action.type === "removeBin") { return "bin:" + action.binPath; }
+        if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
+        return action.rel;
     }
 
     function answer(action, decision) {

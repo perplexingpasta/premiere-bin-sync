@@ -144,6 +144,8 @@ function boot(options) {
             /* The grace window has its own tests in planner.test.js; here it is shortened so the
                panel's question-and-answer wiring can be exercised without waiting a minute. */
             removalGrace: { scans: 1, ms: 0 },
+            /* Likewise the quiet window of an image sequence (sequences.test.js covers it). */
+            sequenceQuietMs: 0,
             loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 }
         },
         cep: {
@@ -999,5 +1001,56 @@ test("text from disk is shown as text: a bin name that looks like markup stays a
         assert.equal(/innerHTML/.test(ui.replace(/\/\*[\s\S]*?\*\//g, "")), false, "ui.js never uses innerHTML");
     } finally {
         app.stop();
+    }
+});
+
+/* ---------- step 7 ---------- */
+
+test("an image sequence lands as one clip, gets the folder's colour, and a longer run asks before it is re-read", async function () {
+    var folders = require("./helpers/folders");
+    var files = {};
+    for (var n = 1; n <= 5; n++) { files["Shots/frame_00" + n + ".png"] = 10; }
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-s7-"));
+    var app = boot({
+        files: files,
+        projectPath: path.join(elsewhere, "Edit.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "Shots"),
+                { target: { kind: "wrapper", binName: "Shots" }, looseFilesBin: null, label: 4, imageSequences: true }, "f-shots1"));
+            return doc;
+        },
+        before: function (env) {
+            var m = memory.emptyMemory(env.projectPath);
+            m.lastStartedAt = Date.now() - 86400000;
+            memory.save(env.stateDir, m);
+        }
+    });
+    try {
+        await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+        await waitFor("the sequence clip", function () { return app.context.itemAt("Shots", "frame_001.png"); });
+        var clip = app.context.itemAt("Shots", "frame_001.png");
+        assert.equal(app.context.allClips().length, 1, "five frames, one clip");
+        assert.equal(clip.numberedStills, true);
+        await waitFor("the folder's colour", function () { return clip.getColorLabel() === 4; });
+        assert.ok(app.context.events.some(function (e) { return /^Bin Sync: 1 imported into Shots/.test(e.message); }),
+                  JSON.stringify(app.context.events));
+
+        for (var m = 6; m <= 8; m++) { fs.writeFileSync(path.join(app.root, "Shots", "frame_00" + m + ".png"), "x"); }
+        await waitFor("the question", function () { return /grew from 5 to 8 frames/.test(app.byId.approvals.text()); });
+        assert.equal(app.context.log.indexOf("changeMediaPath:frame_001.png"), -1, "nothing re-read before the yes");
+        buttonIn(app.byId.approvals, /^Re-read the longer range/).onclick();
+        await waitFor("the re-read", function () { return app.context.log.indexOf("changeMediaPath:frame_001.png") >= 0; });
+        await waitFor("the answer to be settled", function () {
+            var block = readMemory(app).folders["f-shots1"];
+            var seq = block.sequences[Object.keys(block.sequences)[0]];
+            return seq.importedFrames === 8 && !/grew from/.test(app.byId.approvals.text());
+        });
+        assert.equal(app.context.allClips().length, 1);
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
     }
 });

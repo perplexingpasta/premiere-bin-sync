@@ -27,8 +27,11 @@
  *                     short-circuit - the grace period before a removal is believed.
  *   approvals[rel]    your answer to a question the mirror asked (approve / deny / force), together
  *                     with the file identity it was asked about.
- *   binAliases, sequences, appliedRevision   reserved for later steps (bin renames, image
- *                     sequences, re-filing); present so the file format does not change again.
+ *   sequences[key]    one entry per run of numbered stills (sequences.js): its frame count, a
+ *                     signature of its frames, since when it has been quiet, and how many frames the
+ *                     project's clip was made from (importedFrames, 0 = not imported yet).
+ *   binAliases, appliedRevision   reserved for step 9 (bin renames, re-filing); present so the file
+ *                     format does not change again.
  *
  * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
  *
@@ -259,12 +262,32 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         applied.observations++;
     });
 
+    /* Each run's quiet clock, every cycle (it is how a run becomes ready). Counted only when it
+       actually changed, so a quiet project is not rewritten every few seconds. */
+    applied.sequencesChanged = 0;
+    (planResult.sequences || []).forEach(function (update) {
+        var before = block.sequences[update.key];
+        var next = {};
+        Object.keys(update.entry).forEach(function (k) { next[k] = update.entry[k]; });
+        if (before && before.nodeId) { next.nodeId = before.nodeId; }
+        if (JSON.stringify(before) !== JSON.stringify(next)) { applied.sequencesChanged++; }
+        block.sequences[update.key] = next;
+    });
+
     (planResult.actions || []).forEach(function (action, index) {
         var result = hostResults ? hostResults[index] : null;
         var status = result && result.status ? result.status : "unknown";
         var rel = action.rel || (action.update ? action.update.rel : null);
         var entry = snapshot && snapshot.files ? snapshot.files[action.rel] : null;
         var ok = status === "ok";
+
+        /* A colour is not the file's business: a failed one is reported, never held against the
+           file (which would end up "given up" for its import). */
+        if (action.type === "setLabel") {
+            if (ok) { applied.actions++; applied.byType.setLabel = (applied.byType.setLabel || 0) + 1; }
+            else { applied.failed++; }
+            return;
+        }
 
         /* Host contract: an import that cannot report which item it produced did not land.
            Treating it as success would remember an item that does not exist. */
@@ -341,12 +364,22 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         if (action.type === "move") {
             remember(action.rel, { binPath: action.binPath, nodeId: action.nodeId },
                    entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
+            return;
+        }
+        /* A sequence lives in `sequences`, never in `files`: its frames are not files to the mirror. */
+        if (action.type === "importSequence" || action.type === "extendSequence") {
+            var seq = block.sequences[action.seqKey] || {};
+            seq.importedFrames = action.frames;
+            seq.firstRel = action.rel;
+            seq.nodeId = (result && result.payload) || seq.nodeId;
+            block.sequences[action.seqKey] = seq;
+            delete block.approvals["seq:" + action.seqKey];
         }
     });
 
     /* Counters follow what the host CONFIRMED, not what was planned. */
     tally.cycles = (tally.cycles || 0) + 1;
-    tally.imports = (tally.imports || 0) + (applied.byType.import || 0);
+    tally.imports = (tally.imports || 0) + (applied.byType.import || 0) + (applied.byType.importSequence || 0);
     tally.refreshes = (tally.refreshes || 0) + (applied.byType.refresh || 0);
     tally.renames = (tally.renames || 0) + (applied.byType.changePath || 0);
     tally.removals = (tally.removals || 0) + (applied.byType.remove || 0);

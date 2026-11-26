@@ -384,3 +384,55 @@ test("memory: approvals record the identity they were about", function () {
     memory.clearApproval(block, "b-rolls/x.mp4");
     assert.equal(block.approvals["b-rolls/x.mp4"], undefined);
 });
+
+/* ---------- step 7: sequences and labels ---------- */
+
+test("memory: the quiet clock of every run is kept, and a confirmed importSequence records its frames", function () {
+    var block = freshBlock();
+    var entry = { firstRel: "S/f_001.png", frames: 60, signature: "abc", quietSince: 1000, importedFrames: 0 };
+    var plan = {
+        sequences: [{ key: "S/f_#.png", entry: entry }],
+        actions: [{ type: "importSequence", rel: "S/f_001.png", seqKey: "S/f_#.png", frames: 60, binPath: "SFX/S",
+                    mediaPath: "C:\\m\\S\\f_001.png", update: {} }]
+    };
+    var counters = freshCounters();
+    var applied = memory.applyPlanResult(block, plan, { 0: { status: "ok", payload: "n9" } }, null, counters);
+    assert.equal(counters.imports, 1, "a sequence brought in is an import");
+    assert.equal(block.sequences["S/f_#.png"].quietSince, 1000);
+    assert.equal(block.sequences["S/f_#.png"].importedFrames, 60);
+    assert.equal(block.sequences["S/f_#.png"].nodeId, "n9");
+    assert.equal(block.files["S/f_001.png"], undefined, "a sequence is not a file");
+    assert.equal(applied.actions, 1);
+    assert.ok(applied.sequencesChanged > 0);
+});
+
+test("memory: a failed importSequence is counted against its first frame, and nothing is recorded as imported", function () {
+    var block = freshBlock();
+    var plan = {
+        sequences: [{ key: "k", entry: { firstRel: "f_001.png", frames: 5, signature: "s", quietSince: 1, importedFrames: 0 } }],
+        actions: [{ type: "importSequence", rel: "f_001.png", seqKey: "k", frames: 5, update: {} }]
+    };
+    memory.applyPlanResult(block, plan, { 0: { status: "fail", payload: "no item" } }, null);
+    assert.equal(block.sequences.k.importedFrames, 0);
+    assert.equal(block.failures["f_001.png"].attempts, 1);
+});
+
+test("memory: a confirmed extendSequence records the longer range and forgets the answer", function () {
+    var block = freshBlock();
+    block.sequences.k = { firstRel: "f_001.png", frames: 90, signature: "s", quietSince: 1, importedFrames: 60 };
+    block.approvals["seq:k"] = { decision: "approve", fingerprint: "90" };
+    memory.applyPlanResult(block, { actions: [{ type: "extendSequence", rel: "f_001.png", seqKey: "k", frames: 90, update: {} }] },
+                           { 0: { status: "ok", payload: "n1" } }, null);
+    assert.equal(block.sequences.k.importedFrames, 90);
+    assert.equal(block.approvals["seq:k"], undefined);
+});
+
+test("memory: a label is a change to the project, but a failed one is never held against the file", function () {
+    var block = freshBlock();
+    var actions = [{ type: "setLabel", target: "item", rel: "a.wav", label: 4, update: {} }];
+    var ok = memory.applyPlanResult(block, { actions: actions }, { 0: { status: "ok", payload: "n1" } }, null);
+    assert.equal(ok.actions, 1);
+    var bad = memory.applyPlanResult(block, { actions: actions }, { 0: { status: "fail", payload: "x" } }, null);
+    assert.equal(bad.failed, 1);
+    assert.equal(block.failures["a.wav"], undefined);
+});

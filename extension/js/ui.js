@@ -72,6 +72,18 @@
             },
             yes: { label: "Delete the bin", decision: "approve" },
             no: { label: "Keep the bin", decision: "deny" }
+        },
+        extendSequence: {
+            what: function (action) {
+                return "Image sequence grew from " + action.fromFrames + " to " + action.frames + " frames: " + action.name;
+            },
+            why: function (action) {
+                return "The clip in the project still has " + action.fromFrames + " frames. Re-reading it keeps the same " +
+                    "project item; clips already on a timeline keep their own length. Saying no leaves it as it is " +
+                    "until more frames arrive.";
+            },
+            yes: { label: "Re-read the longer range", decision: "approve" },
+            no: { label: "Leave it as it is", decision: "deny" }
         }
     };
 

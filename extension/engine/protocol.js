@@ -20,6 +20,13 @@
  * Payloads the Node side depends on (the ExtendScript half must return these):
  *   ensureBin  ok \t ensureBin \t created:<binPath> | existing:<binPath>
  *   import     ok \t import \t <nodeId of the item that ended up in the bin>
+ *              (command: import \t mediaPath \t importDate \t binComponent ...; the date is written
+ *               to the item's Import Date column, and an empty one is not written)
+ *   importSequence  ok \t importSequence \t <nodeId>   same fields as import, first frame's path;
+ *                                                     imported as numbered stills (one clip)
+ *   extendSequence  ok \t extendSequence \t <nodeId>   re-read the clip's frames after the run grew
+ *   setLabel   ok \t setLabel \t <nodeId | binPath>
+ *              (command: setLabel \t 0-15 \t item \t mediaPath | setLabel \t 0-15 \t bin \t binComponent ...)
  *   move       ok \t move \t <nodeId>
  *   refresh    ok \t refresh \t <nodeId>
  *   changePath ok \t changePath \t <nodeId>
@@ -86,8 +93,17 @@ function encodeCommand(action) {
     switch (action.type) {
         case "ensureBin":
             return ["ensureBin"].concat(binFields(action.binPath)).join(SEPARATOR);
+        /* The Import Date (D17) travels before the bin fields, which are variable in number. */
         case "import":
-            return ["import", escapeValue(action.mediaPath)].concat(binFields(action.binPath)).join(SEPARATOR);
+        case "importSequence":
+            return [action.type, escapeValue(action.mediaPath), escapeValue(action.importDate || "")]
+                .concat(binFields(action.binPath)).join(SEPARATOR);
+        case "extendSequence":
+            return ["extendSequence", escapeValue(action.mediaPath)].join(SEPARATOR);
+        case "setLabel":
+            return ["setLabel", String(action.label), action.target === "bin" ? "bin" : "item"]
+                .concat(action.target === "bin" ? binFields(action.binPath) : [escapeValue(action.mediaPath)])
+                .join(SEPARATOR);
         /* Identity travels as a media path, never as a nodeId: a nodeId belongs to one Premiere
            session, so the host resolves the item itself against a fresh index. */
         case "move":
@@ -129,38 +145,54 @@ function decodeResults(text) {
 
 /*
  * The project index, exactly as $._BSN_.index() sends it:
- *   item \t nodeId \t mediaPath \t binComponent \t binComponent ...
- *   bin  \t binComponent \t binComponent ...
- * The panel parses it (host.index) and can write it back to disk unchanged (Export index), so the
- * dry run previews against the very index the panel would have planned with.
+ *   item  \t nodeId \t mediaPath \t binComponent \t binComponent ...
+ *   bin   \t binComponent \t binComponent ...
+ *   label \t <0-15>          the colour label of the item or bin on the line before it
+ * A label line is only sent when Premiere could read the colour; no line means "unknown", which is
+ * also how an index exported before step 7 reads. The panel parses it (host.index) and can write it
+ * back to disk unchanged (Export index), so the dry run previews against the very index the panel
+ * would have planned with.
  */
 function parseIndex(text) {
     var items = [];
     var bins = [];
+    var binLabels = {};
+    var last = null;
     String(text || "").split(LINE).forEach(function (line) {
         if (!line) { return; }
         var fields = line.replace(/\r$/, "").split(SEPARATOR);
         if (fields[0] === "bin") {
-            bins.push(parseBinPath(fields.slice(1)));
+            var binPath = parseBinPath(fields.slice(1));
+            bins.push(binPath);
+            last = { bin: binPath };
         } else if (fields[0] === "item") {
-            items.push({
+            var item = {
                 nodeId: unescapeValue(fields[1]),
                 mediaPath: unescapeValue(fields[2]),
                 binPath: parseBinPath(fields.slice(3))
-            });
+            };
+            items.push(item);
+            last = { item: item };
+        } else if (fields[0] === "label" && last) {
+            var value = parseInt(fields[1], 10);
+            if (isNaN(value)) { return; }
+            if (last.item) { last.item.label = value; } else { binLabels[last.bin] = value; }
         }
     });
-    return { items: items, bins: bins };
+    return { items: items, bins: bins, binLabels: binLabels };
 }
 
 function encodeIndex(project) {
     var lines = [];
+    var binLabels = project.binLabels || {};
     (project.bins || []).forEach(function (binPath) {
         lines.push(["bin"].concat(binFields(binPath)).join(SEPARATOR));
+        if (typeof binLabels[binPath] === "number") { lines.push("label" + SEPARATOR + binLabels[binPath]); }
     });
     (project.items || []).forEach(function (item) {
         lines.push(["item", escapeValue(item.nodeId || ""), escapeValue(item.mediaPath || "")]
             .concat(binFields(item.binPath)).join(SEPARATOR));
+        if (typeof item.label === "number") { lines.push("label" + SEPARATOR + item.label); }
     });
     return lines.join(LINE) + (lines.length ? LINE : "");
 }

@@ -117,6 +117,31 @@ function mergePlans(entries) {
     return merged;
 }
 
+/*
+ * The one line a cycle sends to Premiere's Events panel (D17), or null when there is nothing worth
+ * saying: "Bin Sync: 12 imported into SFX, 3 into Shoot; 2 failed - see the panel". Only imports
+ * (an image sequence counts as one) and failures are news; bins and colours are not.
+ */
+function notifyMessage(slice, results) {
+    var perBin = {};
+    var order = [];
+    var failed = 0;
+    (slice || []).forEach(function (action, index) {
+        var status = results && results[index] ? results[index].status : "unknown";
+        if (status === "fail" || status === "refuse" || status === "unknown") { failed++; return; }
+        if (status !== "ok" || (action.type !== "import" && action.type !== "importSequence")) { return; }
+        var bin = action.binPath || "";
+        if (perBin[bin] === undefined) { perBin[bin] = 0; order.push(bin); }
+        perBin[bin]++;
+    });
+    var parts = order.map(function (bin, i) {
+        return perBin[bin] + (i === 0 ? " imported into " : " into ") + (bin || "the project root");
+    });
+    var text = parts.join(", ");
+    if (failed) { text += (text ? "; " : "") + failed + " failed - see the panel"; }
+    return text ? "Bin Sync: " + text : null;
+}
+
 function countByStatus(results) {
     var counts = { ok: 0, skip: 0, refuse: 0, fail: 0, unknown: 0 };
     Object.keys(results || {}).forEach(function (key) {
@@ -525,6 +550,14 @@ function createLoop(options) {
                             ": " + result.payload, result.status === "refuse" ? "warn" : "bad");
                     });
 
+                    var message = notifyMessage(slice, results || {});
+                    if (message && steps.notify) {
+                        /* A line in the Events panel is a courtesy: it can never fail the cycle. */
+                        try {
+                            Promise.resolve(steps.notify(message)).then(null, function () {});
+                        } catch (e) { /* ignored */ }
+                    }
+
                     if (remembered.changed > 0) {
                         dirtySince = now();
                         try {
@@ -630,5 +663,6 @@ module.exports = {
     createLoop: createLoop,
     partitionActions: partitionActions,
     mergePlans: mergePlans,
+    notifyMessage: notifyMessage,
     countByStatus: countByStatus
 };

@@ -136,6 +136,15 @@ function createHost(invoke) {
             return call("$._BSN_.index()").then(function (text) { return protocol.parseIndex(text); });
         },
 
+        /* One line in Premiere's Window > Events panel. */
+        notify: function (message) {
+            return call("$._BSN_.notify(" + toJsLiteral(protocol.escapeValue(message)) + ")").then(function (text) {
+                var line = protocol.decodeResults(text)[0];
+                if (!line || line.status !== "ok") { throw new HostError("notify: " + ((line && line.payload) || text)); }
+                return true;
+            });
+        },
+
         inUse: function () {
             return call("$._BSN_.inUse()").then(function (text) {
                 var match = /usedItems=(\d+)/.exec(text);

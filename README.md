@@ -3,7 +3,7 @@
 A CEP panel that mirrors a folder on disk into Premiere project bins — so media you drop into
 `brands/cupidsgram/ads/` appears in the project without being imported by hand.
 
-**Status: built, and running the real folder into the real project.** 201 tests pass
+**Status: built, and running the real folder into the real project.** 231 tests pass
 (`node --test test/*.test.js`). The first full run mirrored `B2A4_26.prproj` on 01-10-2026 - 195
 actions in 2m22s, **268 files on disk = 170 imported + 98 already there**, a bin holding 76 items
 placed by hand left untouched, 25 bins created, 0 conflicts, and the project saved after quiet.
@@ -79,7 +79,12 @@ folders live beside it, in `<Project>.binsync.json`.
 3. A project the mirror has run on before starts by itself when it is opened. A project it has never
    run on gets a **Preview** (read-only) automatically and waits: check it, then press **Start mirror**.
 4. Files you drop into the folder appear in the project within a few seconds. New subfolders become
-   nested bins.
+   nested bins. Each item gets an **Import Date** (add the column through the Project panel's
+   Metadata Display), and a folder with a colour label gives that colour to its items and the bins
+   the mirror made; changing the colour recolours them all on the next cycle. Every cycle that
+   brings something in leaves one line in **Window > Events** (`Bin Sync: 5 imported into stills`).
+   With **Image sequences** on, numbered stills (`frame_001.png` ...) become **one** clip once no
+   frame has changed for 10 s; if the render later grows, the panel asks before re-reading it.
 5. Anything destructive - a file deleted on disk, a rename, a bin whose folder is gone - arrives in
    **Needs you** with a yes/no, and a sentence explaining what it means.
 
@@ -123,8 +128,8 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 201 tests: paths, protocol, scanner, sniff, planner, the bin
-                              #             mapping, memory, the sidecar and migration, unwatch, the dry run,
+node --test test/*.test.js    # 231 tests: paths, protocol, scanner, sniff, planner, the bin
+                              #             mapping, memory, the sidecar and migration, unwatch, image sequences, the dry run,
                               #             the loop's budget/trust/save/stop rules across several
                               #             folders, escape parity with the real .jsx, the whole loop
                               #             through a mock Premiere, and the three real panel files
