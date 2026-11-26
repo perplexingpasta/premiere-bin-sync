@@ -107,7 +107,12 @@ function boot(options) {
     var opts = options || {};
     var root = fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
     var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
-    var context = fake.create({ projectPath: projectPath });
+    /* Items already in the project before the panel opens, given by their path under the root:
+       the adoption cases. */
+    var items = (opts.items || []).map(function (spec) {
+        return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
+    });
+    var context = fake.create({ projectPath: projectPath, items: items });
     var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
     var dom = makeDom();
     var timers = [];
@@ -247,6 +252,121 @@ test("a file whose name lies is reported with the fix, not retried", async funct
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "and the files that are fine still import");
     } finally {
         app.stop();
+    }
+});
+
+function readState(app) {
+    if (!fs.existsSync(app.stateFile)) { return null; }
+    try { return JSON.parse(fs.readFileSync(app.stateFile, "utf8")); } catch (e) { return null; }
+}
+
+function lastPreviewLine(app) {
+    var lines = app.byId.log.text().split("Preview (nothing applied):");
+    return lines.length > 1 ? lines[lines.length - 1] : "";
+}
+
+async function previewNow(app) {
+    var before = app.byId.log.text().split("Preview (nothing applied):").length;
+    app.byId.btnPreview.onclick();
+    await waitFor("the preview to finish", function () {
+        return app.byId.log.text().split("Preview (nothing applied):").length > before;
+    });
+    return lastPreviewLine(app);
+}
+
+test("an item already in the project is adopted AND written down in the mirror's memory", async function () {
+    var app = boot({
+        files: { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 },
+        items: [{ rel: "b-rolls/clip.mp4", binPath: "b-rolls" }]
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnStart.onclick();
+        await waitFor("the adopted file to be recorded on disk", function () {
+            var recorded = readState(app);
+            return !!(recorded && recorded.files && recorded.files["b-rolls/clip.mp4"]);
+        });
+        app.byId.btnStop.onclick();
+        assert.equal(readState(app).files["b-rolls/clip.mp4"].binPath, "b-rolls", "recorded where it is");
+        assert.equal(app.context.allClips().length, 2, "adopted, not imported a second time");
+    } finally {
+        app.stop();
+    }
+});
+
+test("an adopted item is tracked afterwards, not re-adopted every cycle", async function () {
+    var app = boot({
+        files: { "b-rolls/clip.mp4": 50 },
+        items: [{ rel: "b-rolls/clip.mp4", binPath: "b-rolls" }]
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        var first = await previewNow(app);
+        assert.ok(first.indexOf("1 already in the project") >= 0, "the first look adopts it: " + first);
+
+        app.byId.btnScan.onclick();
+        await waitFor("the adoption to be recorded", function () {
+            var recorded = readState(app);
+            return !!(recorded && recorded.files && recorded.files["b-rolls/clip.mp4"]);
+        });
+
+        var second = await previewNow(app);
+        assert.ok(second.indexOf("0 already in the project") >= 0, "now it is tracked: " + second);
+    } finally {
+        app.stop();
+    }
+});
+
+test("an adopted file that changes on disk is refreshed", async function () {
+    var app = boot({
+        files: { "b-rolls/clip.mp4": 50 },
+        items: [{ rel: "b-rolls/clip.mp4", binPath: "b-rolls" }]
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnScan.onclick();
+        await waitFor("the adoption to be recorded", function () {
+            var recorded = readState(app);
+            return !!(recorded && recorded.files && recorded.files["b-rolls/clip.mp4"]);
+        });
+
+        fs.writeFileSync(path.join(app.root, "b-rolls", "clip.mp4"), Buffer.alloc(80, 0x61));
+        var clip = app.context.itemAt("b-rolls", "clip.mp4");
+        await waitFor("the changed file to be refreshed", function () {
+            app.byId.btnScan.onclick();
+            return (clip.refreshed || 0) >= 1;
+        });
+        assert.equal(app.context.allClips().length, 1, "refreshed in place, not imported again");
+    } finally {
+        app.stop();
+    }
+});
+
+test("opening a project outside the watched folder leaves the mirror's memory alone", async function () {
+    var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-elsewhere-"));
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnStart.onclick();
+        await waitFor("the file to be imported and recorded", function () {
+            var recorded = readState(app);
+            return !!(recorded && recorded.files && recorded.files["b-rolls/clip.mp4"]);
+        });
+        app.byId.btnStop.onclick();
+
+        app.context.resetProject(path.join(elsewhere, "other.prproj"));
+        app.byId.btnScan.onclick();
+        await waitFor("the panel to notice the project is outside", function () {
+            return app.byId.project.text().indexOf("outside the watched folder") >= 0;
+        });
+        await new Promise(function (resolve) { setTimeout(resolve, 100); });
+
+        assert.ok(readState(app).files["b-rolls/clip.mp4"], "the record survives on disk");
+        assert.ok(app.byId.log.text().indexOf("A different project is open") < 0,
+            "and nothing claims the records started fresh: " + app.byId.log.text());
+    } finally {
+        app.stop();
+        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
     }
 });
 

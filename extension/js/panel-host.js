@@ -159,12 +159,15 @@
 
             /* The mirror's file records belong to one project: see state.ensureProject. This runs
                before the planner in the same cycle, so the first plan for a newly opened project is
-               already made against a clean slate. */
-            var switched = modules.state.ensureProject(state, projectPath);
-            if (switched.changed) {
-                log("A different project is open, so the mirror's file records start fresh here. " +
-                    "Whatever this project already holds is adopted where it is.", "warn");
-                saveState("project change");
+               already made against a clean slate. Only a project the mirror will run on may claim
+               the records: merely opening one elsewhere must not wipe them. */
+            if (inside) {
+                var switched = modules.state.ensureProject(state, projectPath);
+                if (switched.changed) {
+                    log("A different project is open, so the mirror's file records start fresh here. " +
+                        "Whatever this project already holds is adopted where it is.", "warn");
+                    saveState("project change");
+                }
             }
 
             binding = {
@@ -182,13 +185,18 @@
     /* ---------- the loop ---------- */
 
     function remember(plan, actions, results, snapshot) {
-        /* Only the actions and conflicts are handed over: the counters follow what the host confirmed. */
+        /* The counters follow what the host confirmed. Adoptions (observations) are recorded too, or
+           an item already in the project is never tracked and gets re-adopted every cycle. */
         var applied = modules.state.applyPlanResult(state,
-            { actions: actions, observations: [], conflicts: [] }, results, snapshot);
+            { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
+              conflicts: [] }, results, snapshot);
         var absenceChanged = modules.state.updateAbsence(state, snapshot, Date.now());
-        /* The absence clock has to survive a restart, so it is written down even on a cycle that
-           applied nothing - but then only, so the common case is one write, not two. */
-        if (applied.actions === 0 && absenceChanged > 0) { saveState("absence bookkeeping"); }
+        /* Adoptions and the absence clock have to survive a restart, so they are written down even on
+           a cycle that applied nothing - but then only, so the common case is one write, not two.
+           Neither changes the project, so neither counts as "changed" (which would schedule a save). */
+        if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0)) {
+            saveState(applied.observations > 0 ? "adopted items" : "absence bookkeeping");
+        }
         return { changed: applied.actions, failed: applied.failed };
     }
 

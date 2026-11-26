@@ -320,7 +320,8 @@ test("the loop holds a removal for approval, and only then applies it", async fu
                 apply: function (actions) { return host.apply(actions, t.config.batchSize); },
                 remember: function (plan, actions, results, snapshot) {
                     var applied = stateModule.applyPlanResult(t.runner.state,
-                        { actions: actions, observations: [], conflicts: [], stats: plan.stats }, results, snapshot);
+                        { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
+                          conflicts: [], stats: plan.stats }, results, snapshot);
                     stateModule.updateAbsence(t.runner.state, snapshot, Date.now());
                     return { changed: applied.actions, failed: applied.failed };
                 },
