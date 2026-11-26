@@ -1,5 +1,5 @@
 /*
- * planner - the decision layer. Every rule in PLAN.md has a test here, including the three that
+ * planner - the decision layer. Every sync rule in bin-sync-PLAN.md (section 14.5) has a test here, including the three that
  * exist because of mistakes made on a real project:
  *
  *   - a file must settle before it is imported         (half-written downloads)

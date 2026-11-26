@@ -1,7 +1,7 @@
 # Runbook — running the mirror
 
 What a session looks like, what the numbers mean, and what to do when something looks off. The
-design and the verification record live in PLAN.md; this is the operational page.
+design and the verification record live in bin-sync-PLAN.md (section 14); this is the operational page.
 
 ## Before
 

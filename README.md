@@ -15,8 +15,9 @@ Two files in `ads/statics/` were renamed on that first run (`hoodie.jpg` held We
 `wallet.png` held JPEG bytes); the mirror now detects that class of file and reports the rename
 instead of letting Premiere fail on it silently.
 
-Read [PLAN.md](PLAN.md) for the design, the locked decisions, the verified facts and the incident
-log.
+Read [bin-sync-PLAN.md](bin-sync-PLAN.md) for the plan, the locked decisions, the verified facts and
+the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the words, and `docs/adr/` records
+the decisions behind the tool's shape.
 
 ## Install
 
@@ -43,8 +44,8 @@ Then **restart Premiere** (CEP only scans extensions at launch). The panel appea
 
 The probe panel that proved the platform on this machine - four things, all of them now facts rather
 than hopes - is kept at `extension/jsx/spike.jsx` and is **no longer loaded by the host**. The four
-things it proved, and the two documented APIs it disproved, are recorded in PLAN.md under *Spike
-findings*. Nothing in the shipped panel depends on pressing a button in the right order any more.
+things it proved, and the two documented APIs it disproved, are recorded in bin-sync-PLAN.md,
+section 14.2. Nothing in the shipped panel depends on pressing a button in the right order any more.
 
 ## Uninstall
 
@@ -105,7 +106,9 @@ make-package.ps1       build dist/bin-sync-<version>.zip for another PC
 test/                  unit + integration tests, no Premiere and no dependencies
   helpers/fake-premiere.js   a mock Premiere, so the real .jsx can be executed in Node
   panel-contract.test.js     the three real panel files, run against that mock and a DOM stub
-PLAN.md                the design
+bin-sync-PLAN.md       the plan of record: steps, decisions, proven facts, rules, incidents
+CONTEXT.md             the glossary
+docs/adr/              the decisions behind the tool's shape, one short file each
 SESSION.md             the runbook: preview, then the first real run
 ```
 

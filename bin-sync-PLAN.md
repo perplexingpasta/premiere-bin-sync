@@ -18,7 +18,7 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 2. Self-contained + copy install | **done** except the friend's PC | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). The `-Dev` junction is installed, and Premiere opened the panel through it on 2026-11-26. Open: friend's PC with `dist\bin-sync-0.2.0.zip` (blocks nothing). |
 | 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
 | 4. Multi-folder engine | **done**, verified in Premiere 2026-11-26 | `39fc936` | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). In Premiere: bins `SFX`, `SFX/Hits`, `Shoot` and 4 items; `Footage` renamed away → logged offline once, a new file in `SFX` still imported; renamed back → logged back, same node ids, no second import. |
-| 5. Spikes | **done**, run in Premiere 2026-11-27 | `e2c949b` | 180 tests pass (176 + 4 new, all seen failing first). Dev-only **Run spikes** / **Clean up spikes** buttons (`js/spike2.js`, `jsx/spike2.jsx`). S1-S8 pass; S9 takes its fallback (labels go in their own batch after the import, which is what step 7's `setLabel` actions already do). No locked decision changes. Results, with exact values, in `TOOL\PLAN.md` *Spike findings*. S2's on-screen column is checked in step 7. |
+| 5. Spikes | **done**, run in Premiere 2026-11-27 | `e2c949b` | 180 tests pass (176 + 4 new, all seen failing first). Dev-only **Run spikes** / **Clean up spikes** buttons (`js/spike2.js`, `jsx/spike2.jsx`). S1-S8 pass; S9 takes its fallback (labels go in their own batch after the import, which is what step 7's `setLabel` actions already do). No locked decision changes. Results, with exact values, in section 14.2. S2's on-screen column is checked in step 7. |
 | 6–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
 
 **State of this PC at hand-over:**
@@ -57,7 +57,7 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | Git repository root | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace` |
 | Installed panel | `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`: a **copy** (`install.cmd`) or, for development, a **junction** to `TOOL\extension` (`install.ps1 -Dev`) |
 | Mirror memory | `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`, one per project (since step 3; the v1 `state.json` is retired) |
-| Existing design doc | `TOOL\PLAN.md` (verified facts, spike findings, incident log): read it before starting |
+| Facts and rules from v1 | Section 14 of this plan (verified facts, API findings, incidents, host contract, sync rules): read it before starting. Terms: `TOOL\CONTEXT.md`. Decisions: `TOOL\docs\adr\`. |
 | Runbook | `TOOL\SESSION.md` |
 | Tests | `node --test test/*.test.js`, run from `TOOL\` (112 at the start of v2, 115 after step 2) |
 | Engine | `TOOL\extension\engine\` since step 2 (was `TOOL\engine\`) |
@@ -85,8 +85,7 @@ and sends them to `extension/jsx/binsync.jsx` (ES3 ExtendScript) through `evalSc
    file surface as a bare `EvalScript error.` with no line number.
 4. **Never trust a Premiere scripting API that has not been tested on this machine.** `importFiles`
    ignored its target bin in the 01-10-2026 spike (and honoured it in step 5's runs, so it cannot be
-   relied on either way), and `findItemsMatchingMediaPath` returns unrelated items (see PLAN.md
-   *Spike findings*). Every new API in this plan went through a spike (step 5) before engine code
+   relied on either way), and `findItemsMatchingMediaPath` returns unrelated items (see section 14.2). Every new API in this plan went through a spike (step 5) before engine code
    depends on it.
 5. **The live project `B2A4_26.prproj` is not a test bench.** Run every Premiere check in the
    throwaway project ("Test bench" below) first. Run Preview before Start on any project the
@@ -584,7 +583,7 @@ the original `spike.jsx`: guarded, touching only a `__binsync_spike` bin in a th
 | S9 | Label on import with `suppressUI` | Import 20 files and label them in one batch. | No dialog, and the batch time is within 1.5× of an unlabelled batch. | Label in a separate, smaller batch after the import. |
 
 ### Verification
-- [x] Each of S1–S9 has a row added to `TOOL\PLAN.md` *Spike findings*, with the Premiere version,
+- [x] Each of S1–S9 has a row in the spike findings (now section 14.2), with the Premiere version,
       the date, the exact return values, and **pass** or **fallback chosen**.
 - [x] The throwaway project's `__binsync_spike` bin is removed afterwards, and no other item in the
       project changed (compare an Export index from before and after: identical except for the spike
@@ -770,7 +769,7 @@ Tasks:
 
 ## 12. Final acceptance (all steps done)
 
-Run in this order and record the results in `TOOL\PLAN.md` *Verification checklist* (tick only
+Run in this order and record the results in section 14.8 (tick only
 what was actually watched):
 
 1. [ ] `node --test test/*.test.js` → all pass. Record the count.
@@ -787,8 +786,7 @@ what was actually watched):
 7. [ ] **Offline drive:** unplug or rename a watch folder's drive or folder → no removals are
        proposed, and the row shows offline.
 8. [ ] `README.md` and `SESSION.md` are rewritten for v2 (how to add folders, what each setting
-       does, the sidecar, the memory files, install on another PC). `TOOL\PLAN.md` links to this
-       plan as the v2 plan of record.
+       does, the sidecar, the memory files, install on another PC), pointing to this plan as the plan of record.
 
 ---
 
@@ -803,3 +801,200 @@ what was actually watched):
 | The friend's Premiere is a different version | `manifest.xml` host range `[22,99.9]`. The self-test gates every button. Step 2's friend-PC check is the evidence. |
 | CEP is eventually removed by Adobe | Out of scope. The engine stays pure Node, so a future UXP port replaces only `jsx/` + `host.js` + `panel.js`. |
 | A regex in `ignoreFolders` is catastrophic (ReDoS) | The editor accepts patterns of at most 200 characters. The scan tests names (short strings), not paths. |
+| A modal dialog freezes ExtendScript | `suppressUI` on every import, the in-use guard before every removal, and unknown file types never handed to Premiere. Not enough on its own: an undecodable file still raises the "File Import Failure" dialog (see 14.3), which step 7 must address. |
+| Premiere writes preview files (`.cfa`, `.pek`) beside imported audio, inside the watch folder | Both are always ignored, so the mirror never imports its own side effects. |
+| A mirror bin deleted in Premiere is rebuilt on the next scan | True until step 9 (D13), which pauses the folder and asks instead. |
+| A Premiere update removes the panel | The extension lives in AppData and survives updates; re-run `install.cmd` if it ever disappears. Don't auto-update Premiere mid-project. |
+| The panel is closed, or Premiere is | No sync until it is reopened: the mirror can only run inside Premiere (14.1). By design, not a fault. |
+
+---
+
+## 14. Proven facts, rules and the live record
+
+What v1 learned the hard way, kept true for v2. Words in **bold** are defined in `CONTEXT.md`; the
+four decisions that shape everything are recorded in `docs/adr/`. A v2 step must never break a rule
+in this section without stopping and reporting it.
+
+### 14.1 Platform (checked on this machine)
+
+- Premiere **26.5.1** ("Adobe Premiere Pro 2026"). CEP host, ExtendScript and UXP are all present.
+- Premiere has **no headless scripting host**: nothing outside the app can import into a project
+  (no socket, no CLI, no watched-folder feature). The mirror therefore runs inside a docked CEP
+  panel ([ADR 0001](docs/adr/0001-cep-panel-not-uxp.md)).
+- Install route: `%APPDATA%\Adobe\CEP\extensions\<bundleId>` plus
+  `HKCU\Software\Adobe\CSXS.<n>\PlayerDebugMode = "1"` (a string). Manifest values copied from
+  Adobe's own panel in 26.5 (`com.adobe.LABOR.LearningPanel`): `Host PPRO [22,99.9]`,
+  `RequiredRuntime CSXS 11.0`.
+- ExtendScript surface used: `createBin`, `renameBin`, `moveBin`, `deleteBin`, `getMediaPath`,
+  `refreshMedia`, `isSequence`, `nodeId`, `changeMediaPath` / `canChangeMediaPath`, plus the step 5
+  APIs below. Some documented behaviour does not hold (14.2).
+- **There is no item-level delete**, only `deleteBin()`. A single item is removed by moving it into
+  the scratch bin `__binsync_trash` and deleting that bin.
+- A project folder is not a plain media folder: `ads/` also holds Premiere's own
+  `Adobe Premiere Pro Auto-Save/`, `Video Previews/`, `Audio Previews/` and `.prproj` files.
+  Ignoring that junk is mandatory (14.5).
+
+### 14.2 What Premiere's API really does
+
+From the 01-10-2026 spike, against the live B2A4_26 project. Working: panel load, Node access,
+`createBin`, `moveBin`, `deleteBin`, `getMediaPath`, the sequence walk (192 referenced clips across 4
+sequences). Broken or unreliable, and each one is an engine rule
+([ADR 0002](docs/adr/0002-identity-by-media-path.md)):
+
+- **`importFiles()` cannot be trusted with its `targetBin`.** On 01-10-2026 it returned `true` while
+  the bin stayed empty, twice; in step 5 (2026-11-27) it honoured the bin for all 41 imports. Rule:
+  **import, then `moveBin`, and verify by media path.** It costs nothing when the bin is honoured.
+- **`findItemsMatchingMediaPath()` is not a path lookup.** For one clip's path it returned 114
+  unrelated items, then 0 moments later. Rule: **the project index is built by walking the project**
+  and reading `getMediaPath()` on every item. The call is never used (a test asserts it).
+- **Return values are booleans.** The docs say `moveBin` / `deleteBin` / `renameBin` return `0` on
+  success; this build returns `true`. Rule: truthy means success, never test `=== 0`.
+
+Step 5 spikes (2026-11-27, throwaway `fixture.prproj`, run with the developer row's **Run spikes** /
+**Clean up spikes**; both runs cleaned up and the project outside `__binsync_spike` fingerprinted
+identical before and after):
+
+| # | Result | Exact values |
+|---|---|---|
+| S1 labels | **pass** | `setColorLabel(0..15)` then `getColorLabel()` agreed 16/16 on a clip **and** 16/16 on a bin. |
+| S2 Import Date | **pass for the API**; the on-screen column is checked in step 7 | `addPropertyToProjectMetadataSchema("BinSyncImportDate","Import Date",2)` → `true` the first time, `undefined` on every later call (no error). `setProjectMetadata(xmp,[field])` → `true`; read back the same ISO string (`2026-11-27T00:46:32`). |
+| S3 Events | **pass** | `app.setSDKEventMessage(msg,"info")` → `true`; the user saw the line in Window > Events. |
+| S4 numbered stills | **pass** | `importFiles([frame_001.png], true, bin, true)` → `true`, **one** item named `frame_001.png`, `getMediaPath()` = the first frame's full path, in/out `0-1` s (30 frames). |
+| S5 growing sequence | **pass** | After frames 31-60 were written: `canChangeMediaPath()` `true`, `changeMediaPath(firstFrame,true)` `true`, `refreshMedia()` `true`; out point `1` → `2` s, item not offline, and a timeline clip made from it still points at the same nodeId (its own length stays 1 s). |
+| S6 `fs.watch` recursive | **pass** (local disk; network/USB not tried) | Nested create, rename, new folder, deeper create and delete each produced an event within 0-5 ms. Every event arrives as `rename`; the name is relative with backslashes (`a\b\new.txt`). |
+| S7 drag-drop | **pass** | `e.dataTransfer.files[0].path` = the absolute folder path (backslashes), `isDirectory()` true. |
+| S8 folder picker | **pass** | `window.cep.fs.showOpenDialogEx(false,true,title,dir)` → `{err:0, data:["C:/.../spike2"]}` (forward slashes); Cancel → `data: []`. |
+| S9 label on import | **fallback chosen: label in a separate batch after the import** | 20 files: 474 ms unlabelled vs 951 ms labelled (2.01×, over the 1.5× limit); 20/20 labels read back; no dialog. |
+
+### 14.3 Incidents
+
+- **01-10-2026: a spike deleted a real project item.** The bogus lookup (14.2) returned 114
+  unrelated items, the probe took the first, and its guarded delete removed a **pathless** subtitle
+  preset, which lives only inside the `.prproj` and cannot be recovered. Origin of hard rule 6 and
+  [ADR 0003](docs/adr/0003-only-items-under-a-watch-folder.md).
+- **01-10-2026: two files whose names lied.** `statics/hoodie.jpg` held WebP bytes and
+  `statics/wallet.png` JPEG bytes. Premiere picks its importer from the extension, so both imported
+  nothing while `importFiles` returned success; the only clue was "imported but no project item
+  points at that path". Origin of `sniff.js` (14.5). Both were renamed and imported on the next scan.
+- **2026-11-26: an undecodable file blocks the cycle.** Filler-byte fixture files with media
+  extensions made `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**;
+  the cycle waited until someone clicked OK, then counted the failures and retried, as designed.
+  `sniff.js` only catches contents that match *another* format. Carried forward to step 7.
+
+### 14.4 Host contract (`extension/jsx/binsync.jsx`)
+
+- `import <mediaPath> <bin fields...>`: import the file, then find the item by media path in a
+  fresh index and `moveBin` it into the bin. Return the nodeId, or `fail` when no item points at that
+  path: reporting success for an item that never landed would make the memory lie.
+- **Bin paths travel as one field per component**, never as a joined string. The first design
+  joined them with `/` and escaped a literal slash as `\/`, which a split on `/` split anyway, so a
+  bin named `odd/name` became `odd` > `name`. One field per component removes the separator and the
+  whole class of bug. An empty bin path (no fields) means the project root.
+- **Result payloads are escaped**, multi-line ones included, so a two-line answer cannot pass for
+  two result lines.
+- **Never re-walk the project per file.** Import up to `batchSize` files, then one index walk, then
+  resolve nodeIds and correct placement for the whole batch. Only the finished action list crosses
+  into ExtendScript, in chunks: a 280-file `importFiles` blocks Premiere's UI for minutes.
+- The memory is saved after every applied batch, so a crash cannot discard confirmed progress.
+- `remove` refuses when the item appears in any sequence; its optional trailing `force` field only
+  ever comes from a deliberate **Remove anyway**. `removeBin` refuses when the bin is not empty or
+  was not created by the mirror.
+- At panel start a fixed escape-vector set from `protocol.js` goes through the host and back, and
+  the panel refuses to run on a mismatch. That escape pair is the only coupling between the two
+  languages that can corrupt silently.
+- `save` saves the open project and refuses when it has never been saved: `project.save()` on a
+  project with no path raises a Save As dialog. Every save is wrapped and its failure logged.
+- Every entry point returns a **wire line** (`ok` / `refuse` / `fail` + tab + verb + tab + payload).
+  The first `save` returned a handler object that stringified to `[object Object]`; a test now
+  asserts the shape of every entry point.
+- Host code is tried in a throwaway project first, never in B2A4_26.
+
+### 14.5 Sync rules
+
+**Always ignored:** any folder whose name starts with `Adobe `, `*.prproj`, `*.cfa`, `*.pek`,
+`*.prin`, partial and temp files (`*.crdownload`, `*.part`, `*.tmp`, `*.!ut`), dotfiles.
+**Media allowlist** (global default, a folder may replace it): mp4 mov m4v mkv webm avi wav mp3 m4a
+aac aif png jpg jpeg gif webp tif psd ai. Not svg: Premiere cannot import it.
+
+| On disk | In the project |
+|---|---|
+| new file | imported with `suppressUI`, then moved into the bin its folder's settings give (`mapping.js`) |
+| same path, new content | `refreshMedia()`: timeline references survive |
+| contents contradict the name | **not imported.** Listed with the rename that fixes it. |
+| renamed file | matched within one scan by size + exact mtime; re-pointed with `changeMediaPath()` so timeline references survive. Ambiguous matches fall back to import + guarded remove. Asks first. |
+| deleted file | removed (guarded), never before it has been missing for 5+ scans **and** 60+ s. Asks first. |
+
+- **The name must not lie** (`sniff.js`): the first 16 bytes of every media file (cached per path +
+  size + mtime) are compared with what the extension promises. Only confident signatures count and
+  only contradictions are reported: `mov`/`mp4`/`m4a` share a container, an `.ai` is a PDF
+  underneath, an unknown header is never an accusation.
+- **Settle:** a file must show the same size + mtime in two scans in a row before it is touched, so
+  half-written downloads stay invisible.
+- **Removal grace:** a tracked file is proposed for removal only after `removalGrace.scans` (5)
+  missing cycles **and** `removalGrace.ms` (60 s). The clock lives in the memory, so restarting the
+  panel neither restarts nor shortcuts it.
+- **Offline folder:** a watch folder that cannot be read, or reads as empty while the memory holds
+  files, has every removal and bin deletion suppressed and is shown offline. One offline folder
+  never blocks another.
+- **Adoption:** an item already in the project at a watched media path is recorded where it is and
+  never re-filed or asked about. Duplicates made by hand are left alone forever; a media path
+  already in the project is never imported twice.
+- **Answers are remembered** against the path **and** the file's identity (size + mtime): a denial
+  is not asked again, but a different file at the same path gets a fresh question.
+- **Failures:** an import that fails `maxAttempts` (3) times is listed under **Gave up** and retried
+  only on demand.
+- **Only items whose media path is under a watch folder are ever touched**
+  ([ADR 0003](docs/adr/0003-only-items-under-a-watch-folder.md)).
+
+### 14.6 The deletion guard
+
+Before removing anything the mirror collects the nodeIds referenced by every sequence:
+- **unused** → moved into `__binsync_trash`, then that bin is deleted
+- **in use** → not removed; listed with **Remove anyway**
+- bins the mirror created are removed once empty. Pre-existing bins are never deleted, only emptied
+  of mirrored items that no longer exist on disk, so anything filed there by hand survives.
+- a separate `removals.log` was planned in v1 and never built; removals are only ever applied after a
+  yes under **Needs you**, and the panel log file records the session
+
+### 14.7 The loop's rules
+
+| Rule | Why |
+|---|---|
+| One cycle at a time | A slow import batch must not be lapped by the next tick: both would decide to import the same file. |
+| Budget: 20 actions or ~2 s per cycle, self-tuning, shared by all folders | 20 imports blocked Premiere's UI for up to 3.1 s. A chunk that overruns halves itself (floor 5); a fast one doubles back to the cap. A cursor resumes where the budget stopped, so no folder starves. |
+| Additive work runs alone, destructive work asks | `ensureBin`, `import`, `refresh` run by themselves; `remove`, `changePath` and `removeBin` wait under **Needs you** ([ADR 0004](docs/adr/0004-destructive-changes-ask.md)). |
+| The project is re-checked every cycle | Switch projects and the mirror drops its plan and loads the new project's sidecar and memory. A project with no enabled watch folders is left alone, and an unsaved project can have none. |
+| Memory written at once, project saved when quiet | The memory is one small atomic write. `project.save()` waits until the mirror has been quiet for 2 minutes, so a run of imports gives one save. |
+| Stop flushes a pending save | It saves only a change this mirror made, to the project it made it in, re-checking the project first. Tested, not yet watched in Premiere. |
+| An in-use refusal becomes a stronger question | An approved removal that Premiere refuses because the item is on a timeline returns as **Remove anyway**, with its cost, instead of being retried. |
+| Preview before the first real run | A read-only dry run of the full action list is the cheapest proof before hundreds of items land in a live project. |
+
+### 14.8 The v1 live record (01-10-2026, dated)
+
+The first real run: `B2A4_26.prproj` previewed at 268 files · 170 imports · 25 bins · 98 already in
+the project · 0 conflicts, then ran in 2m22s (195 actions, batches tuning themselves from 20 to 10
+to 5, the save 2m05s after the last change). **268 = 170 imported + 98 adopted, exactly.** `b-rolls`
+already held 76 hand-placed items and gained only the 6 missing; `projects/B2A4C1…/clips` was left
+alone (16 adopted). Timings: scan 45-103 ms, index 41-98 ms, plan 5-10 ms, 20 imports 1.9-3.1 s of
+blocked UI.
+
+Watched in Premiere on the real folder:
+
+| Check | State |
+|---|---|
+| drop file → appears | **done** (170 files, 01-10-2026) |
+| new folder → new bin | **done** (25 bins, nesting kept) |
+| hand-placed files → adopted, not duplicated | **done** (98 adopted) |
+| wrong project open → leaves it alone | **done** |
+| `.zip` / `.prproj` / Adobe folder / partial download → ignored | **done** |
+| restart Premiere → zero duplicates | **done** |
+| rename → follows | **not yet** (the one attempt was re-pointed by Premiere itself first; see `SESSION.md`) |
+| delete unused → gone | **not yet** |
+| delete used → flagged, not gone | **not yet** |
+| replaced contents → re-linked in place | **not yet** |
+| Stop inside the quiet window → saved on the spot | **tests only** |
+| rename a mirrored clip in the panel → conflict, not a fight | **not yet** |
+
+The "not yet" rows are all questions under **Needs you** when they happen, so each is its own live
+test and nothing is lost whichever way it is answered. The final acceptance (section 12) adds its
+results to this table.
