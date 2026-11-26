@@ -61,7 +61,6 @@ function harness(options) {
     var indexFailures = opts.indexFailures || 0;
 
     var config = configModule.defaults({
-        watchedRoot: "C:\\ads",
         loop: {
             budgetActions: opts.budgetActions || 20,
             budgetMs: opts.budgetMs === undefined ? 2000 : opts.budgetMs,
@@ -464,4 +463,146 @@ test("the plan is always given the previous snapshot, so the settle rule works b
     await h.loop.tick();
     assert.ok(h.planInputs().previous, "the second tick compares against the first scan");
     assert.equal(typeof h.planInputs().previous.files["a.mp4"].size, "number");
+});
+
+/* ---------- several watch folders in one cycle (step 4) ---------- */
+
+/*
+ * A loop over real folder ids. planFor(folderId, cycle) returns that folder's plan; apply answers ok
+ * with a payload, and remember() records exactly what each folder was handed.
+ */
+function multiHarness(options) {
+    var opts = options || {};
+    var folderList = opts.folders || [{ id: "A", label: "A" }, { id: "B", label: "B" }];
+    var offline = opts.offline || {};
+    var calls = { scans: [], index: 0, plans: [], apply: [], remembered: [] };
+    var logs = [];
+    var cycle = 0;
+    var config = configModule.defaults({ loop: { budgetActions: opts.budgetActions || 20, budgetMs: 2000, saveIdleMs: 120000 } });
+
+    var loop = loopModule.createLoop({
+        config: config,
+        now: function () { return 1700000000000; },
+        log: function (line, kind) { logs.push({ line: line, kind: kind }); },
+        setTimer: function () { return {}; },
+        clearTimer: function () {},
+        steps: {
+            checkBinding: function () {
+                cycle++;
+                return Promise.resolve({ ok: true, projectPath: "C:\p.prproj", folders: folderList });
+            },
+            scan: function (folder) {
+                calls.scans.push(folder.id);
+                return Promise.resolve({
+                    root: "C:\\" + folder.id, scannedAt: 0, files: {}, skipped: { folders: 0, files: 0 },
+                    errors: offline[folder.id] ? ["watched root unreadable: ENOENT"] : []
+                });
+            },
+            index: function () { calls.index++; return Promise.resolve({ items: [], bins: [] }); },
+            plan: function (input) {
+                calls.plans.push(input.folder.id);
+                return opts.planFor(input.folder.id, cycle);
+            },
+            apply: function (actions) {
+                calls.apply.push(actions.map(function (a) { return a.type + ":" + (a.rel || a.binPath); }));
+                var results = {};
+                actions.forEach(function (a, i) { results[i] = { status: "ok", payload: "n-" + i, verb: a.type }; });
+                return Promise.resolve(results);
+            },
+            remember: function (plan, actions, results, snapshot, folder) {
+                calls.remembered.push({
+                    folder: folder.id,
+                    actions: actions.map(function (a) { return a.type + ":" + (a.rel || a.binPath); }),
+                    results: Object.keys(results).length
+                });
+                return { changed: actions.length, failed: 0 };
+            },
+            saveState: function () {},
+            saveProject: function () { return Promise.resolve(); }
+        }
+    });
+    return { loop: loop, calls: calls, logs: logs, offline: offline,
+             logLines: function (pattern) { return logs.filter(function (l) { return pattern.test(l.line); }); } };
+}
+
+function importsFor(folderId, count) {
+    var list = [];
+    for (var i = 0; i < count; i++) { list.push(action("import", { rel: folderId + "/f" + i + ".wav", folderId: folderId })); }
+    return list;
+}
+
+test("several folders: one index walk per cycle, one scan and one plan per folder", async function () {
+    var h = multiHarness({ planFor: function () { return planOf([]); } });
+    await h.loop.tick();
+    assert.equal(h.calls.index, 1);
+    assert.deepEqual(h.calls.scans, ["A", "B"], "in sidecar order");
+    assert.deepEqual(h.calls.plans, ["A", "B"]);
+});
+
+test("several folders share one work budget, and a big folder cannot starve a small one", async function () {
+    /* Folder A holds 500 new files, folder B holds one. */
+    var h = multiHarness({
+        budgetActions: 20,
+        planFor: function (id) { return planOf(id === "A" ? importsFor("A", 500) : importsFor("B", 1)); }
+    });
+    await h.loop.tick();
+    await h.loop.tick();
+
+    h.calls.apply.forEach(function (batch) { assert.ok(batch.length <= 20, "one shared budget: " + batch.length); });
+    var applied = [].concat.apply([], h.calls.apply);
+    assert.ok(applied.indexOf("import:B/f0.wav") >= 0, "B's file is imported within the first two cycles: " + applied.join(", "));
+});
+
+test("bins from every folder are created first, parents before children, each bin once", async function () {
+    var h = multiHarness({
+        planFor: function (id) {
+            var bins = id === "A"
+                ? [action("ensureBin", { rel: undefined, binPath: "SFX", folderId: "A" }),
+                   action("ensureBin", { rel: undefined, binPath: "SFX/Hits/Big", folderId: "A" })]
+                : [action("ensureBin", { rel: undefined, binPath: "Shoot/Day 1", folderId: "B" }),
+                   action("ensureBin", { rel: undefined, binPath: "SFX", folderId: "B" })];
+            return planOf(bins.concat(importsFor(id, 1)), { binsToCreate: 2, imports: 1 });
+        }
+    });
+    await h.loop.tick();
+    assert.deepEqual(h.calls.apply[0], [
+        "ensureBin:SFX", "ensureBin:Shoot/Day 1", "ensureBin:SFX/Hits/Big",
+        "import:A/f0.wav", "import:B/f0.wav"
+    ]);
+    var plan = h.loop.getPlan().plan;
+    assert.equal(plan.stats.binsToCreate, 3, "the merged count is of distinct bins");
+    assert.equal(plan.stats.imports, 2);
+});
+
+test("each folder's memory hears only about its own actions, with its own results", async function () {
+    var h = multiHarness({
+        planFor: function (id) {
+            return planOf([action("ensureBin", { rel: undefined, binPath: "Shared", folderId: id })].concat(importsFor(id, 2)));
+        }
+    });
+    await h.loop.tick();
+    assert.deepEqual(h.calls.remembered, [
+        { folder: "A", actions: ["ensureBin:Shared", "import:A/f0.wav", "import:A/f1.wav"], results: 3 },
+        { folder: "B", actions: ["ensureBin:Shared", "import:B/f0.wav", "import:B/f1.wav"], results: 3 }
+    ], "a bin both folders needed is created once and reported to both");
+});
+
+test("a folder that goes offline is skipped and said once; the others carry on; it resumes by itself", async function () {
+    var h = multiHarness({ planFor: function (id) { return planOf(importsFor(id, 1)); } });
+    h.offline.A = true;
+    await h.loop.tick();
+    await h.loop.tick();
+
+    assert.deepEqual(h.calls.plans, ["B", "B"], "nothing is planned against an unreadable folder");
+    assert.deepEqual(h.calls.remembered.map(function (r) { return r.folder; }), ["B", "B"],
+        "and its memory is not touched (its files would all look absent)");
+    assert.equal(h.logLines(/A.*offline/).length, 1, "said once: " + JSON.stringify(h.logs));
+    var folderStates = h.loop.getStatus().folders;
+    assert.deepEqual(folderStates.map(function (f) { return f.id + ":" + f.state; }), ["A:offline", "B:watching"]);
+
+    delete h.offline.A;
+    await h.loop.tick();
+    assert.deepEqual(h.calls.plans.slice(-2), ["A", "B"]);
+    assert.equal(h.logLines(/A is back/).length, 1, "and its return is said too: " + JSON.stringify(h.logs));
+    assert.deepEqual(h.loop.getStatus().folders.map(function (f) { return f.state; }), ["watching", "watching"]);
 });

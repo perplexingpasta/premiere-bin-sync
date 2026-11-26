@@ -26,7 +26,7 @@ function copyExtension() {
 test("a plain copy of the extension folder carries its whole engine", function () {
     var copy = copyExtension();
     try {
-        ["protocol", "paths", "scanner", "planner", "loop", "memory", "watchconfig", "config", "sniff"].forEach(function (name) {
+        ["protocol", "paths", "mapping", "scanner", "planner", "loop", "memory", "watchconfig", "config", "sniff"].forEach(function (name) {
             var file = path.join(copy.dir, "engine", name + ".js");
             assert.ok(fs.existsSync(file), "engine/" + name + ".js is inside the extension");
             assert.ok(require(file), "and loads from the copy");
@@ -47,4 +47,26 @@ test("the panel finds its engine inside the extension folder, with no walking up
     assert.ok(source.indexOf("toolDir") < 0, "no tool folder outside the extension is used");
     var host = fs.readFileSync(path.join(EXTENSION, "js", "host.js"), "utf8");
     assert.ok(host.indexOf("../../engine") < 0, "host.js does not reach outside the extension");
+});
+
+test("no watch-folder path lives in the extension's code, except the one the ads/ migration needs", function () {
+    var hits = [];
+    (function walk(dir) {
+        fs.readdirSync(dir, { withFileTypes: true }).forEach(function (entry) {
+            var full = path.join(dir, entry.name);
+            if (entry.isDirectory()) { walk(full); return; }
+            if (!/\.(js|jsx|html|xml)$/.test(entry.name)) { return; }
+            fs.readFileSync(full, "utf8").split(/\r?\n/).forEach(function (line, i) {
+                if (/cupidsgram/i.test(line)) { hits.push(path.relative(EXTENSION, full) + ":" + (i + 1)); }
+            });
+        });
+    })(EXTENSION);
+    assert.equal(hits.length, 1, "exactly one: " + hits.join(", "));
+    assert.match(hits[0], /panel-host\.js/);
+    var source = fs.readFileSync(path.join(EXTENSION, "js", "panel-host.js"), "utf8");
+    assert.match(source, /LEGACY_ADS_ROOT = .*cupidsgram/);
+    var config = require(path.join(EXTENSION, "engine", "config.js"));
+    assert.equal(config.DEFAULT_WATCHED_ROOT, undefined);
+    assert.equal(config.defaults().watchedRoot, undefined);
+    assert.equal(config.defaults().rootBinName, undefined);
 });

@@ -13,10 +13,15 @@
  *   3. ONLY ADDITIVE WORK runs on its own (config.autoApply). Removals, re-points after a rename and
  *      bin deletions go to the panel's approval list and wait for a human. The dangerous
  *      ExtendScript paths have never run in a real project, so nothing dangerous runs unattended.
- *   4. THE BINDING RULE every cycle, not once at startup: the mirror only runs when the open
+ *   4. EVERY WATCH FOLDER, ONE CYCLE, ONE BUDGET. Each enabled folder is scanned and planned, the
+ *      project is walked once, and the plans are merged (all bins first). The budget is shared, and
+ *      the cycle after one that ran out inside a folder starts at the next folder, so one big folder
+ *      cannot starve the others. A folder that cannot be read is skipped - nothing planned, its
+ *      memory untouched - said once, and picked up again by itself when it is back.
+ *   5. THE BINDING RULE every cycle, not once at startup: the mirror only runs when the open
  *      project has a watch folder in its sidecar. Switch to another project and it goes quiet
  *      (and drops its plan, because a plan is only valid for the project it was made against).
- *   5. MEMORY IS WRITTEN IMMEDIATELY, THE PROJECT ONLY WHEN IDLE. The memory file is the mirror's
+ *   6. MEMORY IS WRITTEN IMMEDIATELY, THE PROJECT ONLY WHEN IDLE. The memory file is the mirror's
  *      memory and costs one small write; project.save() is deferred until saveIdleMs after the last
  *      change, so a run of imports produces one save instead of one per batch.
  */
@@ -48,6 +53,70 @@ function partitionActions(plan, config) {
     return { auto: auto, held: held };
 }
 
+function ownerKey(id) { return id === undefined || id === null ? "" : String(id); }
+
+function binDepth(binPath) { return binPath ? String(binPath).split("/").length : 0; }
+
+/*
+ * Several folders' plans as one: what the panel shows and what the loop partitions.
+ *
+ *   - every folder's bins first, each bin once (two folders can need the same parent), parents
+ *     before children across all folders; a shared bin remembers every folder that asked for it
+ *   - then each folder's own actions, in sidecar order (the loop's cursor decides who goes first)
+ *   - counts are summed, except bins to create, which counts distinct bins
+ *   - with more than one folder, a warning says which folder it is about
+ *
+ * @param {Array<{folder: {id, label}, plan: object}>} entries
+ */
+function mergePlans(entries) {
+    var list = entries || [];
+    var merged = {
+        actions: [], observations: [], conflicts: [], flagged: [], mismatched: [], warnings: [],
+        stats: {}, folders: [], generatedAt: 0
+    };
+    var bins = {};
+    var binOrder = [];
+    var rest = [];
+
+    list.forEach(function (entry) {
+        var p = entry.plan || {};
+        var id = entry.folder ? entry.folder.id : null;
+        merged.folders.push({ id: id, label: entry.folder ? (entry.folder.label || id) : null, stats: p.stats || {} });
+        (p.actions || []).forEach(function (action) {
+            if (action.type !== "ensureBin") { rest.push(action); return; }
+            if (!bins[action.binPath]) {
+                var copy = {};
+                Object.keys(action).forEach(function (k) { copy[k] = action[k]; });
+                copy.folderIds = [];
+                delete copy.folderId;
+                bins[action.binPath] = copy;
+                binOrder.push(action.binPath);
+            }
+            var owner = action.folderId !== undefined ? action.folderId : id;
+            if (bins[action.binPath].folderIds.indexOf(owner) < 0) { bins[action.binPath].folderIds.push(owner); }
+        });
+        ["observations", "conflicts", "flagged", "mismatched"].forEach(function (key) {
+            merged[key] = merged[key].concat(p[key] || []);
+        });
+        (p.warnings || []).forEach(function (warning) {
+            merged.warnings.push(list.length > 1 && entry.folder ? (entry.folder.label || id) + ": " + warning : warning);
+        });
+        Object.keys(p.stats || {}).forEach(function (key) {
+            if (typeof p.stats[key] === "number") { merged.stats[key] = (merged.stats[key] || 0) + p.stats[key]; }
+        });
+        merged.generatedAt = Math.max(merged.generatedAt, p.generatedAt || 0);
+    });
+
+    binOrder.sort(function (a, b) {
+        var da = binDepth(a), db = binDepth(b);
+        if (da !== db) { return da - db; }
+        return a < b ? -1 : a > b ? 1 : 0;
+    });
+    merged.actions = binOrder.map(function (b) { return bins[b]; }).concat(rest);
+    if (list.length) { merged.stats.binsToCreate = binOrder.length; }
+    return merged;
+}
+
 function countByStatus(results) {
     var counts = { ok: 0, skip: 0, refuse: 0, fail: 0, unknown: 0 };
     Object.keys(results || {}).forEach(function (key) {
@@ -75,7 +144,10 @@ function createLoop(options) {
     var running = false;
     var busy = false;
     var timer = null;
-    var previousSnapshot = null;
+    var previousSnapshots = {};          /* folder id -> the snapshot one scan earlier */
+    var folderStates = {};               /* folder id -> "watching" | "offline" */
+    var currentFolders = null;
+    var cursor = 0;                      /* which folder's work comes first in the next slice */
     var lastProjectPath = null;
     var bound = null;                   /* tri-state: null = not asked yet */
     var dirtySince = null;              /* when the mirror last changed the open project */
@@ -110,6 +182,7 @@ function createLoop(options) {
             running: running,
             busy: busy,
             bound: bound,
+            folders: folderStatus(),
             dirty: dirtySince !== null,
             pendingSaveInMs: dirtySince === null ? null : Math.max(0, saveIdleMs - (now() - dirtySince)),
             stats: stats,
@@ -208,6 +281,146 @@ function createLoop(options) {
         }
     }
 
+    /* ---------- several watch folders in one cycle ---------- */
+
+    /* The binding names the folders in sidecar order. A binding without a list (the tests' single-
+       folder harnesses) is one folder with no id. */
+    function foldersOf(binding) {
+        if (binding && binding.folders && binding.folders.length) { return binding.folders; }
+        return [{ id: null, label: (binding && binding.folderLabel) || "", implicit: true }];
+    }
+    function keyOf(folder) { return folder && folder.id !== undefined && folder.id !== null ? String(folder.id) : ""; }
+    function labelOf(folder) { return (folder && (folder.label || folder.id)) || "the watch folder"; }
+
+    function isOffline(snapshot) {
+        return (snapshot && snapshot.errors || []).some(function (error) { return /watched root/.test(String(error)); });
+    }
+
+    /* Said once when a folder goes offline and once when it comes back; never every cycle. */
+    function noteFolderState(folder, snapshot) {
+        var key = keyOf(folder);
+        var wasOffline = folderStates[key] === "offline";
+        var offline = isOffline(snapshot);
+        folderStates[key] = offline ? "offline" : "watching";
+        if (offline && !wasOffline) {
+            var reason = (snapshot.errors || []).filter(function (e) { return /watched root/.test(String(e)); })[0] || "";
+            log("Watch folder " + labelOf(folder) + " is offline (" + reason + ") - skipped; the others carry on.", "warn");
+        } else if (!offline && wasOffline) {
+            log("Watch folder " + labelOf(folder) + " is back - mirroring it again.", "good");
+        }
+        return offline;
+    }
+
+    /* Scan every folder, walk the project once, plan every folder that can be read. */
+    function runFolders(list) {
+        var timings = { scanMs: 0, indexMs: 0, planMs: 0 };
+        var scanned = [];
+        currentFolders = list;
+        var scanStart = now();
+        var chain = Promise.resolve();
+        list.forEach(function (folder) {
+            chain = chain.then(function () {
+                return steps.scan(folder).then(function (snapshot) {
+                    scanned.push({ folder: folder, snapshot: snapshot, offline: noteFolderState(folder, snapshot) });
+                });
+            });
+        });
+        return chain.then(function () {
+            timings.scanMs = now() - scanStart;
+            var indexStart = now();
+            return steps.index().then(function (project) {
+                timings.indexMs = now() - indexStart;
+                var planStart = now();
+                var entries = [];
+                scanned.forEach(function (s) {
+                    /* Nothing is planned against an unreadable folder, and its memory is left alone:
+                       every one of its files would look deleted. */
+                    if (s.offline) { return; }
+                    var key = keyOf(s.folder);
+                    var folderPlan = steps.plan({
+                        snapshot: s.snapshot,
+                        previous: previousSnapshots[key] || null,
+                        project: project,
+                        folder: s.folder
+                    });
+                    previousSnapshots[key] = s.snapshot;
+                    entries.push({ folder: s.folder, snapshot: s.snapshot, plan: folderPlan });
+                });
+                timings.planMs = now() - planStart;
+                return {
+                    entries: entries,
+                    plan: mergePlans(entries),
+                    snapshot: entries.length ? entries[0].snapshot : { scannedAt: now(), files: {} },
+                    project: project,
+                    timings: timings
+                };
+            });
+        });
+    }
+
+    function belongsTo(action, folder) {
+        if (folder && folder.implicit) { return true; }               /* the only folder there is */
+        var key = keyOf(folder);
+        if (action.folderIds) {
+            return action.folderIds.some(function (id) { return ownerKey(id) === key; });
+        }
+        return ownerKey(action.folderId) === key;
+    }
+
+    /*
+     * This cycle's share of the automatic work. Bins first (every folder's, parents before children),
+     * then the folders' own work starting at the cursor. When the budget runs out inside a folder, the
+     * next cycle starts at the folder after it - so a 500-file folder cannot starve a 1-file one.
+     */
+    function takeSlice(auto, entries) {
+        var bins = auto.filter(function (a) { return a.type === "ensureBin"; });
+        var rest = auto.filter(function (a) { return a.type !== "ensureBin"; });
+        var order = [];
+        var n = entries.length;
+        for (var i = 0; i < n; i++) { order.push(entries[(cursor + i) % n]); }
+        var ordered = bins.slice();
+        order.forEach(function (entry) {
+            rest.forEach(function (a) { if (belongsTo(a, entry.folder)) { ordered.push(a); } });
+        });
+        /* Anything no folder claims (should not happen) still runs, last. */
+        rest.forEach(function (a) { if (ordered.indexOf(a) < 0) { ordered.push(a); } });
+
+        var slice = ordered.slice(0, chunkSize);
+        if (ordered.length > slice.length && n > 1) {
+            var last = slice[slice.length - 1];
+            var at = -1;
+            for (var j = 0; j < n; j++) { if (last && belongsTo(last, entries[j].folder)) { at = j; } }
+            cursor = at >= 0 ? (at + 1) % n : cursor;
+        } else {
+            cursor = 0;
+        }
+        return slice;
+    }
+
+    /* Each folder's memory hears about its own actions only, with its own results re-numbered. */
+    function rememberEach(entries, slice, results) {
+        var total = { changed: 0, failed: 0 };
+        entries.forEach(function (entry) {
+            var mine = [];
+            var mineResults = {};
+            slice.forEach(function (action, index) {
+                if (!belongsTo(action, entry.folder)) { return; }
+                if (results[index] !== undefined) { mineResults[mine.length] = results[index]; }
+                mine.push(action);
+            });
+            var outcome = steps.remember(entry.plan, mine, mineResults, entry.snapshot, entry.folder) || { changed: 0, failed: 0 };
+            total.changed += outcome.changed || 0;
+            total.failed += outcome.failed || 0;
+        });
+        return total;
+    }
+
+    function folderStatus() {
+        return (currentFolders || []).map(function (folder) {
+            return { id: folder.id, label: labelOf(folder), state: folderStates[keyOf(folder)] || "watching" };
+        });
+    }
+
     function tick() {
         if (busy) {
             stats.skipped++;
@@ -226,6 +439,9 @@ function createLoop(options) {
                     lastPlan = null;
                     dirtySince = null;
                     lastProjectPath = projectPath;
+                    previousSnapshots = {};
+                    folderStates = {};
+                    cursor = 0;
                 }
                 var isBound = !!(binding && binding.ok);
                 if (bound !== isBound) {
@@ -240,30 +456,13 @@ function createLoop(options) {
                     return { idle: true };
                 }
 
-                var timings = { scanMs: 0, indexMs: 0, planMs: 0 };
-                var scanStart = now();
-                return steps.scan().then(function (snapshot) {
-                    timings.scanMs = now() - scanStart;
-                    var indexStart = now();
-                    return steps.index().then(function (project) {
-                        timings.indexMs = now() - indexStart;
-                        var planStart = now();
-                        var plan = steps.plan({
-                            snapshot: snapshot,
-                            previous: previousSnapshot,
-                            project: project
-                        });
-                        timings.planMs = now() - planStart;
-                        previousSnapshot = snapshot;
-                        return { snapshot: snapshot, project: project, plan: plan, timings: timings };
-                    });
-                });
+                return runFolders(foldersOf(binding));
             })
             .then(function (cycle) {
                 if (!cycle || cycle.idle) { return cycle; }
 
-                var parts = partitionActions(cycle.plan, config);
                 var plan = cycle.plan;
+                var parts = partitionActions(plan, config);
                 lastPlan = {
                     plan: plan,
                     auto: parts.auto,
@@ -293,20 +492,22 @@ function createLoop(options) {
                 stats.lastHeld = parts.held.length;
                 stats.lastApplied = 0;
 
-                /* remember() runs on EVERY cycle, even one with nothing to apply: it is where the
-                   absence bookkeeping lives, and a missing file has to be noticed on quiet cycles
-                   too, or its grace window never opens in a project that is otherwise finished. */
+                /* remember() runs for EVERY readable folder on EVERY cycle, even one with nothing to
+                   apply: it is where the absence bookkeeping lives, and a missing file has to be
+                   noticed on quiet cycles too, or its grace window never opens in a project that is
+                   otherwise finished. */
                 if (!parts.auto.length) {
-                    var recorded = steps.remember(plan, [], {}, cycle.snapshot) || { changed: 0, failed: 0 };
-                    if (recorded.changed > 0) { dirtySince = now(); }
+                    var quiet = rememberEach(cycle.entries, [], {});
+                    if (quiet.changed > 0) { dirtySince = now(); }
                     return { cycle: cycle, parts: parts, applied: 0 };
                 }
 
-                var slice = parts.auto.slice(0, chunkSize);
+                var slice = takeSlice(parts.auto, cycle.entries);
                 var applyStart = now();
-                return steps.apply(slice).then(function (results) {                    var applyMs = now() - applyStart;
+                return steps.apply(slice).then(function (results) {
+                    var applyMs = now() - applyStart;
                     var counts = countByStatus(results);
-                    var remembered = steps.remember(plan, slice, results, cycle.snapshot) || { changed: 0, failed: 0 };
+                    var remembered = rememberEach(cycle.entries, slice, results || {});
 
                     stats.applied += slice.length;
                     stats.failed += remembered.failed || 0;
@@ -428,5 +629,6 @@ function createLoop(options) {
 module.exports = {
     createLoop: createLoop,
     partitionActions: partitionActions,
+    mergePlans: mergePlans,
     countByStatus: countByStatus
 };

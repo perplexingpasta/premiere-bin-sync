@@ -21,9 +21,10 @@ var scanner = require("../extension/engine/scanner");
 var planner = require("../extension/engine/planner");
 var stateModule = require("../extension/engine/memory");
 var configModule = require("../extension/engine/config");
+var foldersHelper = require("./helpers/folders");
 
 /* Exactly what the panel will do on every scan tick. */
-function makeRunner(context, config) {
+function makeRunner(context, config, folder) {
     var host = hostModule.createHost(context.invoke);
     var previous = null;
     var state = stateModule.emptyFolder();
@@ -33,7 +34,7 @@ function makeRunner(context, config) {
         state: state,
         invoke: context.invoke,
         tick: async function () {
-            var snapshot = await scanner.scan(config.watchedRoot, { config: config });
+            var snapshot = await scanner.scan(folder.root, { config: config });
             var project = await host.index();
             var result = planner.plan({
                 snapshot: snapshot,
@@ -41,6 +42,7 @@ function makeRunner(context, config) {
                 project: project,
                 state: state,
                 config: config,
+                folder: folder,
                 now: Date.now()
             });
             var results = await host.apply(result.actions, config.batchSize);
@@ -54,7 +56,6 @@ function makeRunner(context, config) {
 function setup(spec, options) {
     var root = fixture.makeTree(spec);
     var config = configModule.defaults({
-        watchedRoot: root,
         settleMs: 0,
         batchSize: (options && options.batchSize) || 20,
         maxAttempts: (options && options.maxAttempts) || 3
@@ -62,7 +63,8 @@ function setup(spec, options) {
     var context = fake.create({
         projectPath: options && options.projectPath ? options.projectPath : require("path").join(root, "test.prproj")
     });
-    return { root: root, config: config, context: context, runner: makeRunner(context, config) };
+    var folder = foldersHelper.resolved(root);
+    return { root: root, config: config, folder: folder, context: context, runner: makeRunner(context, config, folder) };
 }
 
 test("first tick: bins are created, every file is imported AND placed in the right bin", async function () {
@@ -121,7 +123,7 @@ test("a big batch is chunked and every result still lands on the right action", 
             if (script.indexOf("$._BSN_.apply(") === 0) { applies++; }
             return t.context.invoke(script);
         };
-        var runner = makeRunner({ invoke: countingInvoke }, t.config);
+        var runner = makeRunner({ invoke: countingInvoke }, t.config, t.folder);
         await runner.tick();
 
         assert.equal(applies, Math.ceil(9 / 3), "9 actions (1 bin + 8 imports) in chunks of 3");
@@ -309,12 +311,12 @@ test("the loop holds a removal for approval, and only then applies it", async fu
                 checkBinding: function () {
                     return Promise.resolve({ ok: true, projectPath: t.context.project.path });
                 },
-                scan: function () { return scanner.scan(t.config.watchedRoot, { config: t.config }); },
+                scan: function () { return scanner.scan(t.folder.root, { config: t.config }); },
                 index: function () { return host.index(); },
                 plan: function (input) {
                     return planner.plan({
                         snapshot: input.snapshot, previous: input.previous, project: input.project,
-                        state: t.runner.state, config: t.config, now: Date.now()
+                        state: t.runner.state, config: t.config, folder: t.folder, now: Date.now()
                     });
                 },
                 apply: function (actions) { return host.apply(actions, t.config.batchSize); },
@@ -382,5 +384,82 @@ test("the startup self-test reports a mismatch instead of running blind", async 
         assert.ok(result.mismatches.length > 0);
     } finally {
         fixture.remove(t.root);
+    }
+});
+
+/* ---------- several watch folders through the real loop (step 4) ---------- */
+
+test("two folders and a root folder with no loose-files bin, mirrored end to end", async function () {
+    var loopModule = require("../extension/engine/loop");
+    var folders = require("./helpers/folders");
+    var pathModule = require("path");
+    var base = fixture.makeTree({
+        "SFX/Hits/a.wav": 10, "SFX/b.wav": 10,
+        "Footage/Day1/c.mp4": 10, "Footage/Day1/Sub/d.mp4": 10,
+        "Loose/e.png": 10, "Loose/Stills/f.png": 10
+    });
+    var list = [
+        folders.resolved(pathModule.join(base, "SFX"), { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null }, "f-sfx001"),
+        folders.resolved(pathModule.join(base, "Footage"), { target: { kind: "bin", binPath: "Shoot" }, subfolders: "flatten", looseFilesBin: null }, "f-foot01"),
+        folders.resolved(pathModule.join(base, "Loose"), { target: { kind: "root" }, looseFilesBin: null }, "f-root01")
+    ];
+    var byId = {};
+    list.forEach(function (f) { byId[f.id] = { folder: f, state: stateModule.emptyFolder() }; });
+    var config = configModule.defaults({ settleMs: 0 });
+    var context = fake.create({ projectPath: pathModule.join(base, "test.prproj") });
+    var host = hostModule.createHost(context.invoke);
+
+    var loop = loopModule.createLoop({
+        config: config,
+        steps: {
+            checkBinding: function () {
+                return Promise.resolve({ ok: true, projectPath: context.project.path,
+                                         folders: list.map(function (f) { return { id: f.id, label: f.root }; }) });
+            },
+            scan: function (folder) {
+                var f = byId[folder.id].folder;
+                return scanner.scan(f.root, { config: config, subfolders: f.rules.subfolders, ignoreFolders: f.rules.ignoreFolders });
+            },
+            index: function () { return host.index(); },
+            plan: function (input) {
+                return planner.plan({
+                    snapshot: input.snapshot, previous: input.previous, project: input.project,
+                    state: byId[input.folder.id].state, config: config, folder: byId[input.folder.id].folder, now: Date.now()
+                });
+            },
+            apply: function (actions) { return host.apply(actions, config.batchSize); },
+            remember: function (plan, actions, results, snapshot, folder) {
+                var block = byId[folder.id].state;
+                var applied = stateModule.applyPlanResult(block,
+                    { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [] }, results, snapshot);
+                stateModule.updateAbsence(block, snapshot, Date.now());
+                return { changed: applied.actions, failed: applied.failed };
+            },
+            saveState: function () {},
+            saveProject: function () { return Promise.resolve(); }
+        }
+    });
+
+    try {
+        await loop.tick();
+        assert.deepEqual(context.allBins(), ["SFX", "SFX/Hits", "Shoot", "Stills"]);
+        assert.ok(context.itemAt("SFX/Hits", "a.wav"));
+        assert.ok(context.itemAt("SFX", "b.wav"));
+        assert.ok(context.itemAt("Shoot", "c.mp4"), "flattened into the target bin");
+        assert.ok(context.itemAt("Shoot", "d.mp4"));
+        assert.ok(context.itemAt("", "e.png"), "a loose file of a root folder with no loose-files bin sits at the project root");
+        assert.ok(context.itemAt("Stills", "f.png"));
+        assert.equal(context.allClips().length, 6);
+
+        assert.deepEqual(Object.keys(byId["f-sfx001"].state.files).sort(), ["Hits/a.wav", "b.wav"]);
+        assert.deepEqual(Object.keys(byId["f-foot01"].state.files).sort(), ["Day1/Sub/d.mp4", "Day1/c.mp4"]);
+        assert.deepEqual(Object.keys(byId["f-root01"].state.files).sort(), ["Stills/f.png", "e.png"]);
+        assert.equal(byId["f-root01"].state.files["e.png"].binPath, "");
+
+        await loop.tick();
+        assert.equal(context.allClips().length, 6, "a second cycle changes nothing");
+        assert.equal(loop.getPlan().plan.actions.length, 0);
+    } finally {
+        fixture.remove(base);
     }
 });

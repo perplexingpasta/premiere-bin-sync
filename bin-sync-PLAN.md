@@ -17,11 +17,11 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
 | 2. Self-contained + copy install | **done** except the friend's PC | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). The `-Dev` junction is installed, and Premiere opened the panel through it on 2026-11-26. Open: friend's PC with `dist\bin-sync-0.2.0.zip` (blocks nothing). |
 | 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
-| 4. Multi-folder engine | **next** | | Carry forward: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). |
-| 5–9 | not started | | |
+| 4. Multi-folder engine | **code done**, one Premiere check open | (this step's commit) | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). Open: the throwaway-project check below. |
+| 5–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). |
 
 **State of this PC at hand-over:**
-- Branch `bin-sync-v2` in the workspace repo, 4 commits (steps 1-2 + the plan), not pushed. `.obsidian/workspace.json` and
+- Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
   `TODO.md` are the user's unrelated changes: never stage them.
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
   Premiere restart (or panel reload).
@@ -31,9 +31,12 @@ decision while implementing**: if one turns out to be impossible, stop and repor
   project `ads\_binsync-test` was deleted after the step 3 checks.
 - `B2A4_26.binsync.json` exists beside `B2A4_26.prproj` (migrated, all of `ads/`). B2A4_26 has
   not been mirrored since 01-10-2026: Preview shows 104 imports, 10 of them moved files.
+- The step 4 fixture is on disk at `C:\Temp\binsync-fixture\` with its sidecar
+  `fixture.binsync.json` (`SFX` wrapper/nest, `Footage` bin `Shoot`/flatten). A Premiere project
+  saved there as `fixture.prproj` picks it up. Delete the folder once the step 4 check passes.
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
   open (D20). Start is still manual until step 6.
-- Tests: `node --test test/*.test.js` from `TOOL\` → **143 pass**. If the suite ever hangs, run it with
+- Tests: `node --test test/*.test.js` from `TOOL\` → **176 pass**. If the suite ever hangs, run it with
   `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
 - Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
   open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,
@@ -544,10 +547,10 @@ Tasks:
   fake Premiere, including a root target with `looseFilesBin: null`.
 
 ### Verification
-- [ ] All tests pass.
-- [ ] `Select-String -Path extension\* -Pattern "cupidsgram" -Recurse` → exactly one hit
-      (`LEGACY_ADS_ROOT`).
-- [ ] Dry run on a hand-made fixture on disk, `C:\Temp\binsync-fixture\` (create it: `SFX\Hits\a.wav`,
+- [x] All tests pass.
+- [x] `Get-ChildItem extension -Recurse -File | Select-String -Pattern "cupidsgram"` → exactly one
+      hit (`LEGACY_ADS_ROOT`). `tool-path.test.js` asserts the same.
+- [x] Dry run on a hand-made fixture on disk, `C:\Temp\binsync-fixture\` (create it: `SFX\Hits\a.wav`,
       `SFX\b.wav`, `Footage\Day1\c.mp4`, `Footage\Day1\Sub\d.mp4`), with a sidecar for two folders
       (`SFX` wrapper/nest, `Footage` bin `Shoot`/flatten). Expected bins: `SFX`, `SFX/Hits`,
       `Shoot`, with 4 imports, matching the mapping table.

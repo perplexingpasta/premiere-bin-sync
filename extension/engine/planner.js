@@ -14,7 +14,7 @@
  *      for a destructive action is how you delete the wrong item, and a restart would silently stop
  *      removals altogether. Stored nodeIds are display hints only.
  *
- *   2. The mirror only ever acts on items whose media path sits under the watched root.
+ *   2. The mirror only ever acts on items whose media path sits under the watch folder it is planning.
  *      An item with no media path - a caption, a subtitle preset, a sequence - is invisible to it.
  *      Nothing is ever removed because it was "missing from a list"; only because a file the mirror
  *      itself recorded is gone from disk twice in a row.
@@ -26,11 +26,17 @@
  *      and if the watched folder is unreadable or looks empty while the mirror holds recorded files,
  *      every removal is suppressed - an unmounted drive is the one mistake that would otherwise
  *      delete media from a perfectly good project.
+ *
+ * One call plans ONE watch folder (input.folder, as watchconfig.resolve returns it). Where a file goes
+ * is mapping.binPathFor's business; every action, question and flag carries the folder's id, so the
+ * loop can merge several folders' plans and still hand each answer back to the right memory block.
+ * The unmounted-drive guard is per folder: one offline drive blocks only its own folder's removals.
  */
 "use strict";
 
 var path = require("path");
 var paths = require("./paths");
+var mapping = require("./mapping");
 
 function emptyStats() {
     return {
@@ -62,9 +68,22 @@ function isSettled(rel, entry, previous, config, now) {
     return (now - entry.mtimeMs) >= config.settleMs;
 }
 
-function binExistsOnDisk(binPath, snapshot) {
-    var prefix = binPath + "/";
-    return Object.keys(snapshot.files).some(function (rel) { return rel.indexOf(prefix) === 0; });
+/* Every bin the folder's files on disk map to, with its parents, plus the bins the folder fills
+   whatever is on disk (its target). A bin the mirror created that is not in here has no folder any
+   more. */
+function binsOnDisk(snapshot, settings, aliases) {
+    var bins = {};
+    mapping.targetBins(settings, aliases).forEach(function (b) { bins[b] = true; });
+    Object.keys(snapshot.files).forEach(function (rel) {
+        var binPath = mapping.binPathFor(settings, rel, aliases);
+        if (!binPath) { return; }
+        paths.binAncestors(binPath).forEach(function (b) { bins[b] = true; });
+    });
+    return bins;
+}
+
+function binExistsOnDisk(binPath, snapshot, settings, aliases) {
+    return !!binsOnDisk(snapshot, settings, aliases)[binPath];
 }
 
 /* Renames are matched on (size, exact mtime): a move within a volume keeps both, a copy usually
@@ -88,6 +107,7 @@ var BIN_FINGERPRINT = "bin-empty";
  *                                    retryRequested: { rel: true },
  *                                    absent: { rel: { sinceMs, scans } },
  *                                    approvals: { rel: { decision, fingerprint } } }
+ * @param {object} input.folder     one watch folder: { id, root, folder: <its sidecar entry> }
  * @param {object} input.config
  * @param {number} input.now
  */
@@ -97,6 +117,11 @@ function plan(input) {
     var project = input.project || { items: [], bins: [] };
     var state = input.state || { files: {}, binsCreated: [] };
     var config = input.config;
+    var folder = input.folder;
+    if (!folder || !folder.root) { throw new Error("planner.plan needs the watch folder it is planning"); }
+    var folderId = folder.id || null;
+    var settings = folder.folder || {};
+    var aliases = state.binAliases || null;
     var now = input.now || Date.now();
 
     var failures = state.failures || {};
@@ -137,7 +162,7 @@ function plan(input) {
         });
     }
 
-    function mediaPathFor(rel) { return path.join(config.watchedRoot, rel); }
+    function mediaPathFor(rel) { return path.join(folder.root, rel); }
 
     function itemForRel(rel) {
         return byMediaPath[paths.normalizeForCompare(mediaPathFor(rel))] || null;
@@ -218,7 +243,8 @@ function plan(input) {
         stats.settled++;
 
         var mediaPath = mediaPathFor(rel);
-        var expectedBin = paths.binPathForRel(rel, config.rootBinName);
+        var expectedBin = mapping.binPathFor(settings, rel, aliases);
+        if (expectedBin === null) { return; }                    /* not this folder's to mirror */
         var tracked = state.files[rel];
         var item = itemForRel(rel);
 
@@ -413,11 +439,12 @@ function plan(input) {
     });
 
     /* ---------- 4. bins that no longer correspond to anything on disk ---------- */
+    var liveBins = removalsBlocked ? {} : binsOnDisk(snapshot, settings, aliases);
     (state.binsCreated || []).forEach(function (binPath) {
         /* An empty snapshot makes every mirror bin look orphaned. Same unmounted-drive reasoning as
            above: deleting bins is destructive, so it is suppressed with the removals. */
         if (removalsBlocked) { return; }
-        if (binExistsOnDisk(binPath, snapshot)) { return; }
+        if (liveBins[binPath]) { return; }
 
         /* Deleting a bin is the one destructive path this build has never run against a real
            project, so it is always a question - approving it is what lets it through. */
@@ -457,6 +484,10 @@ function plan(input) {
         return { type: "ensureBin", binPath: binPath, update: { binPath: binPath, createdBin: true } };
     }).concat(addOrFix, removals, binRemovals);
 
+    [ordered, observations, conflicts, flagged, mismatched].forEach(function (list) {
+        list.forEach(function (entry) { entry.folderId = folderId; });
+    });
+
     return {
         actions: ordered,
         observations: observations,
@@ -465,6 +496,7 @@ function plan(input) {
         mismatched: mismatched,
         warnings: warnings,
         stats: stats,
+        folderId: folderId,
         generatedAt: now
     };
 }
@@ -473,6 +505,7 @@ module.exports = {
     plan: plan,
     isSettled: isSettled,
     binExistsOnDisk: binExistsOnDisk,
+    binsOnDisk: binsOnDisk,
     sizeTimeKey: sizeTimeKey,
     BIN_FINGERPRINT: BIN_FINGERPRINT
 };

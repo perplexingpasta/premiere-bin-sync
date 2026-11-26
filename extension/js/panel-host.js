@@ -12,8 +12,9 @@
  *   - which of the loop's actions run by themselves and which become a question (config.autoApply)
  *   - what a question means when the answer is "yes" / "no" / "remove it anyway"
  *
- * This build mirrors ONE watch folder per project, with the project root as its target (the v1
- * layout). Several folders and the other targets come with the multi-folder engine.
+ * Every enabled watch folder of the open project is mirrored, each with its own settings and its own
+ * block of the project's memory (keyed by the folder's id). A folder that cannot be read is skipped
+ * by the loop and the others carry on.
  *
  * Two properties worth knowing while reading:
  *   - the escape self-test gates everything. If the two languages disagree about how a path is
@@ -36,8 +37,7 @@
 
     /* The folder v1 mirrored. Used for one thing only: giving a project saved inside it a sidecar
        the first time it is seen (D20). Nothing else in the extension knows this path. */
-    var LEGACY_ADS_ROOT = path.join("C:", "Users", "rexon", "Creative Strategy", "creative-strategy-workspace",
-                                    "brands", "cupidsgram", "ads");
+    var LEGACY_ADS_ROOT = path.join("C:\\", "Users", "rexon", "Creative Strategy", "creative-strategy-workspace", "brands", "cupidsgram", "ads");
 
     var extDir = null;
     try {
@@ -61,8 +61,7 @@
     var config = null;
     var legacyRoot = LEGACY_ADS_ROOT;
     var memory = null;              /* the open project's memory file, in full */
-    var block = null;               /* memory.folders[id] for the folder being mirrored */
-    var folderConfig = null;        /* config, plus that folder's root and rules */
+    var contexts = {};              /* folder id -> { resolved, block: memory.folders[id], config } */
     var loop = null;
     var ui = null;
     var ready = false;
@@ -162,13 +161,12 @@
             log("memory: " + note, /retired/.test(note) ? "" : "warn");
         });
         memory = loaded.memory;
-        block = null;
-        folderConfig = null;
+        contexts = {};
         previewPlan = null;
     }
 
-    /* Which single folder this build can mirror, or why there is none. */
-    function pickFolder(projectPath) {
+    /* The folders this project mirrors (enabled, not overlapping), or why there are none. */
+    function pickFolders(projectPath) {
         var wc = modules.watchconfig;
 
         try {
@@ -194,33 +192,38 @@
         }
 
         var resolved = wc.resolve(read.doc, path.dirname(projectPath), config);
-        var running = resolved.filter(function (r) { return !r.paused; });
         if (!resolved.length) { return { reason: "this project has no watch folders yet" }; }
+        resolved.filter(function (r) { return r.paused && r.enabled; }).forEach(function (r) {
+            logNoteOnce("Not mirroring " + modules.paths.toSlashes(r.root) + ": " + r.pauseReason);
+        });
+        var running = resolved.filter(function (r) { return !r.paused; });
         if (!running.length) {
             return { reason: "every watch folder is paused (" + resolved.map(function (r) {
                 return modules.paths.toSlashes(r.root) + ": " + r.pauseReason;
             }).join("; ") + ")" };
         }
-        if (running.length > 1) {
-            return { reason: running.length + " watch folders are enabled, and this build mirrors one per project" };
-        }
-        var chosen = running[0];
-        var target = chosen.folder.target || {};
-        if (target.kind !== "root" || !chosen.folder.looseFilesBin || chosen.folder.subfolders !== "nest") {
-            return { reason: "the watch folder " + modules.paths.toSlashes(chosen.root) + " uses settings this build " +
-                     "cannot mirror yet (only target: root, subfolders: nest, with a loose-files bin)" };
-        }
-        return { folder: chosen };
+        return { folders: running };
     }
 
-    function useFolder(resolved) {
-        block = modules.memory.folder(memory, resolved.id);
-        var merged = {};
-        Object.keys(config).forEach(function (key) { merged[key] = config[key]; });
-        merged.watchedRoot = resolved.root;
-        merged.rootBinName = resolved.folder.looseFilesBin;
-        if (resolved.rules.mediaExtensions) { merged.mediaExtensions = resolved.rules.mediaExtensions; }
-        folderConfig = merged;
+    /* Each folder's memory block and its config: the global rules plus its own file types. */
+    function useFolders(list) {
+        var next = {};
+        list.forEach(function (resolved) {
+            var merged = {};
+            Object.keys(config).forEach(function (key) { merged[key] = config[key]; });
+            if (resolved.rules.mediaExtensions) { merged.mediaExtensions = resolved.rules.mediaExtensions; }
+            next[resolved.id] = {
+                resolved: resolved,
+                label: modules.paths.toSlashes(resolved.root),
+                block: modules.memory.folder(memory, resolved.id),
+                config: merged
+            };
+        });
+        contexts = next;
+    }
+
+    function contextFor(folderId) {
+        return folderId !== undefined && folderId !== null ? contexts[folderId] || null : null;
     }
 
     /* ---------- the binding rule ---------- */
@@ -235,19 +238,23 @@
                                    "are kept next to the .prproj" };
             } else {
                 useProject(projectPath);
-                picked = pickFolder(projectPath);
+                picked = pickFolders(projectPath);
             }
 
-            if (picked.folder) { useFolder(picked.folder); }
-            else { block = null; folderConfig = null; }
+            if (picked.folders) { useFolders(picked.folders); }
+            else { contexts = {}; }
 
+            var list = (picked.folders || []).map(function (r) {
+                return { id: r.id, label: modules.paths.toSlashes(r.root) };
+            });
             binding = {
-                ok: !!picked.folder,
+                ok: list.length > 0,
                 project: info.project,
                 projectPath: projectPath,
-                folderId: picked.folder ? picked.folder.id : null,
-                folderLabel: picked.folder ? modules.paths.toSlashes(picked.folder.root) : "",
-                reason: picked.folder ? "" : picked.reason
+                folders: list,
+                folderLabel: list.length === 1 ? list[0].label
+                    : list.length + " watch folders: " + list.map(function (f) { return f.label; }).join(", "),
+                reason: list.length ? "" : picked.reason
             };
 
             /* Said once per change, whether or not the mirror is running, so the log always explains
@@ -255,8 +262,12 @@
             var said = binding.ok ? "ok:" + binding.projectPath + ":" + binding.folderLabel : "no:" + binding.reason;
             if (said !== lastReasonLogged) {
                 lastReasonLogged = said;
-                if (binding.ok) { log("Watch folder for " + info.project + ": " + binding.folderLabel, ""); }
-                else { log("Not mirroring " + (info.project || "this project") + ": " + binding.reason, "warn"); }
+                if (binding.ok) {
+                    log((list.length === 1 ? "Watch folder for " : "Watch folders for ") + info.project + ": " +
+                        list.map(function (f) { return f.label; }).join(", "), "");
+                } else {
+                    log("Not mirroring " + (info.project || "this project") + ": " + binding.reason, "warn");
+                }
             }
             return binding;
         });
@@ -264,8 +275,33 @@
 
     /* ---------- the loop ---------- */
 
-    function remember(plan, actions, results, snapshot) {
-        if (!block) { return { changed: 0, failed: 0 }; }
+    function scanFolder(folder) {
+        var ctx = contextFor(folder.id);
+        if (!ctx) { return Promise.reject(new Error("no watch folder " + folder.id + " in this project any more")); }
+        return modules.scanner.scan(ctx.resolved.root, {
+            config: ctx.config,
+            subfolders: ctx.resolved.rules.subfolders,
+            ignoreFolders: ctx.resolved.rules.ignoreFolders
+        });
+    }
+
+    function planFolder(input, previous) {
+        var ctx = contextFor(input.folder.id);
+        return modules.planner.plan({
+            snapshot: input.snapshot,
+            previous: previous,
+            project: input.project,
+            state: ctx.block,
+            config: ctx.config,
+            folder: ctx.resolved,
+            now: Date.now()
+        });
+    }
+
+    function remember(plan, actions, results, snapshot, folder) {
+        var ctx = folder ? contextFor(folder.id) : null;
+        if (!ctx) { return { changed: 0, failed: 0 }; }
+        var block = ctx.block;
         /* The counters follow what the host confirmed. Adoptions (observations) are recorded too, or
            an item already in the project is never tracked and gets re-adopted every cycle. */
         var applied = modules.memory.applyPlanResult(block,
@@ -295,18 +331,9 @@
             },
             steps: {
                 checkBinding: checkBinding,
-                scan: function () { return modules.scanner.scan(folderConfig.watchedRoot, { config: folderConfig }); },
+                scan: scanFolder,
                 index: function () { return host.index(); },
-                plan: function (input) {
-                    return modules.planner.plan({
-                        snapshot: input.snapshot,
-                        previous: input.previous,
-                        project: input.project,
-                        state: block,
-                        config: folderConfig,
-                        now: Date.now()
-                    });
-                },
+                plan: function (input) { return planFolder(input, input.previous); },
                 apply: function (actions) { return host.apply(actions, config.batchSize); },
                 remember: remember,
                 saveState: function () { modules.memory.save(config.stateDir, memory); },
@@ -323,10 +350,11 @@
     }
 
     function answer(action, decision) {
-        if (!block) { log("That question belongs to a project that is no longer open.", "warn"); return; }
+        var ctx = contextFor(action.folderId);
+        if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
         var whats = { approve: "Approved", deny: "Not doing it", force: "Removing anyway" };
         var label = action.rel || action.binPath || action.type;
-        modules.memory.setApproval(block, approvalKey(action), decision, action.fingerprint || "", action.type);
+        modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
         saveMemory("your answer about " + label);
         log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
         previewPlan = null;
@@ -334,11 +362,12 @@
         active.tick().then(renderNow, renderNow);
     }
 
-    function retry(rel) {
-        if (!block) { return; }
-        block.retryRequested[rel] = true;
-        saveMemory("your retry of " + rel);
-        log("Will try " + rel + " once more.", "");
+    function retry(entry) {
+        var ctx = entry ? contextFor(entry.folderId) : null;
+        if (!ctx) { return; }
+        ctx.block.retryRequested[entry.rel] = true;
+        saveMemory("your retry of " + entry.rel);
+        log("Will try " + entry.rel + " once more.", "");
         var active = createTheLoop();
         active.tick().then(renderNow, renderNow);
     }
@@ -358,20 +387,34 @@
                 renderNow();
                 return null;
             }
-            log("Preview: reading the folder and the project, changing nothing ...", "");
-            var planConfig = folderConfig;
-            var planBlock = block;
-            return modules.scanner.scan(planConfig.watchedRoot, { config: planConfig })
-                .then(function (snapshot) {
+            log("Preview: reading the " + (binding.folders.length === 1 ? "folder" : binding.folders.length + " folders") +
+                " and the project, changing nothing ...", "");
+            var folderList = binding.folders.slice();
+            var scanned = [];
+            var chain = Promise.resolve();
+            folderList.forEach(function (folder) {
+                chain = chain.then(function () {
+                    return scanFolder(folder).then(function (snapshot) { scanned.push({ folder: folder, snapshot: snapshot }); });
+                });
+            });
+            return chain
+                .then(function () {
                     timings.scanMs = Date.now() - started;
                     var indexStarted = Date.now();
                     return host.index().then(function (project) {
                         timings.indexMs = Date.now() - indexStarted;
                         var planStarted = Date.now();
-                        var plan = modules.planner.plan({
-                            snapshot: snapshot, previous: null, project: project,
-                            state: planBlock, config: planConfig, now: Date.now()
+                        var entries = [];
+                        scanned.forEach(function (s) {
+                            var offline = (s.snapshot.errors || []).some(function (e) { return /watched root/.test(String(e)); });
+                            if (offline) {
+                                log("Preview: " + s.folder.label + " cannot be read, so it is left out.", "warn");
+                                return;
+                            }
+                            entries.push({ folder: s.folder, snapshot: s.snapshot,
+                                           plan: planFolder({ snapshot: s.snapshot, project: project, folder: s.folder }, null) });
                         });
+                        var plan = modules.loop.mergePlans(entries);
                         timings.planMs = Date.now() - planStarted;
                         var parts = modules.loop.partitionActions(plan, config);
                         previewPlan = {
@@ -380,13 +423,20 @@
                             conflicts: plan.conflicts,
                             warnings: plan.warnings, timings: timings, readOnly: true
                         };
-                        log("Preview (nothing applied): " + plan.stats.filesOnDisk + " files on disk · " +
+                        log("Preview (nothing applied): " + (plan.stats.filesOnDisk || 0) + " files on disk · " +
                             parts.auto.length + " automatic · " + parts.held.length + " waiting for you · " +
-                            plan.stats.imports + " imports · " + plan.stats.refreshes + " refreshes · " +
-                            plan.stats.removals + " removals · " + plan.stats.binsToCreate + " bins to create · " +
-                            plan.stats.adopts + " already in the project and left alone" +
+                            (plan.stats.imports || 0) + " imports · " + (plan.stats.refreshes || 0) + " refreshes · " +
+                            (plan.stats.removals || 0) + " removals · " + (plan.stats.binsToCreate || 0) + " bins to create · " +
+                            (plan.stats.adopts || 0) + " already in the project and left alone" +
                             (plan.stats.mismatched ? " · " + plan.stats.mismatched +
                                 " whose contents do not match their name" : ""), "good");
+                        if (entries.length > 1) {
+                            entries.forEach(function (e) {
+                                var st = e.plan.stats;
+                                log("      " + e.folder.label + ": " + st.filesOnDisk + " files · " + st.imports + " imports · " +
+                                    st.binsToCreate + " bins · " + st.adopts + " already in the project", "");
+                            });
+                        }
                         log("      scan " + timings.scanMs + " ms · index " + timings.indexMs + " ms · plan " + timings.planMs + " ms", "");
                         renderNow();
                     });
@@ -442,8 +492,7 @@
             loop = null;
             modules.memory.forget(config.stateDir, projectPath);
             memory = null;
-            block = null;
-            folderConfig = null;
+            contexts = {};
             log("The mirror's memory of this project has been cleared. It will re-adopt whatever the " +
                 "project already holds.", "warn");
             checkBinding().then(renderNow, renderNow);

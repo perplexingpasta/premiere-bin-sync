@@ -4,8 +4,9 @@
  * Two different path ideas in this system, and mixing them up is how you delete the wrong thing:
  *
  *   mediaPath  a real path on disk, e.g. C:\...\ads\b-rolls\clip.mp4
- *   binPath    a mirror-relative location, e.g. "projects/B2A4C1/clips" - always forward slashes,
- *              never a leading or trailing slash. It is what the project's bin tree should look like.
+ *   binPath    a location in the project's bin tree, e.g. "projects/B2A4C1/clips" - always forward
+ *              slashes, never a leading or trailing slash; "" is the project root. Which bin a file
+ *              belongs in is mapping.js's business.
  *
  * Comparison between disk paths and Premiere's reported paths is done on a normalised form
  * (lowercase, forward slashes), because Windows is case-insensitive and Premiere hands back
@@ -42,24 +43,6 @@ function relativeTo(root, filePath) {
     return toSlashes(rel);
 }
 
-/*
- * Which bin a file belongs in, derived purely from its relative path:
- *
- *   b-rolls/clip.mp4                    -> "b-rolls"
- *   projects/B2A4C1/clips/clip.mp4      -> "projects/B2A4C1/clips"
- *   loose.mp4                           -> rootBinName ("ads")
- *
- * Top-level bins are the watched folder's own subfolders, and nesting is preserved beneath them.
- * Flat-at-root was considered and rejected: `clips` exists in four different project folders here,
- * so flattening would merge unrelated media into one bin.
- */
-function binPathForRel(relPath, rootBinName) {
-    var rel = toSlashes(relPath);
-    var slash = rel.lastIndexOf("/");
-    if (slash < 0) { return rootBinName; }
-    return rel.slice(0, slash);
-}
-
 function binDepth(binPath) {
     if (!binPath) { return 0; }
     return binPath.split("/").length;
@@ -93,7 +76,6 @@ module.exports = {
     normalizeForCompare: normalizeForCompare,
     isUnder: isUnder,
     relativeTo: relativeTo,
-    binPathForRel: binPathForRel,
     binDepth: binDepth,
     binAncestors: binAncestors,
     binName: binName,

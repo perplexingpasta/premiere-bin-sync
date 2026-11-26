@@ -7,6 +7,12 @@
  * Async on purpose: this runs inside the panel's Node context on a timer, and a synchronous walk of
  * a large tree would block the panel's UI thread.
  *
+ * Per folder (options): subfolders "ignore" reads only the files directly in the folder, and
+ * ignoreFolders adds the folder's own rules to the global ones. Each rule is tested against every
+ * folder NAME on the way down (never a whole path): a plain string matches a name exactly, ignoring
+ * case; "/.../" is a case-insensitive regex. Bad patterns are refused by watchconfig before they
+ * get here; one that slips through anyway is skipped rather than allowed to stop the scan.
+ *
  * Symlinks and junctions are never followed. A junction loop (or a symlinked media library) would
  * otherwise let the scanner walk out of the watched folder and mirror something unrelated.
  */
@@ -18,8 +24,34 @@ var config = require("./config");
 var paths = require("./paths");
 var sniff = require("./sniff");
 
+/* "name" or "/regex/" -> a test on one folder name. */
+function folderMatcher(rules) {
+    var tests = [];
+    (rules || []).forEach(function (rule) {
+        var text = String(rule || "");
+        if (!text) { return; }
+        if (text.length > 2 && text.charAt(0) === "/" && text.charAt(text.length - 1) === "/") {
+            var re;
+            try { re = new RegExp(text.slice(1, -1), "i"); } catch (e) { return; }
+            tests.push(function (name) { return re.test(name); });
+            return;
+        }
+        var lowered = text.toLowerCase();
+        tests.push(function (name) { return name.toLowerCase() === lowered; });
+    });
+    return function (name) {
+        for (var i = 0; i < tests.length; i++) { if (tests[i](name)) { return true; } }
+        return false;
+    };
+}
+
 async function scan(root, options) {
-    var cfg = options && options.config ? options.config : (options || config.defaults());
+    var opts = options || {};
+    var cfg = opts.config || config.defaults();
+    var walkOpts = {
+        subfolders: opts.subfolders || "nest",
+        ignored: folderMatcher(opts.ignoreFolders)
+    };
     var result = {
         root: root,
         scannedAt: Date.now(),
@@ -40,11 +72,11 @@ async function scan(root, options) {
         return result;
     }
 
-    await walk(root, "", cfg, result);
+    await walk(root, "", cfg, result, walkOpts);
     return result;
 }
 
-async function walk(dir, prefix, cfg, result) {
+async function walk(dir, prefix, cfg, result, walkOpts) {
     var entries;
     try {
         entries = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -66,11 +98,11 @@ async function walk(dir, prefix, cfg, result) {
         }
 
         if (entry.isDirectory()) {
-            if (config.isIgnoredFolder(name, cfg)) {
+            if (walkOpts.subfolders === "ignore" || config.isIgnoredFolder(name, cfg) || walkOpts.ignored(name)) {
                 result.skipped.folders++;
                 continue;
             }
-            await walk(full, rel, cfg, result);
+            await walk(full, rel, cfg, result, walkOpts);
             continue;
         }
 
@@ -110,4 +142,4 @@ async function walk(dir, prefix, cfg, result) {
     }
 }
 
-module.exports = { scan: scan };
+module.exports = { scan: scan, folderMatcher: folderMatcher };

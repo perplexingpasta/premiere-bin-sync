@@ -83,6 +83,15 @@ function validateFolder(f, at) {
     if (f.ignoreFolders !== undefined &&
         !(Array.isArray(f.ignoreFolders) && f.ignoreFolders.every(function (e) { return typeof e === "string"; }))) {
         bad("ignoreFolders must be a list of strings");
+    } else if (f.ignoreFolders) {
+        /* A pattern is checked here, when the file is read or written, never at scan time: a bad
+           one is refused with its reason instead of quietly matching nothing. */
+        f.ignoreFolders.forEach(function (rule) {
+            if (!(rule.length > 2 && rule.charAt(0) === "/" && rule.charAt(rule.length - 1) === "/")) { return; }
+            if (rule.length > 200) { bad("ignoreFolders: " + rule.slice(0, 20) + "... is longer than 200 characters"); return; }
+            try { new RegExp(rule.slice(1, -1), "i"); }
+            catch (e) { bad("ignoreFolders: " + rule + " is not a valid pattern (" + e.message + ")"); }
+        });
     }
     if (f.revision !== undefined && !(typeof f.revision === "number" && f.revision >= 1)) { bad("revision must be a number >= 1"); }
     return errors;
@@ -276,7 +285,8 @@ function resolve(doc, projectDir, globalConfig) {
             rules: {
                 mediaExtensions: f.allowedExtensions ? normalizeExtensions(f.allowedExtensions)
                                                      : (defaults ? defaults.slice() : null),
-                ignoreFolders: (f.ignoreFolders || []).slice()
+                ignoreFolders: (f.ignoreFolders || []).slice(),
+                subfolders: f.subfolders || "nest"
             }
         };
     });

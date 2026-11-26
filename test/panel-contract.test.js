@@ -282,7 +282,7 @@ function readMemory(app, projectPath) {
     try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return null; }
 }
 
-/* This build mirrors one folder per project: its block is the whole story. */
+/* The block of the project's first watch folder (the only one, in every test but the two-folder one). */
 function readState(app, projectPath) {
     var recorded = readMemory(app, projectPath);
     if (!recorded || !recorded.folders) { return null; }
@@ -491,6 +491,58 @@ test("Export index writes the project index in the dry run's format", async func
         assert.ok(project.bins.indexOf("b-rolls") >= 0);
     } finally {
         app.stop();
+    }
+});
+
+test("a sidecar with two folders mirrors both; one going offline leaves the other working", async function () {
+    var folders = require("./helpers/folders");
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-two-"));
+    var app = boot({
+        files: { "SFX/Hits/a.wav": 10, "SFX/b.wav": 10, "Footage/Day1/c.mp4": 10, "Footage/Day1/Sub/d.mp4": 10 },
+        projectPath: path.join(elsewhere, "Two.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "SFX"), { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null }, "f-sfx001"));
+            doc.folders.push(folders.entry(path.join(root, "Footage"), { target: { kind: "bin", binPath: "Shoot" },
+                                                                         subfolders: "flatten", looseFilesBin: null }, "f-foot01"));
+            return doc;
+        }
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        assert.ok(/2 watch folders/.test(app.byId.project.textContent), "both are named: " + app.byId.project.textContent);
+        app.byId.btnStart.onclick();
+        await waitFor("all four files to be imported", function () { return app.context.allClips().length === 4; });
+        assert.deepEqual(app.context.allBins(), ["SFX", "SFX/Hits", "Shoot"]);
+        assert.ok(app.context.itemAt("SFX/Hits", "a.wav"));
+        assert.ok(app.context.itemAt("Shoot", "d.mp4"));
+        app.byId.btnStop.onclick();
+
+        /* Footage goes away (an unplugged drive looks exactly like this). */
+        fs.renameSync(path.join(app.root, "Footage"), path.join(app.root, "Footage-away"));
+        fs.writeFileSync(path.join(app.root, "SFX", "new.wav"), Buffer.alloc(10, 0x61));
+        fixture.ageTree(app.root, 60);
+        await waitFor("the new SFX file to arrive while Footage is offline", function () {
+            app.byId.btnScan.onclick();
+            return app.context.itemAt("SFX", "new.wav") !== null;
+        });
+        assert.ok(/Footage.*offline/.test(app.byId.log.text()), "the log says which folder is offline: " + app.byId.log.text());
+        assert.equal(app.byId.approvals.text().indexOf("File gone"), -1, "and nothing of Footage is proposed for removal");
+
+        fs.renameSync(path.join(app.root, "Footage-away"), path.join(app.root, "Footage"));
+        await waitFor("Footage to come back", function () {
+            app.byId.btnScan.onclick();
+            return /Footage.*back/.test(app.byId.log.text());
+        });
+        await new Promise(function (resolve) { setTimeout(resolve, 300); });
+        assert.equal(app.context.allClips().length, 5, "no duplicates after it comes back");
+
+        var recorded = readMemory(app);
+        assert.deepEqual(Object.keys(recorded.folders).sort(), ["f-foot01", "f-sfx001"], "one memory block per folder");
+    } finally {
+        app.stop();
+        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
     }
 });
 

@@ -3,15 +3,12 @@
  *
  * The engine reads nothing else: no hardcoded paths, no hardcoded extensions. If a rule needs to
  * change, it changes here (or in the JSON the panel passes in), never inside scanner/planner.
+ * Which folders are mirrored, and into which bins, is not a rule of the machine: it lives in each
+ * project's <Project>.binsync.json (watchconfig.js), and no folder path is ever named in here.
  */
 "use strict";
 
 var path = require("path");
-
-var DEFAULT_WATCHED_ROOT = path.join(
-    "C:", "Users", "rexon", "Creative Strategy", "creative-strategy-workspace",
-    "brands", "cupidsgram", "ads"
-);
 
 /* What the mirror will import. Premiere imports far more than this; this is what an editor's
    download folder actually holds, and keeping the list tight keeps junk out of the bins.
@@ -43,8 +40,6 @@ function defaultStateDir() {
 
 function defaults(overrides) {
     var config = {
-        watchedRoot: DEFAULT_WATCHED_ROOT,
-
         /* How often the panel scans. Cheap: the tree holds hundreds of files, not millions. */
         scanIntervalMs: 3000,
 
@@ -85,15 +80,13 @@ function defaults(overrides) {
            chunk turns out to be slow. The project is saved only after this long with no changes. */
         loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 120000 },
 
-        /* Loose files sitting directly in the watched root have no folder to name a bin after. */
-        rootBinName: "ads",
-
         mediaExtensions: MEDIA_EXTENSIONS.slice(),
         ignoredExtensions: IGNORED_EXTENSIONS.slice(),
         ignoredSuffixes: IGNORED_SUFFIXES.slice(),
         ignoredFolderPrefixes: IGNORED_FOLDER_PREFIXES.slice(),
 
-        /* Where state.json and the logs live. Outside the extension and outside git. */
+        /* Where the memory (projects/), the logs and exported indexes live. Outside the extension and
+           outside git. */
         stateDir: defaultStateDir()
     };
 
@@ -145,6 +138,5 @@ module.exports = {
     MEDIA_EXTENSIONS: MEDIA_EXTENSIONS,
     IGNORED_EXTENSIONS: IGNORED_EXTENSIONS,
     IGNORED_SUFFIXES: IGNORED_SUFFIXES,
-    IGNORED_FOLDER_PREFIXES: IGNORED_FOLDER_PREFIXES,
-    DEFAULT_WATCHED_ROOT: DEFAULT_WATCHED_ROOT
+    IGNORED_FOLDER_PREFIXES: IGNORED_FOLDER_PREFIXES
 };

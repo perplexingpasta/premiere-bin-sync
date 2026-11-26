@@ -16,12 +16,13 @@ var planner = require("../extension/engine/planner");
 var configModule = require("../extension/engine/config");
 var stateModule = require("../extension/engine/memory");
 var fixture = require("./helpers/fixture");
+var folders = require("./helpers/folders");
 
 var ROOT = "C:\\fake-ads";
 var OLD = Date.now() - 60000;      /* older than the settle window */
 var NEW = Date.now() - 100;        /* just written */
 
-function cfg() { return configModule.defaults({ watchedRoot: ROOT, settleMs: 3000 }); }
+function cfg() { return configModule.defaults({ settleMs: 3000 }); }
 function snap(files) { return fixture.snapshotOf(ROOT, files); }
 function f(size, mtimeMs) { return { size: size, mtimeMs: mtimeMs }; }
 function run(o) {
@@ -31,6 +32,7 @@ function run(o) {
         project: o.project || { items: [], bins: [] },
         state: o.state || stateModule.emptyFolder(),
         config: cfg(),
+        folder: o.folder || folders.resolved(ROOT),
         now: Date.now()
     });
 }
@@ -516,4 +518,136 @@ test("an import that keeps failing is flagged; below the threshold it is retried
     state.failures["b-rolls/hard.mp4"].attempts = 2;
     var stillTrying = run({ snapshot: snap({ "b-rolls/hard.mp4": f(10, OLD) }), state: state });
     assert.deepEqual(types(stillTrying), ["ensureBin", "import"]);
+});
+
+/* ---------- several watch folders (step 4) ---------- */
+
+var SFX_ROOT = "C:\media\SFX";
+var FOOTAGE_ROOT = "D:\shoot\Footage";
+function sfxFolder(settings) {
+    var s = { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null };
+    Object.keys(settings || {}).forEach(function (k) { s[k] = settings[k]; });
+    return folders.resolved(SFX_ROOT, s, "f-sfx001");
+}
+function footageFolder(settings) {
+    var s = { target: { kind: "bin", binPath: "Shoot" }, subfolders: "flatten", looseFilesBin: null };
+    Object.keys(settings || {}).forEach(function (k) { s[k] = settings[k]; });
+    return folders.resolved(FOOTAGE_ROOT, s, "f-foot01");
+}
+
+test("two folders holding the same file name: two imports, two bins, two media paths", function () {
+    var files = { "Hits/boom.wav": f(10, OLD) };
+    var a = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: sfxFolder() });
+    var b = run({ snapshot: fixture.snapshotOf(FOOTAGE_ROOT, files), folder: footageFolder() });
+
+    var importA = a.actions.filter(function (x) { return x.type === "import"; });
+    var importB = b.actions.filter(function (x) { return x.type === "import"; });
+    assert.equal(importA.length, 1);
+    assert.equal(importB.length, 1);
+    assert.equal(importA[0].binPath, "SFX/Hits");
+    assert.equal(importB[0].binPath, "Shoot");
+    assert.equal(importA[0].mediaPath, path.join(SFX_ROOT, "Hits/boom.wav"));
+    assert.equal(importB[0].mediaPath, path.join(FOOTAGE_ROOT, "Hits/boom.wav"));
+});
+
+test("a file of another folder in the project is not this folder's business", function () {
+    /* The same relative path, already imported from folder B: folder A still imports its own. */
+    var project = {
+        items: [{ nodeId: "n1", binPath: "Shoot", mediaPath: path.join(FOOTAGE_ROOT, "Hits/boom.wav") }],
+        bins: ["Shoot"]
+    };
+    var a = run({ snapshot: fixture.snapshotOf(SFX_ROOT, { "Hits/boom.wav": f(10, OLD) }), folder: sfxFolder(), project: project });
+    assert.equal(a.stats.imports, 1);
+    assert.equal(a.stats.adopts, 0);
+});
+
+test("folder A offline blocks only A's removals; B's still come up after the grace period", function () {
+    function trackedState(root, bin) {
+        var state = stateModule.emptyFolder();
+        state.files["gone.wav"] = { size: 10, mtimeMs: OLD, binPath: bin, nodeId: "g", mediaPath: path.join(root, "gone.wav") };
+        state.files["kept.wav"] = { size: 10, mtimeMs: OLD, binPath: bin, nodeId: "k", mediaPath: path.join(root, "kept.wav") };
+        markAbsent(state, "gone.wav");
+        return state;
+    }
+    function projectFor(root, bin) {
+        return { items: [
+            { nodeId: "g", binPath: bin, mediaPath: path.join(root, "gone.wav") },
+            { nodeId: "k", binPath: bin, mediaPath: path.join(root, "kept.wav") }
+        ], bins: [bin] };
+    }
+
+    var offline = fixture.snapshotOf(SFX_ROOT, {});
+    offline.errors = ["watched root unreadable: ENOENT"];
+    var a = run({ snapshot: offline, previous: offline, folder: sfxFolder(),
+                  state: trackedState(SFX_ROOT, "SFX"), project: projectFor(SFX_ROOT, "SFX") });
+    assert.deepEqual(types(a), [], "nothing at all is removed from an offline folder");
+    assert.equal(a.stats.removalsBlocked, 2);
+
+    var live = fixture.snapshotOf(FOOTAGE_ROOT, { "kept.wav": f(10, OLD) });
+    var b = run({ snapshot: live, previous: live, folder: footageFolder(),
+                  state: trackedState(FOOTAGE_ROOT, "Shoot"), project: projectFor(FOOTAGE_ROOT, "Shoot") });
+    assert.deepEqual(types(b), ["remove"]);
+    assert.equal(b.actions[0].rel, "gone.wav");
+});
+
+test("flatten: two files of the same name from different subfolders are both imported, by media path", function () {
+    var result = run({
+        snapshot: fixture.snapshotOf(FOOTAGE_ROOT, { "Day1/take.mp4": f(10, OLD), "Day2/take.mp4": f(10, OLD) }),
+        folder: footageFolder()
+    });
+    var imports = result.actions.filter(function (x) { return x.type === "import"; });
+    assert.deepEqual(imports.map(function (x) { return x.binPath; }), ["Shoot", "Shoot"]);
+    assert.deepEqual(imports.map(function (x) { return x.mediaPath; }),
+                     [path.join(FOOTAGE_ROOT, "Day1/take.mp4"), path.join(FOOTAGE_ROOT, "Day2/take.mp4")]);
+    assert.deepEqual(result.actions.filter(function (x) { return x.type === "ensureBin"; }).map(function (x) { return x.binPath; }),
+                     ["Shoot"]);
+});
+
+test("a root folder with no loose-files bin imports its loose files into the project root", function () {
+    var result = run({
+        snapshot: fixture.snapshotOf(SFX_ROOT, { "loose.wav": f(10, OLD) }),
+        folder: folders.resolved(SFX_ROOT, { target: { kind: "root" }, looseFilesBin: null })
+    });
+    assert.deepEqual(types(result), ["import"], "no bin to create for the root");
+    assert.equal(result.actions[0].binPath, "");
+});
+
+test("a folder's bins follow a recorded rename (binAliases)", function () {
+    var state = stateModule.emptyFolder();
+    state.binAliases = { "SFX": "Sound FX" };
+    var result = run({
+        snapshot: fixture.snapshotOf(SFX_ROOT, { "Hits/boom.wav": f(10, OLD) }),
+        folder: sfxFolder(), state: state,
+        project: { items: [], bins: ["Sound FX"] }
+    });
+    assert.deepEqual(result.actions.map(function (x) { return x.type + ":" + x.binPath; }),
+                     ["ensureBin:Sound FX/Hits", "import:Sound FX/Hits"]);
+});
+
+test("the bins a folder fills always count as on disk: an empty wrapper or loose-files bin is not proposed for removal", function () {
+    var state = stateModule.emptyFolder();
+    state.binsCreated = ["SFX", "SFX/Old"];
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) }), folder: sfxFolder(), state: state,
+                       project: { items: [], bins: ["SFX", "SFX/Old"] } });
+    assert.deepEqual(result.actions.filter(function (x) { return x.type === "removeBin"; }).map(function (x) { return x.binPath; }),
+                     ["SFX/Old"], "the wrapper stays; its vanished subfolder's bin is a question");
+
+    var v1 = stateModule.emptyFolder();
+    v1.binsCreated = ["ads", "b-rolls"];
+    var loose = run({ snapshot: snap({ "loose.mp4": f(10, OLD), "b-rolls/x.mp4": f(10, OLD) }), state: v1,
+                      project: { items: [], bins: ["ads", "b-rolls"] } });
+    assert.equal(loose.stats.binsToRemove, 0, "a loose-files bin with loose files in it is on disk");
+});
+
+test("every action, question and flag says which folder it belongs to", function () {
+    var state = stateModule.emptyFolder();
+    state.failures["Hits/bad.wav"] = { attempts: 3, lastError: "codec" };
+    var result = run({
+        snapshot: fixture.snapshotOf(SFX_ROOT, { "Hits/boom.wav": f(10, OLD), "Hits/bad.wav": f(10, OLD) }),
+        folder: sfxFolder(), state: state
+    });
+    assert.ok(result.actions.length > 0);
+    result.actions.forEach(function (x) { assert.equal(x.folderId, "f-sfx001", x.type); });
+    assert.equal(result.flagged[0].folderId, "f-sfx001");
+    assert.equal(result.folderId, "f-sfx001");
 });

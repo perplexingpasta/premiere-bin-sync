@@ -13,7 +13,7 @@ var configModule = require("../extension/engine/config");
 var fixture = require("./helpers/fixture");
 
 function cfgFor(root) {
-    return configModule.defaults({ watchedRoot: root, settleMs: 0 });
+    return configModule.defaults({ settleMs: 0 });
 }
 
 test("scanner: mirrors media, ignores junk, Premiere folders and partial downloads", async function () {
@@ -111,6 +111,59 @@ test("scanner: a file whose contents contradict its name is flagged, not mirrore
 
         var unknown = result.files["statics/other.mp4"];
         assert.equal(unknown.formatOk, null, "no signature is not an accusation");
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: subfolders 'ignore' reads only the files directly in the folder", async function () {
+    var root = fixture.makeTree({ "a.wav": 10, "Hits/b.wav": 10, "Hits/Big/c.wav": 10 });
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root), subfolders: "ignore" });
+        assert.deepEqual(Object.keys(result.files), ["a.wav"]);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: ignoreFolders - a plain name matches any folder of that name, at any depth, any case", async function () {
+    var root = fixture.makeTree({
+        "keep/a.wav": 10,
+        "Untitled Folder/b.wav": 10,
+        "keep/deep/untitled folder/c.wav": 10,
+        "untitled folder 2/d.wav": 10                 /* a whole name, not a prefix */
+    });
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root), ignoreFolders: ["untitled folder"] });
+        assert.deepEqual(Object.keys(result.files).sort(), ["keep/a.wav", "untitled folder 2/d.wav"]);
+        assert.ok(result.skipped.folders >= 2);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: ignoreFolders - /regex/ is tested against each folder name, case-insensitively", async function () {
+    var root = fixture.makeTree({
+        "keep/a.wav": 10,
+        "_AME/b.wav": 10,
+        "keep/old_ame_renders/c.wav": 10,
+        "keep/x/_ame/d.wav": 10
+    });
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root), ignoreFolders: ["/^_ame$/"] });
+        assert.deepEqual(Object.keys(result.files).sort(), ["keep/a.wav", "keep/old_ame_renders/c.wav"]);
+        var loose = await scanner.scan(root, { config: cfgFor(root), ignoreFolders: ["/_AME/"] });
+        assert.deepEqual(Object.keys(loose.files), ["keep/a.wav"], "an unanchored regex matches inside a name");
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: the global ignore rules still apply alongside a folder's own", async function () {
+    var root = fixture.makeTree({ "a.wav": 10, "Adobe Premiere Pro Auto-Save/x.wav": 10, "skip/y.wav": 10 });
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root), ignoreFolders: ["skip"] });
+        assert.deepEqual(Object.keys(result.files), ["a.wav"]);
     } finally {
         fixture.remove(root);
     }

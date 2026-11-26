@@ -47,7 +47,8 @@ test("dryrun --project: no sidecar yet in ads/ previews what the migration would
         var result = JSON.parse(run(["--project", t.project, "--index", t.index, "--state-dir", t.stateDir,
                                      "--legacy-root", t.root, "--json"]));
         assert.equal(result.sidecar, "would be created by the migration");
-        assert.equal(result.root, path.resolve(t.root));
+        assert.equal(result.folders.length, 1);
+        assert.equal(result.folders[0].root, path.resolve(t.root));
         assert.equal(result.stats.imports, 1, "statics/new.png is genuinely not in the project");
         assert.equal(result.stats.adopts, 1, "b-rolls/clip.mp4 is already there");
         assert.equal(result.stats.binsToCreate, 1, "statics");
@@ -74,7 +75,7 @@ test("dryrun --project: reads the sidecar and that project's memory", function (
         var result = JSON.parse(run(["--project", t.project, "--index", t.index, "--state-dir", t.stateDir,
                                      "--legacy-root", t.root, "--json"]));
         assert.equal(result.sidecar, watchconfig.sidecarPath(t.project));
-        assert.equal(result.folderId, "f-abcdef");
+        assert.equal(result.folders[0].id, "f-abcdef");
         assert.equal(result.stats.adopts, 0, "tracked already, so not adopted again");
         assert.equal(result.stats.imports, 1);
         assert.equal(result.stats.refreshes, 0);
@@ -88,4 +89,27 @@ test("dryrun --project: a project with no sidecar outside ads/ says so and plans
         var out = run(["--project", path.join(elsewhere, "X.prproj"), "--state-dir", t.stateDir, "--legacy-root", t.root]);
         assert.match(out, /no watch folders/);
     } finally { cleanup(t); fixture.remove(elsewhere); }
+});
+
+test("dryrun --project: several folders get a section each, and the totals add up", function () {
+    var t = setup();
+    var folders = require("./helpers/folders");
+    try {
+        var doc = watchconfig.emptyDoc();
+        doc.folders.push(folders.entry(path.join(t.root, "b-rolls"), { target: { kind: "wrapper", binName: "Rolls" }, looseFilesBin: null }, "f-rolls1"));
+        doc.folders.push(folders.entry(path.join(t.root, "statics"), { target: { kind: "bin", binPath: "Art/Stills" }, looseFilesBin: null }, "f-stat01"));
+        watchconfig.write(t.project, doc);
+
+        var result = JSON.parse(run(["--project", t.project, "--state-dir", t.stateDir, "--json"]));
+        assert.deepEqual(result.folders.map(function (f) { return f.id; }), ["f-rolls1", "f-stat01"]);
+        assert.equal(result.folders[0].stats.imports, 1);
+        assert.equal(result.folders[1].stats.imports, 1);
+        assert.equal(result.stats.imports, 2);
+        assert.deepEqual(result.actions.filter(function (a) { return a.type === "ensureBin"; }).map(function (a) { return a.binPath; }),
+                         ["Art", "Rolls", "Art/Stills"]);
+
+        var text = run(["--project", t.project, "--state-dir", t.stateDir]);
+        assert.match(text, /f-rolls1/);
+        assert.match(text, /f-stat01/);
+    } finally { cleanup(t); }
 });

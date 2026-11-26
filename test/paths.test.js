@@ -31,14 +31,6 @@ test("relativeTo", function () {
     assert.equal(paths.relativeTo("C:\\ads", "C:\\other\\x.mp4"), null);
 });
 
-test("binPathForRel: top-level bins mirror the folder tree, nesting preserved", function () {
-    assert.equal(paths.binPathForRel("b-rolls/clip.mp4", "ads"), "b-rolls");
-    assert.equal(paths.binPathForRel("projects/B2A4C1 - emily/clips/y.mp4", "ads"), "projects/B2A4C1 - emily/clips");
-    assert.equal(paths.binPathForRel("references/ai people/sarah/1.png", "ads"), "references/ai people/sarah");
-    /* A loose file has no folder to name a bin after. */
-    assert.equal(paths.binPathForRel("loose.mp4", "ads"), "ads");
-});
-
 test("binAncestors: parents before children, no duplicates", function () {
     assert.deepEqual(paths.binAncestors("a/b/c"), ["a", "a/b", "a/b/c"]);
     assert.deepEqual(paths.binAncestors("b-rolls"), ["b-rolls"]);

@@ -286,3 +286,30 @@ test("migration: a project outside ads/, or unsaved, gets nothing", function () 
         assert.deepEqual(fs.readdirSync(ads), []);
     } finally { rm(ads); rm(elsewhere); }
 });
+
+test("watchconfig: an ignore rule that is not a usable regex is refused before anything scans with it", function () {
+    var good = watchconfig.emptyDoc();
+    good.folders.push(folder({ ignoreFolders: ["/^_ame$/", "untitled folder", "/"] }));
+    assert.deepEqual(watchconfig.validate(good), [], "a lone slash is a plain name, not a regex");
+
+    var broken = watchconfig.emptyDoc();
+    broken.folders.push(folder({ ignoreFolders: ["/([a-z/"] }));
+    assert.match(watchconfig.validate(broken).join(" "), /ignoreFolders.*not a valid pattern/);
+
+    var huge = watchconfig.emptyDoc();
+    huge.folders.push(folder({ ignoreFolders: ["/" + new Array(202).join("a") + "/"] }));
+    assert.match(watchconfig.validate(huge).join(" "), /ignoreFolders.*200 characters/);
+
+    var doc = watchconfig.emptyDoc();
+    var added = watchconfig.addFolder(doc, "C:\Edits", "C:\Edits\media\SFX", { ignoreFolders: ["/([/"] });
+    assert.equal(added.ok, false, "and addFolder refuses it too");
+    assert.equal(doc.folders.length, 0);
+});
+
+test("watchconfig: resolve hands the scanner each folder's own subfolder mode and ignore rules", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.folders.push(folder({ subfolders: "ignore", ignoreFolders: ["skip"] }));
+    var resolved = watchconfig.resolve(doc, "C:\Edits");
+    assert.equal(resolved[0].rules.subfolders, "ignore");
+    assert.deepEqual(resolved[0].rules.ignoreFolders, ["skip"]);
+});

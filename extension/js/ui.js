@@ -132,6 +132,11 @@
             parts.push(binding.project ? "project: " + binding.project : "project: —");
             if (binding.ok) { parts.push(binding.folderLabel ? "watching " + binding.folderLabel : "watching"); }
             else if (binding.reason) { parts.push(binding.reason); }
+            /* A folder the loop could not read is said here as long as it stays that way. */
+            var offline = (status.folders || []).filter(function (f) { return f.state === "offline"; });
+            if (binding.ok && offline.length) {
+                parts.push("offline: " + offline.map(function (f) { return f.label; }).join(", "));
+            }
             els.project.textContent = parts.join(" · ");
             els.project.className = binding.ok ? "dim" : "dim";
         }
@@ -276,7 +281,7 @@
                 row.appendChild(el("div", "what wrap", entry.rel + " — " + entry.reason));
                 row.appendChild(el("div", "why", "after " + entry.attempts + " tries: " + (entry.lastError || "no detail")));
                 var acts = el("div", "acts");
-                acts.appendChild(button("Try again", "small", function () { handlers.onRetry(entry.rel); }));
+                acts.appendChild(button("Try again", "small", function () { handlers.onRetry(entry); }));
                 row.appendChild(acts);
                 els.flagged.appendChild(row);
             });
