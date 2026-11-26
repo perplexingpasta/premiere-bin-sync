@@ -16,7 +16,7 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 |---|---|---|---|
 | 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
 | 2. Self-contained + copy install | **done** except two user-run checks | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). Dev junction restored afterwards. Open: (a) restart Premiere once on the `-Dev` junction and confirm the panel opens; (b) friend's PC with `dist\bin-sync-0.2.0.zip` (does not block step 3). |
-| 3. Sidecar, memory, migration | **code done**, Premiere checks open | (this step's commit) | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Open: the three "In Premiere" checks of step 3, then delete `_binsync-test`. |
+| 3. Sidecar, memory, migration | **code done**, Premiere checks open | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Open: the three "In Premiere" checks of step 3, then delete `_binsync-test`. |
 | 4. Multi-folder engine | **next**, after the step 3 Premiere checks | | |
 | 5–9 | not started | | |
 
