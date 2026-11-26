@@ -18,7 +18,8 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 2. Self-contained + copy install | **done** except the friend's PC | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). The `-Dev` junction is installed, and Premiere opened the panel through it on 2026-11-26. Open: friend's PC with `dist\bin-sync-0.2.0.zip` (blocks nothing). |
 | 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
 | 4. Multi-folder engine | **done**, verified in Premiere 2026-11-26 | `39fc936` | 176 tests pass (143 + 33 new; 46 were seen failing first against the step-3 code). `mapping.js` holds the placement table; the loop scans and plans every enabled folder, walks the project once, merges the plans (bins first, each once) and shares one budget with a cursor; an unreadable folder is skipped, logged once, shown as `offline: <folder>` on the project line, and resumes by itself. Fixture dry run matched (3 bins, 4 imports); B2A4_26's dry run is unchanged (104 / 6 / 256). In Premiere: bins `SFX`, `SFX/Hits`, `Shoot` and 4 items; `Footage` renamed away → logged offline once, a new file in `SFX` still imported; renamed back → logged back, same node ids, no second import. |
-| 5–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
+| 5. Spikes | **done**, run in Premiere 2026-11-27 | see git log | 180 tests pass (176 + 4 new, all seen failing first). Dev-only **Run spikes** / **Clean up spikes** buttons (`js/spike2.js`, `jsx/spike2.jsx`). S1-S8 pass; S9 takes its fallback (labels go in their own batch after the import, which is what step 7's `setLabel` actions already do). No locked decision changes. Results, with exact values, in `TOOL\PLAN.md` *Spike findings*. S2's on-screen column is checked in step 7. |
+| 6–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Carry forward to step 7 (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
 
 **State of this PC at hand-over:**
 - Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
@@ -36,7 +37,9 @@ decision while implementing**: if one turns out to be impossible, stop and repor
   `PremiereBinSync\projects\d098340b90546952.json`, once Premiere no longer has `fixture.prproj` open.
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
   open (D20). Start is still manual until step 6.
-- Tests: `node --test test/*.test.js` from `TOOL\` → **176 pass**. If the suite ever hangs, run it with
+- The step 5 spike buttons (**Run spikes** / **Clean up spikes**) stay in the developer row: dev
+  only, throwaway projects only. Their media lives in `PremiereBinSync\spike2\` and can be deleted.
+- Tests: `node --test test/*.test.js` from `TOOL\` → **180 pass**. If the suite ever hangs, run it with
   `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
 - Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
   open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,
@@ -53,7 +56,7 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | Tool repo folder | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace\tools\premiere-bin-sync` (below: `TOOL\`) |
 | Git repository root | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace` |
 | Installed panel | `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`: a **copy** (`install.cmd`) or, for development, a **junction** to `TOOL\extension` (`install.ps1 -Dev`) |
-| Mirror memory today | `%LOCALAPPDATA%\PremiereBinSync\state.json` |
+| Mirror memory | `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`, one per project (since step 3; the v1 `state.json` is retired) |
 | Existing design doc | `TOOL\PLAN.md` (verified facts, spike findings, incident log): read it before starting |
 | Runbook | `TOOL\SESSION.md` |
 | Tests | `node --test test/*.test.js`, run from `TOOL\` (112 at the start of v2, 115 after step 2) |
@@ -81,8 +84,9 @@ and sends them to `extension/jsx/binsync.jsx` (ES3 ExtendScript) through `evalSc
    `JSON`, `Object.keys` or `Array.prototype.forEach` in `.jsx`. Non-ASCII characters in a `.jsx`
    file surface as a bare `EvalScript error.` with no line number.
 4. **Never trust a Premiere scripting API that has not been tested on this machine.** `importFiles`
-   ignores its target bin and `findItemsMatchingMediaPath` returns unrelated items (see PLAN.md
-   *Spike findings*). Every new API in this plan goes through a spike (step 5) before engine code
+   ignored its target bin in the 01-10-2026 spike (and honoured it in step 5's runs, so it cannot be
+   relied on either way), and `findItemsMatchingMediaPath` returns unrelated items (see PLAN.md
+   *Spike findings*). Every new API in this plan went through a spike (step 5) before engine code
    depends on it.
 5. **The live project `B2A4_26.prproj` is not a test bench.** Run every Premiere check in the
    throwaway project ("Test bench" below) first. Run Preview before Start on any project the
@@ -105,7 +109,7 @@ and sends them to `extension/jsx/binsync.jsx` (ES3 ExtendScript) through `evalSc
 |---|---|
 | **Throwaway project, inside `ads/`** (steps 1–3) | `brands\cupidsgram\ads\_binsync-test\binsync-test.prproj`: a new empty project saved there. Delete its `_binsync-test` folder afterwards. The mirror will also pick up all of `ads/` in this project, which is expected: it is a copy of the live situation with nothing to lose. |
 | **Throwaway project, anywhere** (step 4 on) | `C:\Temp\binsync-bench\bench.prproj`, plus the fixture folder `C:\Temp\binsync-fixture\` described in step 4. |
-| **Spike project** (step 5) | A separate new project, `C:\Temp\binsync-spike\spike.prproj`, never used for anything else. |
+| **Spike project** (step 5) | Ran in the step 4 fixture project `C:\Temp\binsync-fixture\fixture.prproj` (throwaway, mirror stopped by the panel reload); every probe stays inside `__binsync_spike`. |
 
 Steps are numbered 1–9. They live in sections 3–11.
 
@@ -580,12 +584,13 @@ the original `spike.jsx`: guarded, touching only a `__binsync_spike` bin in a th
 | S9 | Label on import with `suppressUI` | Import 20 files and label them in one batch. | No dialog, and the batch time is within 1.5× of an unlabelled batch. | Label in a separate, smaller batch after the import. |
 
 ### Verification
-- [ ] Each of S1–S9 has a row added to `TOOL\PLAN.md` *Spike findings*, with the Premiere version,
+- [x] Each of S1–S9 has a row added to `TOOL\PLAN.md` *Spike findings*, with the Premiere version,
       the date, the exact return values, and **pass** or **fallback chosen**.
-- [ ] The throwaway project's `__binsync_spike` bin is removed afterwards, and no other item in the
+- [x] The throwaway project's `__binsync_spike` bin is removed afterwards, and no other item in the
       project changed (compare an Export index from before and after: identical except for the spike
-      bin).
-- [ ] If any fallback changes a locked decision's user-visible behaviour (S1, S2 or S5), **stop**
+      bin). Done by **Clean up spikes**, which compares a fingerprint of everything outside the spike
+      bin from before the run: identical after both runs.
+- [x] If any fallback changes a locked decision's user-visible behaviour (S1, S2 or S5), **stop**
       and report it to the user before step 6.
 
 ---

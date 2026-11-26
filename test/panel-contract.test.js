@@ -21,7 +21,7 @@ var memory = require("../extension/engine/memory");
 var watchconfig = require("../extension/engine/watchconfig");
 
 var EXTENSION = path.join(__dirname, "..", "extension");
-var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js"];
+var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
 
 /* Every id the panel files reach for, from index.html. */
 var IDS = [
@@ -29,7 +29,7 @@ var IDS = [
     "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
     "conflictsCard", "conflicts", "conflictsCount",
     "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
-    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex"
+    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean"
 ];
 
 function makeDom() {

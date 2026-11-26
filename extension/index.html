@@ -147,6 +147,10 @@
     <button id="btnExportIndex" class="small" title="Write the project index to a file the dry run can read">Export index</button>
     <button id="btnForget" class="small">Forget the mirror's memory</button>
   </div>
+  <div class="row" style="margin-top:6px">
+    <button id="btnSpikes" class="small" title="Step 5 probes. Throwaway project only.">Run spikes</button>
+    <button id="btnSpikeClean" class="small" title="Delete the __binsync_spike bin and check nothing else changed">Clean up spikes</button>
+  </div>
   <div class="dim" style="margin-top:4px">
     The mirror remembers what it placed in <span class="mono">%LOCALAPPDATA%\PremiereBinSync</span>.
     Forgetting that costs nothing: on the next scan every item is adopted exactly where it already is.
@@ -156,5 +160,6 @@
 <script src="js/panel.js?v=6"></script>
 <script src="js/ui.js?v=3"></script>
 <script src="js/panel-host.js?v=6"></script>
+<script src="js/spike2.js?v=2"></script>
 </body>
 </html>

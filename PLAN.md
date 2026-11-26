@@ -101,6 +101,28 @@ Broken or unusable, and each one changes the engine:
   under the watched root. Pathless items - captions, subtitle presets, sequences - are invisible to it
   and can never be moved or deleted by it.**
 
+### v2 step 5 spikes (Premiere 26.5.1, throwaway `fixture.prproj`, 2026-11-27)
+
+Run with the developer row's **Run spikes** / **Clean up spikes** (`js/spike2.js` + `jsx/spike2.jsx`).
+Both runs were cleaned up; the project outside `__binsync_spike` fingerprinted identical before and
+after (8 entries, same hash).
+
+| # | Result | Exact values |
+|---|---|---|
+| S1 labels | **pass** | `setColorLabel(0..15)` then `getColorLabel()` agreed 16/16 on a clip **and** 16/16 on a bin. |
+| S2 Import Date | **pass for the API**; the on-screen column is checked when the feature is built (step 7) | `addPropertyToProjectMetadataSchema("BinSyncImportDate","Import Date",2)` → `true` the first time, `undefined` on every later call (no error). `setProjectMetadata(xmp,[field])` → `true`; read back the same ISO string (`2026-11-27T00:46:32`). |
+| S3 Events | **pass** | `app.setSDKEventMessage(msg,"info")` → `true`; the user saw the line in Window > Events. |
+| S4 numbered stills | **pass** | `importFiles([frame_001.png], true, bin, true)` → `true`, **one** item named `frame_001.png`, `getMediaPath()` = the first frame's full path, in/out `0-1` s (30 frames). |
+| S5 growing sequence | **pass** | After frames 31-60 were written: `canChangeMediaPath()` `true`, `changeMediaPath(firstFrame,true)` `true`, `refreshMedia()` `true`; out point `1` → `2` s, item not offline, and the timeline clip in a sequence made from it still points at the same nodeId (its own length stays 1 s). |
+| S6 `fs.watch` recursive | **pass** (local disk; network/USB not tried) | Nested create, rename, new folder, deeper create and delete each produced an event within 0-5 ms. Every event arrives as `rename`; the name is relative with backslashes (`a\b\new.txt`). |
+| S7 drag-drop | **pass** | `e.dataTransfer.files[0].path` = the absolute folder path (backslashes), `isDirectory()` true. |
+| S8 folder picker | **pass** | `window.cep.fs.showOpenDialogEx(false,true,title,dir)` → `{err:0, data:["C:/.../spike2"]}` (forward slashes); Cancel → `data: []`. |
+| S9 label on import | **fallback chosen: label in a separate batch after the import** | 20 files: 474 ms unlabelled vs 951 ms labelled (2.01×, over the 1.5× limit); 20/20 labels read back; no dialog. |
+
+Also seen: in both runs `importFiles` put every item **into its target bin** (41 imports, 0 landed
+in the root), unlike the 01-10-2026 spike. The engine rule above (import, then `moveBin`, verify by
+media path) stays: it costs nothing when the bin is honoured and is still right when it is not.
+
 ## Host contract (implemented in extension/jsx/binsync.jsx)
 
 - `import <mediaPath> <bin fields...>` means: import the file, then **find the item by media path in the

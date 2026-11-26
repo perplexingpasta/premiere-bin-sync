@@ -92,6 +92,9 @@ extension/             the panel itself, engine included (this is what gets copi
   js/panel-host.js     the app: engine + host layer + timer loop + approvals
   jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
   jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
+  jsx/spike2.jsx       the v2 step-5 probes (labels, Import Date, Events, stills sequences, batch
+  js/spike2.js         labelling) and their panel side (fs.watch, folder picker, drag-drop): the
+                       developer row's Run spikes / Clean up spikes. Throwaway projects only
   engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, sniff
                        (contents vs file name), loop (every folder, one shared budget), mapping
                        (which bin a file goes in), memory (one file per project), watchconfig
@@ -109,7 +112,7 @@ SESSION.md             the runbook: preview, then the first real run
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 176 tests: paths, protocol, scanner, sniff, planner, the bin
+node --test test/*.test.js    # 180 tests: paths, protocol, scanner, sniff, planner, the bin
                               #             mapping, memory, the sidecar and migration, the dry run,
                               #             the loop's budget/trust/save/stop rules across several
                               #             folders, escape parity with the real .jsx, the whole loop
