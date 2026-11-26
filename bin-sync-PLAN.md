@@ -1,0 +1,779 @@
+# Bin Sync v2 — any folder, many folders, any PC
+
+The plan of record for turning **Bin Sync** (a Premiere Pro CEP panel that mirrors a folder on disk
+into project bins) from a single hard-coded folder (`brands/cupidsgram/ads/`) into a
+Watchtower-style tool: any number of watch folders per project, each with its own settings,
+installable on a second Windows PC with no dependency on this one.
+
+Every decision below was settled in a design interview on 2026-11-26. **Do not re-open a locked
+decision while implementing**: if one turns out to be impossible, stop and report it.
+
+---
+
+## Progress (update this at the end of every step)
+
+| Step | Status | Commit | Notes |
+|---|---|---|---|
+| 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
+| 2. Self-contained + copy install | **done** except two user-run checks | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). Dev junction restored afterwards. Open: (a) restart Premiere once on the `-Dev` junction and confirm the panel opens; (b) friend's PC with `distin-sync-0.2.0.zip` (does not block step 3). |
+| 3. Sidecar, memory, migration | **next** | | |
+| 4–9 | not started | | |
+
+**State of this PC at hand-over:**
+- Branch `bin-sync-v2` in the workspace repo, 2 commits, not pushed. `.obsidian/workspace.json` and
+  `TODO.md` are the user's unrelated changes: never stage them.
+- Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
+  Premiere restart (or panel reload).
+- `%LOCALAPPDATA%\PremiereBinSync\state.json` currently belongs to the throwaway project
+  `ads\_binsync-testinsync-test.prproj` (360 files). That project and its folder are **kept** as the
+  test bench for step 3; delete `_binsync-test` after step 3.
+- Tests: `node --test test/*.test.js` from `TOOL\` → **115 pass**. If the suite ever hangs, run it with
+  `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
+- Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
+  open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,
+  not shell `sed`/heredocs, for strings containing backslashes.
+
+---
+
+## 0. Read this first (for the implementing agent)
+
+### Where the code is
+
+| What | Path |
+|---|---|
+| Tool repo folder | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace\tools\premiere-bin-sync` (below: `TOOL\`) |
+| Git repository root | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace` |
+| Installed panel | `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`: a **copy** (`install.cmd`) or, for development, a **junction** to `TOOL\extension` (`install.ps1 -Dev`) |
+| Mirror memory today | `%LOCALAPPDATA%\PremiereBinSync\state.json` |
+| Existing design doc | `TOOL\PLAN.md` (verified facts, spike findings, incident log): read it before starting |
+| Runbook | `TOOL\SESSION.md` |
+| Tests | `node --test test/*.test.js`, run from `TOOL\` (112 at the start of v2, 115 after step 2) |
+| Engine | `TOOL\extension\engine\` since step 2 (was `TOOL\engine\`) |
+| This plan | `TOOLin-sync-PLAN.md` |
+
+### What the current code does (one paragraph)
+
+`engine/scanner.js` reads the folder (size + mtime + a 16-byte content sniff per media file).
+`engine/planner.js` is a pure function: snapshot + previous snapshot + project index + state go in,
+and ordered actions come out (`ensureBin`, `import`, `refresh`, `changePath`, `remove`,
+`removeBin`), plus conflicts, flagged items and mismatched files. `engine/loop.js` runs one cycle
+at a time on a timer with a work budget, holds destructive actions for approval, and saves the
+project after it has been quiet. `extension/js/host.js` turns actions into tab-separated wire lines
+and sends them to `extension/jsx/binsync.jsx` (ES3 ExtendScript) through `evalScript`.
+`extension/js/panel-host.js` wires it all to the panel UI (`ui.js`, `index.html`).
+
+### Hard rules while implementing
+
+1. **No implementation outside the step you are on.** Steps are ordered so each one can be verified
+   alone. Finish a step's verification before starting the next.
+2. **Test first.** For every behaviour change, write the failing test, watch it fail, then make it
+   pass. The full suite must stay green at the end of every step.
+3. **ExtendScript is ES3 and ASCII-only.** No `let`/`const`, arrow functions, template literals,
+   `JSON`, `Object.keys` or `Array.prototype.forEach` in `.jsx`. Non-ASCII characters in a `.jsx`
+   file surface as a bare `EvalScript error.` with no line number.
+4. **Never trust a Premiere scripting API that has not been tested on this machine.** `importFiles`
+   ignores its target bin and `findItemsMatchingMediaPath` returns unrelated items (see PLAN.md
+   *Spike findings*). Every new API in this plan goes through a spike (step 5) before engine code
+   depends on it.
+5. **The live project `B2A4_26.prproj` is not a test bench.** Run every Premiere check in the
+   throwaway project ("Test bench" below) first. Run Preview before Start on any project the
+   mirror has not seen.
+6. **Only items whose media path is under a watch folder are ever touched.** Pathless items
+   (captions, subtitle presets, sequences) stay invisible. This rule exists because a pathless
+   subtitle preset was deleted during the v3 spike and could not be recovered.
+7. **Git:** work on a branch `bin-sync-v2` in the workspace repo, one commit per step. Do not stage
+   the unrelated changes already in the working tree (`.obsidian/workspace.json`, `TODO.md`). Do
+   not push unless asked.
+8. **Premiere checks:** a step's "In Premiere" checks need Premiere running. If you can drive
+   Premiere yourself (computer-use), do so. Otherwise, write the exact steps for the user and read
+   the evidence afterwards from the panel log file (step 3 adds it; before that, ask the user to
+   paste the panel log). A Premiere check only counts as passed when its expected log lines or
+   file contents have actually been seen.
+
+### Test bench (used by every "In Premiere" check)
+
+| Name | Setup |
+|---|---|
+| **Throwaway project, inside `ads/`** (steps 1–3) | `brands\cupidsgram\ads\_binsync-test\binsync-test.prproj`: a new empty project saved there. Delete its `_binsync-test` folder afterwards. The mirror will also pick up all of `ads/` in this project, which is expected: it is a copy of the live situation with nothing to lose. |
+| **Throwaway project, anywhere** (step 4 on) | `C:\Temp\binsync-bench\bench.prproj`, plus the fixture folder `C:\Temp\binsync-fixture\` described in step 4. |
+| **Spike project** (step 5) | A separate new project, `C:\Temp\binsync-spike\spike.prproj`, never used for anything else. |
+
+Steps are numbered 1–9. They live in sections 3–11.
+
+---
+
+## 1. Locked decisions
+
+| # | Decision | Choice |
+|---|---|---|
+| D1 | Audience | You and one friend, **each on their own Windows PC with separate projects and media**. Nothing is shared between machines. No signing, licensing or macOS. |
+| D2 | Folder model | **Several watch folders per project**, added by the user. |
+| D3 | Overlap | Watch folders **may not overlap** (none may sit inside another). To treat a subfolder differently, add it as its own watch folder and exclude it from the parent with an ignore rule. |
+| D4 | Settings scope | **Per watch folder only.** No per-subfolder overrides or inheritance tree. |
+| D5 | Per-folder settings | Subfolders `nest` / `flatten` / `ignore`; target bin; colour label; image sequences on/off; own allowed file types and ignored-folder patterns, on top of global defaults. |
+| D6 | Target bin | Default: a **wrapper bin** named after the folder at the project root. Options: **project root**, or **any existing bin**. |
+| D7 | Config home | **Sidecar file next to the project**: `<ProjectName>.binsync.json` beside `<ProjectName>.prproj`. A project must be saved before it can have watch folders. |
+| D8 | Path style | **Auto**: relative to the project's folder when the watch folder is inside it, absolute otherwise. |
+| D9 | Mirror memory | **One memory file per project**: `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`. Switching projects never erases anything. |
+| D10 | Safety model | **Unchanged**: imports and refreshes run on their own. Renames, removals and bin deletions wait under **Needs you**. |
+| D11 | Unwatch | Removing a watch folder **asks** whether to also remove the items and mirror-created bins it brought in (the in-use guard still applies). |
+| D12 | Settings change after import | A **colour change applies at once**. A change that would **move** items (subfolder mode, target) becomes a **"Re-file N items?"** question. Answering no means only new files follow the new setting. |
+| D13 | Bin edits in Premiere | **Follow renames** of mirror bins. If a mirror bin is **deleted**, that watch folder **pauses** and asks "Recreate / Stop watching". It never rebuilds silently. |
+| D14 | Image sequences | Imported only after the run has been **quiet for ~10 s**. If frames are added later, a **question** offers to re-import the longer range. |
+| D15 | Start | **Auto-start** for projects the mirror has run on before. For a project it has never run on, it runs **Preview automatically** and waits for Start. |
+| D16 | First run in a project | **Add button + drag-drop**, plus a **"Watch this project's folder"** shortcut. |
+| D17 | Extras | **Import Date** metadata column and **Premiere Events-panel notifications**. Keyboard shortcuts / Stream Deck are **out of scope**. Jumper is out of scope. |
+| D18 | Change detection | **`fs.watch` (recursive)** for reacting within about a second, plus a **full safety rescan every 60 s**. |
+| D19 | Install | **Self-contained extension folder** (engine inside it) and an `install.cmd` that **copies** it. A `-Dev` switch keeps today's junction for development on your PC. |
+| D20 | Migration | A project saved inside `ads/` with no sidecar gets one **automatically**: watch `ads/`, target **project root**, today's settings. After that the hard-coded `ads/` path is deleted from the code. |
+| D21 | Bugs first | The two bugs from the review (section 3) are fixed **before** any redesign work. |
+
+### Out of scope (do not build)
+
+Keyboard shortcuts, Stream Deck, a localhost HTTP endpoint, Jumper, macOS, `.zxp` signing,
+licensing, After Effects, Premiere Productions or Team Projects, two-way sync (project → disk),
+transcoding, timeline editing, per-subfolder overrides.
+
+---
+
+## 2. Target design
+
+### 2.1 Files and formats
+
+#### Sidecar: `<ProjectName>.binsync.json` (next to the `.prproj`)
+
+The user's intent for this project. It changes only when settings are edited, never every cycle.
+
+```json
+{
+  "binsync": 1,
+  "autoStart": true,
+  "folders": [
+    {
+      "id": "f-7c2e91",
+      "path": "media/SFX",
+      "pathMode": "relative",
+      "enabled": true,
+      "target": { "kind": "wrapper", "binName": "SFX" },
+      "subfolders": "nest",
+      "looseFilesBin": null,
+      "label": 3,
+      "imageSequences": true,
+      "allowedExtensions": null,
+      "ignoreFolders": ["/_AME/", "untitled folder"],
+      "revision": 1
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | Stable random id, created when the folder is added. **Memory is keyed by this, not by the path**, so re-pointing a moved folder keeps its records. |
+| `path` + `pathMode` | `relative` (to the `.prproj`'s folder, forward slashes) or `absolute`. Set automatically when the folder is added (D8) and recomputed when it is re-pointed. |
+| `enabled` | `false` = paused by the user or by a deleted bin (D13). |
+| `target.kind` | `wrapper` (top-level bin `binName`), `root` (subfolders become top-level bins), or `bin` (`target.binPath`, an existing bin path such as `Footage/Day 1`). |
+| `subfolders` | `nest` (today's behaviour), `flatten` (every file goes into the target bin), `ignore` (only files directly in the folder). |
+| `looseFilesBin` | Only for `target.kind = "root"`: the bin for files sitting directly in the watch folder. Migration sets this to `"ads"` (today's `rootBinName`). `null` with `root` means loose files go to the project root. |
+| `label` | `null` or a Premiere colour-label index `0–15`. Applied to the target bin(s) and to every item imported into them. |
+| `imageSequences` | Detect numbered stills and import them as one clip (D14). |
+| `allowedExtensions` | `null` = use the global defaults. Otherwise a full replacement list such as `[".wav", ".mp3"]`. |
+| `ignoreFolders` | Added to the global ignore list. Plain strings match folder names case-insensitively. `/.../` strings are case-insensitive regexes. |
+| `revision` | Goes up by one on every settings change that affects placement. The re-file question (D12) is asked once per revision. |
+
+Validation rules, enforced in `engine/watchconfig.js` and tested:
+- Unknown `binsync` version → read-only. The panel says "made by a newer Bin Sync" and touches nothing.
+- Two folders whose resolved paths overlap (equal, or one inside the other: the `isUnder` rule with
+  the separator guard) → the **later** one is rejected when added. A sidecar that already contains
+  an overlap pauses both folders with a message.
+- Two folders whose targets resolve to the same bin → rejected when added.
+- A broken JSON file is never overwritten. It is renamed `.corrupt-<ts>.json` and the panel reports
+  it, the same as `state.js` does today.
+- Writes are atomic (temp file + rename).
+
+#### Global settings: `%LOCALAPPDATA%\PremiereBinSync\settings.json`
+
+The machine's defaults: `mediaExtensions`, `ignoredExtensions`, `ignoredSuffixes`,
+`ignoredFolderPrefixes` (`adobe `), `safetyScanMs` (60000), `watchDebounceMs` (750),
+`sequenceQuietMs` (10000), `sequenceMinFrames` (3), `settleMs`, `batchSize`, `loop` budget,
+`removalGrace`. Missing file → built-in defaults from `config.js`. **No folder path ever lives in
+code or in this file.**
+
+#### Memory: `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`
+
+`<key>` = the first 16 hex characters of SHA-1 of the normalized project path
+(`paths.normalizeForCompare`). The file stores `projectPath` in clear text for humans and checks it
+on load: a mismatch (hash collision) is treated as a different project.
+
+```json
+{
+  "version": 2,
+  "projectPath": "c:/.../b2a4_26.prproj",
+  "lastStartedAt": 0,
+  "folders": {
+    "f-7c2e91": {
+      "files": {}, "binsCreated": [], "binAliases": {}, "failures": {}, "retryRequested": {},
+      "absent": {}, "approvals": {}, "sequences": {}, "appliedRevision": 1
+    }
+  },
+  "pending": { "unwatch": {}, "refile": {} },
+  "counters": {}
+}
+```
+
+The per-folder blocks keep today's `state.js` meanings (`files`, `binsCreated`, `failures`,
+`retryRequested`, `absent`, `approvals`). New:
+- `binAliases`: `{ "<bin path the mirror created>": "<bin path it is called now>" }` (D13 renames).
+- `sequences`: `{ "<rel of first frame>": { frames, lastFrameRel, quietSince, importedFrames } }` (D14).
+- `appliedRevision`: the sidecar revision whose placement the existing items follow (D12).
+- `pending.unwatch[folderId]` / `pending.refile[folderId]`: questions waiting for an answer.
+
+The old `state.json` is **not migrated**: it currently holds no files (its `projectKey` points at a
+Downloads project). On first v2 start it is renamed `state.v1-retired.json`, and every project
+re-adopts its items in place.
+
+### 2.2 Engine shape
+
+The current engine handles one root. v2 keeps the planner's per-folder logic and runs it **once per
+watch folder**. This is safe *because* folders cannot overlap (D3): no file belongs to two folders.
+
+```
+sidecar ─► watchconfig.resolve(projectDir)  ─► [ resolved folder ]*
+                                                   │ (abs path, rules, mapping)
+watcher/scanner ─► snapshot per folder ────────────┤
+Premiere index (one walk per cycle) ───────────────┤
+memory.folders[id] ────────────────────────────────┤
+                                                   ▼
+                       planner.plan(folder, …) per folder  ─► merge ─► loop ─► host
+```
+
+New and changed modules (all under `extension/engine/` after step 2):
+
+| Module | Status | Responsibility |
+|---|---|---|
+| `config.js` | changed | Built-in global defaults only. `DEFAULT_WATCHED_ROOT` removed (step 4). Loads and merges `settings.json`. |
+| `watchconfig.js` | **new** | Sidecar read/validate/write, path resolution (D8), overlap and target checks, per-folder rule merging (global + folder). |
+| `mapping.js` | **new** | `binPathFor(folder, rel)`: target × subfolder mode × `looseFilesBin` → bin path. Applies `binAliases`. Pure function, heavily tested. Replaces `paths.binPathForRel` as the planner's source of truth. |
+| `scanner.js` | changed | Takes a resolved folder (root + rules), not the global config. Honours `subfolders: ignore` and the regex ignore rules. |
+| `sequences.js` | **new** | Groups numbered stills into runs and decides quiet / growing / ready (D14). Pure, given a snapshot plus the previous sequence memory. |
+| `watcher.js` | **new** | `fs.watch(root, {recursive:true})` per folder → debounced "folder dirty" events. Any watcher error marks the folder for a full rescan. Always backed by the 60 s safety scan. |
+| `planner.js` | changed | Per folder; uses `mapping.binPathFor`; emits `move` (re-file), `setLabel`, `importSequence`, and the bin-rename/deleted checks. |
+| `state.js` → `memory.js` | changed | Per-project file (D9), per-folder blocks, unchanged atomic-write and corruption handling. `ensureProject` is deleted: there is nothing left to wipe. |
+| `loop.js` | changed | Iterates the folders in one cycle under one shared work budget. Triggered by the watcher **or** the safety timer, never more than one cycle at a time (existing rule). |
+| `protocol.js` | changed | New verbs (2.3). |
+
+### 2.3 Host contract additions (`binsync.jsx`), all spike-gated (step 5)
+
+| Verb | Fields | Result payload | Notes |
+|---|---|---|---|
+| `import` | + `label`, + `importDate` flag | nodeId | After moveBin: set the label and write Import Date if requested. |
+| `importSequence` | firstFramePath, bin fields, label | nodeId | `importFiles([first], true, bin, true)` (4th argument = numbered stills), then the same lookup by media path + moveBin. |
+| `setLabel` | mediaPath **or** bin fields, index | nodeId / binPath | Uses `setColorLabel`. |
+| `move` | (exists, unused today) | nodeId | Used by re-file (D12) and unwatch-cleanup. |
+| `notify` | message | `ok` | `app.setSDKEventMessage(message, "info")`. |
+| `ensureImportDateField` | none | `ok` | Adds the "Import Date" field to the project metadata schema once per session. |
+
+`index()` gains one field per item: its colour label (so the planner can see a label that is
+missing or out of date).
+
+### 2.4 Panel (UI) shape
+
+```
+┌ Bin Sync ─────────────────────────── [watching] ┐
+│ project: MyEdit · 3 watch folders                │
+│ [Start] [Stop] [Scan now] [Preview]              │
+├ Watch folders ───────────────────── [+ Add] ─────┤
+│ ● SFX        media/SFX   → bin SFX   nest  ■green│
+│ ● Footage    D:/Shoot    → root      flatten     │
+│ ⏸ Music      (bin deleted — Recreate | Stop)     │
+│   drop folders here · [Watch this project's folder]
+├ Needs you (2) ─────────────────────────────────── ┤
+├ Runs by itself ───────────────────────────────── ┤
+├ Log ──────────────────────────────────────────── ┤
+```
+
+- **Folder row:** status dot (watching / paused / offline / error), name, path, target summary,
+  subfolder mode, label swatch. Clicking the row opens an inline editor for all D5 fields and a
+  **Remove** button (→ D11 question). Edits are written to the sidecar immediately.
+- **Add:** `window.cep.fs.showOpenDialogEx(false, true, ...)` folder picker. **Drag-drop:** an
+  HTML5 `drop` on the panel, reading `dataTransfer.files[i].path` (spike S7). Each added folder is
+  validated (D3, D6) before it is saved.
+- **Unsaved project:** the folder section shows "Save the project first: watch folders are saved
+  next to the .prproj". Add is disabled.
+- **Supervisor:** a light poll (`ping` every 2 s) runs even while the mirror is stopped. It detects
+  a project change, loads that project's sidecar and memory, applies D15 (auto-start or Preview),
+  and redraws. This replaces the binding rule: **the mirror runs for whichever project is open, if
+  that project has enabled watch folders.**
+- All text that comes from disk is still inserted with `textContent` (current `ui.js` rule).
+
+---
+
+## 3. Step 1 — Fix the two known bugs (on the current design)
+
+**Goal:** the existing single-folder mirror is correct before anything is redesigned.
+
+### Bug A: adopted files are never recorded
+`extension/js/panel-host.js` `remember()` (line ~187) calls `state.applyPlanResult` with
+`observations: []`, throwing away the planner's adoptions. Adopted items are therefore re-adopted
+every cycle and never tracked, so they get no refresh, rename or removal handling. Mismatched files
+are also dropped, so stale failure records for them never clear. `test/host-driver.test.js:323`
+copies the same mistake, which is why no test caught it.
+
+Fix:
+- Pass `plan.observations` and `plan.mismatched` through.
+- Save state when `applied.observations > 0`, even if no action ran.
+- **Do not** mark the project dirty for observations (adoption does not change the project). Only
+  `applied.actions` sets `dirtySince`.
+
+### Bug B: opening a project outside `ads/` wipes the memory
+`checkBinding()` calls `state.ensureProject` **before** testing `inside`, so opening any project
+anywhere resets `files`, `binsCreated` and `approvals`. Proven on this PC: `state.json` has
+`projectKey` = a Downloads project and 0 files, after 649 imports.
+Fix: call `ensureProject` only when `inside` is true. (Step 3 deletes `ensureProject` entirely;
+this is the minimal fix for the meantime.)
+
+### Tests to write first (they must fail before the fix)
+1. `test/panel-contract.test.js`: run the real panel files against the fake Premiere with a
+   fixture project that already contains one item under the watched root. After one cycle,
+   `state.json` on disk has that file in `files` with the item's bin.
+2. Same fixture: after a second cycle, the plan reports `adopts: 0` (the file is now tracked, not
+   re-adopted).
+3. Same fixture: change the file's size on disk → the next plan contains a `refresh` for it. This
+   proves adopted files are now managed.
+4. `test/host-driver.test.js`: fix line 323 to pass the real observations, and assert the
+   adoption is recorded.
+5. `test/panel-contract.test.js`: bind to project A (inside the root, 1 tracked file), then
+   `ping` reports project B **outside** the root → state still holds A's file, and a
+   `state.json` read from disk still holds it.
+
+### Verification
+- [x] `node --test test/*.test.js`: all pass (112 + the new ones), and the new tests were seen
+      failing before the fix (paste both runs into the step's commit message body, counts only).
+- [x] In Premiere (throwaway project inside `ads/`): press Preview and note its
+      `imports` and `already in the project` numbers. Start, wait until the plan is empty, Stop.
+      Check that the `files` count in `%LOCALAPPDATA%\PremiereBinSync\state.json` equals imports +
+      already in the project, and that a second Preview now reports `0 already in the project`
+      (they are tracked now, not re-adopted).
+- [x] In Premiere: open any project outside `ads/` for 10 s, then reopen the throwaway project. The
+      `files` count in `state.json` is unchanged, and the panel log does **not** say "A different
+      project is open".
+
+---
+
+## 4. Step 2 — Self-contained extension and copy-install
+
+**Goal:** the panel runs on a PC that has never seen your repo.
+
+Tasks:
+1. Move `TOOL\engine\` → `TOOL\extension\engine\` (`git mv`, so history is kept).
+2. `panel-host.js`: delete `resolveToolDir` and the junction reasoning, and load modules from
+   `path.join(extDir, "engine", ...)`. `host.js` requires `../engine/protocol` (path updated).
+3. Update every test `require` path, `test/helpers/fake-premiere.js` `JSX_PATH`, and
+   `README.md`'s layout section. **Rewrite** `test/tool-path.test.js` to prove the new rule: with
+   the extension folder copied (not junctioned) into a temp dir, the engine resolves from inside it.
+4. `install.ps1`:
+   - Default mode **copies** `extension\` to `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`
+     with `robocopy /MIR`. It excludes nothing that the panel needs and includes nothing outside
+     `extension\`.
+   - If the target is an existing junction, remove it with `cmd /c rmdir` (never
+     `Remove-Item -Recurse` on a junction). If the target is an existing **real** folder, replace it
+     only when it contains `CSXS\manifest.xml` with bundle id `com.rishabh.binsync`, otherwise
+     refuse.
+   - `-Dev` switch: today's junction behaviour, for your own PC.
+   - Keep `PlayerDebugMode=1` for CSXS.9–15, and `-Uninstall` / `-ClearDebugFlags`.
+   - Fix the stale last line ("Run the buttons in order: 0, 1, 2, 5, 3, 4").
+   - Verify step: manifest readable, `engine\protocol.js` readable, `jsx\binsync.jsx` readable, and
+     the debug flag reads back.
+5. `install.cmd` stays a one-line wrapper. Add `make-package.ps1`, which zips `extension\` +
+   `install.cmd` + `install.ps1` + a short `INSTALL.txt` into `dist\bin-sync-<version>.zip` for
+   your friend. Add `dist/` to `.gitignore`.
+6. Bump `ExtensionBundleVersion` / `Extension Version` in `manifest.xml` to `0.2.0`.
+
+### Verification
+- [x] `node --test test/*.test.js` passes, run from `TOOL\`.
+- [x] `grep -rn "resolveToolDir\|\.\./\.\./engine" extension test` returns nothing (the only hits are `tool-path.test.js` asserting their absence).
+- [x] Simulated foreign PC: run `install.ps1` with `$env:APPDATA` pointed at a temp folder (add an
+      `-Target` parameter for this, used only by tests) → the target is a **real folder** (check
+      `(Get-Item ...).LinkType` is empty), it contains `engine\protocol.js`, and running
+      `node -e "require('<target>/engine/planner.js')"` succeeds.
+- [x] `make-package.ps1` produces a zip. Expand it into a temp folder and confirm it contains no
+      `test\`, no `.git`, no `state.json` and no path containing `rexon`
+      (`Select-String -Path <expanded>\* -Pattern rexon -Recurse` → no hits, once step 4 has removed
+      the hard-coded root; until then the only allowed hit is `config.js`).
+- [x] In Premiere on this PC: `install.ps1` (copy mode), restart Premiere, open the panel. The log
+      shows `Bridge ready` and `Escape self-test: 9 vectors agree`, with no `engine folder is not
+      reachable`.
+- [ ] Then `install.ps1 -Dev` restores the junction and the panel still starts.
+- [ ] Friend's PC (user-run, when available): unzip, `install.cmd`, restart Premiere, the panel
+      opens and the self-test passes. Record the result in the step's commit or in `SESSION.md`.
+
+---
+
+## 5. Step 3 — Per-project memory, sidecar, and the `ads/` migration
+
+**Goal:** settings live in the sidecar, memory lives per project, and the existing `ads/`
+projects behave exactly as before while already running on the new storage. The planner still
+handles one folder in this step.
+
+Tasks:
+1. `watchconfig.js`: read / validate / atomic-write / resolve, exactly as specified in 2.1. The
+   sidecar path is the `.prproj` path with `.prproj` replaced by `.binsync.json`.
+2. `memory.js` (rename of `state.js`, history kept): per-project file and per-folder blocks (2.1).
+   On first load, retire `state.json` to `state.v1-retired.json`. Delete `ensureProject`.
+3. Migration (D20), in `watchconfig.js`:
+   `migrateIfNeeded(projectPath, legacyRoot)` creates the sidecar **only** when there is none,
+   the project path is under `legacyRoot` (`brands/cupidsgram/ads`), and the project is saved.
+   Contents: one folder, `path` = `ads/` (relative or absolute per D8: the `.prproj` lives *inside*
+   `ads/`, so the folder is an ancestor of the project. Store it **absolute**, because a relative
+   `../..` path to an ancestor is fragile), `target: root`, `looseFilesBin: "ads"`,
+   `subfolders: nest`, `label: null`, `imageSequences: false` (today's behaviour, no surprises),
+   `allowedExtensions: null`. Log one line: `Created MyEdit.binsync.json from the old ads/ setup`.
+   `legacyRoot` is passed in by `panel-host.js` from a single constant `LEGACY_ADS_ROOT`, which is
+   the **only** place that path may remain after step 4.
+4. `panel-host.js`: replace `config.watchedRoot` with "the single enabled folder of the open
+   project's sidecar". The binding rule becomes "the open project has a sidecar with one enabled
+   folder". (Multi-folder comes in step 4.)
+5. Add the panel log file: every `log()` line is also appended to
+   `%LOCALAPPDATA%\PremiereBinSync\logs\panel-YYYY-MM-DD.log` (a plain-text line with a timestamp).
+   This is the evidence channel for every Premiere check from here on.
+6. Add **Export index** to the developer row: writes the current project index to
+   `%LOCALAPPDATA%\PremiereBinSync\index-<key>.tsv` (the wire format `host.index()` already
+   parses). Extend `dryrun.js` with `--project <prproj>` (reads the sidecar and memory) and
+   `--index <tsv>` (uses the real project index instead of an empty one). This gives an offline,
+   exact Preview of a real project.
+
+### Tests to write first
+- `watchconfig.test.js`: round-trip; unknown version → read-only; corrupt file → moved aside, never
+  overwritten; relative/absolute resolution from a project dir; overlap rejection (equal, child,
+  parent, and the `C:/ads` vs `C:/ads-old` separator case); duplicate target rejection.
+- `memory.test.js` (from `state.test.js`): two projects keep separate files; loading project A,
+  then B, then A again returns A's files intact; a key collision with a different `projectPath`
+  starts empty; `state.json` is renamed exactly once.
+- Migration: inside `ads/` without sidecar → sidecar created with the exact contents above; with
+  a sidecar → untouched; outside `ads/` → nothing; unsaved project → nothing.
+- `panel-contract.test.js`: the fixture project with a sidecar mirrors as before; a project with no
+  sidecar does nothing, and the log says why.
+
+### Verification
+- [ ] All tests pass.
+- [ ] Offline exactness: in Premiere, open `B2A4_26.prproj` **with the mirror stopped**, use
+      Export index, then run
+      `node extension/engine/dryrun.js --project "<B2A4_26.prproj>" --index "<tsv>"`. Expected:
+      `imports` = the number of media files in `ads/` that are genuinely not in the project (0 if
+      nothing new was added since 01-10-2026), `bins to create: 0`, everything else adopted, and no
+      `move` actions.
+- [ ] In Premiere, `B2A4_26.prproj`: the panel creates `B2A4_26.binsync.json` next to it (check
+      the file contents against task 3). Preview matches the dry run's numbers exactly. Start runs
+      without importing duplicates.
+- [ ] In Premiere: switch to an unrelated project and back three times. The memory file for
+      B2A4_26 keeps its file count each time (read `projects\<key>.json`), and the log never shows
+      a memory reset.
+
+---
+
+## 6. Step 4 — Multi-folder engine
+
+**Goal:** any number of non-overlapping watch folders per project, each mapped by its own settings.
+The hard-coded path disappears.
+
+Tasks:
+1. `mapping.js` `binPathFor(folder, rel)`. The rules, which are the contract and must each be a
+   test:
+
+   | target | subfolders | `a.wav` (loose) | `Hits/b.wav` | `Hits/Big/c.wav` |
+   |---|---|---|---|---|
+   | wrapper `SFX` | nest | `SFX` | `SFX/Hits` | `SFX/Hits/Big` |
+   | wrapper `SFX` | flatten | `SFX` | `SFX` | `SFX` |
+   | wrapper `SFX` | ignore | `SFX` | (not scanned) | (not scanned) |
+   | root, `looseFilesBin: "ads"` | nest | `ads` | `Hits` | `Hits/Big` |
+   | root, `looseFilesBin: null` | nest | *(project root)* | `Hits` | `Hits/Big` |
+   | bin `Footage/Day 1` | nest | `Footage/Day 1` | `Footage/Day 1/Hits` | `Footage/Day 1/Hits/Big` |
+   | bin `Footage/Day 1` | flatten | `Footage/Day 1` | `Footage/Day 1` | `Footage/Day 1` |
+
+   *(project root)* means an empty bin path. Check that `protocol.binFields("")` → `[]`, and make
+   the `import` handler place an item at the root when it has no bin fields (fake-premiere test).
+   Then `binAliases` (D13) is applied last, by longest matching prefix.
+2. `scanner.js`: per folder, with merged rules. `subfolders: ignore` reads only the top level.
+   `ignoreFolders` entries are matched against **every** path segment: a plain string matches a
+   whole folder name case-insensitively, and `/regex/` is a case-insensitive regex tested against
+   the folder name. An invalid regex is rejected at validation time, never at scan time.
+3. `planner.js`: takes `(folder, snapshot, previous, projectIndex, folderMemory, globalConfig,
+   now)`. `mediaPathFor` resolves against the folder's absolute root. `expectedBin` comes from
+   `mapping`. The removal-blocking rule ("root unreadable or looks empty") is **per folder**: one
+   offline drive blocks only its own folder's removals.
+4. The loop runs every enabled folder per cycle, merges the actions (all `ensureBin` first, sorted
+   by depth across folders), and shares one work budget. Folder order is stable (sidecar order),
+   so one big folder cannot starve the others forever: the budget resumes where it stopped (track
+   a per-cycle cursor).
+5. An offline folder (root unreadable) shows `offline` on its row and is skipped. The others carry
+   on. When it is readable again it resumes by itself.
+6. Delete `DEFAULT_WATCHED_ROOT` and `rootBinName` from `config.js`. `LEGACY_ADS_ROOT` in
+   `panel-host.js` (migration only) is the last place that path remains.
+7. `dryrun.js --project` handles several folders and prints per-folder sections.
+
+### Tests to write first
+- `mapping.test.js`: every row of the table above, plus aliases, plus names containing `/`-like
+  characters (bin names arrive as fields, so they stay safe).
+- `scanner.test.js`: subfolder `ignore`; string and regex ignore rules; `untitled folder`; an
+  invalid regex is rejected by `watchconfig`.
+- `planner.test.js`: two folders, the same relative file name in each → two imports into two bins;
+  folder A offline → A's removals blocked, B's still proposed after its grace period; `flatten`
+  with duplicate file names from different subfolders → both imported (Premiere allows duplicate
+  item names), each identified by media path.
+- `loop.test.js`: budget sharing; a 500-file folder A and a 1-file folder B → B's file is imported
+  within the first two cycles.
+- `host-driver.test.js`: an end-to-end mirror of a two-folder fixture through the real `.jsx` in
+  fake Premiere, including a root target with `looseFilesBin: null`.
+
+### Verification
+- [ ] All tests pass.
+- [ ] `Select-String -Path extension\* -Pattern "cupidsgram" -Recurse` → exactly one hit
+      (`LEGACY_ADS_ROOT`).
+- [ ] Dry run on a hand-made fixture on disk, `C:\Temp\binsync-fixture\` (create it: `SFX\Hits\a.wav`,
+      `SFX\b.wav`, `Footage\Day1\c.mp4`, `Footage\Day1\Sub\d.mp4`), with a sidecar for two folders
+      (`SFX` wrapper/nest, `Footage` bin `Shoot`/flatten). Expected bins: `SFX`, `SFX/Hits`,
+      `Shoot`, with 4 imports, matching the mapping table.
+- [ ] In Premiere (throwaway project): the same fixture, Start → the Project panel shows exactly
+      those bins and items. Rename the `Footage` folder on disk (so it goes offline) → the log
+      shows the `Footage` folder offline and `SFX` keeps working (drop a file into `SFX` → it
+      appears). Rename it back → `Footage` resumes with no duplicates.
+
+---
+
+## 7. Step 5 — Spikes for the untested Premiere APIs
+
+**Goal:** turn every unverified API in this plan into a fact or a documented fallback, **before**
+engine code depends on it. Build a dev-only `jsx/spike2.jsx` and dev-only buttons, in the style of
+the original `spike.jsx`: guarded, touching only a `__binsync_spike` bin in a throwaway project.
+
+| # | Question | How to test | Pass condition | Fallback if it fails |
+|---|---|---|---|---|
+| S1 | Does `item.setColorLabel(i)` / `getColorLabel()` work on clips **and bins**? | Set labels 0–15 on a spike clip and a spike bin, read them back, and look in the Project panel. | Read-back equals the value set, and the panel colour changes. | Labels on items only. If items fail too, drop the label feature and tell the user. |
+| S2 | Import Date: `app.project.addPropertyToProjectMetadataSchema(...)` + `item.setProjectMetadata(xmp, [field])` | Add the field, write an ISO date on one item, show it via Metadata Display. | The column appears and sorts correctly. A second session does not create a duplicate field. | Write the date into the item's Description or Log Note column instead. Ask the user before choosing. |
+| S3 | `app.setSDKEventMessage(msg, "info")` | Send one message. | It appears in Window > Events. | Panel-only notifications. |
+| S4 | Numbered stills: `importFiles([firstFrame], true, bin, true)` | A 30-frame folder `frame_001.png…`. | One clip item appears, 30 frames long, and `getMediaPath()` returns the first frame's path (record exactly what it returns). | If `getMediaPath` returns something else, record it, and key sequence identity on that value. |
+| S5 | Growing sequence: after frames 31–60 are added, can the existing item be extended? Try `changeMediaPath(firstFrame, true)`, then `refreshMedia()`. | Check the item's duration before and after, and that a timeline clip using it stays linked. | Duration grows and the timeline link survives. | The D14 question imports a **new** item (`frame_[001-060]`) beside the old one and says so in the question text. It never deletes the old one. |
+| S6 | `fs.watch(dir, {recursive:true})` inside CEP's Node | Watch a temp folder, then create, rename and delete files in nested folders. Also test a network or USB path if available. | Events for nested changes arrive within 1 s. | Polling only, with `safetyScanMs` lowered to 5 s for that folder. |
+| S7 | Drag-drop folder path in CEF | Drop a folder from Explorer onto the panel and read `e.dataTransfer.files[0].path`. | The absolute folder path is returned. | No drag-drop: the Add button only, and the panel text is updated. |
+| S8 | Folder picker | `window.cep.fs.showOpenDialogEx(false, true, "Choose a folder", projectDir)` | Returns the chosen folder path. | `showOpenDialog`, or a text box to paste a path. |
+| S9 | Label on import with `suppressUI` | Import 20 files and label them in one batch. | No dialog, and the batch time is within 1.5× of an unlabelled batch. | Label in a separate, smaller batch after the import. |
+
+### Verification
+- [ ] Each of S1–S9 has a row added to `TOOL\PLAN.md` *Spike findings*, with the Premiere version,
+      the date, the exact return values, and **pass** or **fallback chosen**.
+- [ ] The throwaway project's `__binsync_spike` bin is removed afterwards, and no other item in the
+      project changed (compare an Export index from before and after: identical except for the spike
+      bin).
+- [ ] If any fallback changes a locked decision's user-visible behaviour (S1, S2 or S5), **stop**
+      and report it to the user before step 6.
+
+---
+
+## 8. Step 6 — Panel: folders UI, auto-start, unwatch
+
+**Goal:** everything in 2.4 works, using only APIs that passed (or fallbacks from) step 5.
+
+Tasks:
+1. The folder list, inline editor and validation messages (D3, D6). Writes go to the sidecar.
+2. Add (S8) and drag-drop (S7). "Watch this project's folder" adds the `.prproj`'s folder as a
+   wrapper bin named after the folder, `nest`. It is refused with a clear message if it would
+   overlap an existing watch folder.
+3. Supervisor poll + D15: the memory file has `lastStartedAt > 0` and `autoStart: true` → start by
+   itself. Otherwise run Preview automatically and show "First time for this project: check the
+   Preview, then Start". Pressing Start sets `lastStartedAt`.
+4. Unwatch (D11). Remove → the folder disappears from the sidecar at once (no more scanning), and
+   `pending.unwatch[id]` holds a question: **Keep everything** (forget records) / **Remove N items
+   and M bins**. Remove queues `remove` actions (the in-use guard applies, and refused items are
+   listed with "Remove anyway") and then `removeBin` for **mirror-created** bins only, deepest
+   first, and only if empty.
+5. Unsaved project → folder section disabled, with the reason.
+6. Keep every existing card (Needs you, Runs by itself, Not imported, Gave up, Needs a look).
+
+### Tests to write first (`panel-contract.test.js`, real panel files + DOM stub + fake Premiere)
+- Adding an overlapping folder → rejected, sidecar unchanged.
+- Adding a folder inside the project dir → saved as relative. Adding one outside → absolute.
+- Seen project with autoStart → the loop is running after the supervisor's first tick. Unseen
+  project → a Preview has run and the loop is not running.
+- Unwatch → Keep: the sidecar loses the folder, the memory block is deleted, and the project index
+  is unchanged. Unwatch → Remove: the items are gone, an in-use item is refused and listed, and a
+  hand-made bin inside the target is untouched.
+- Every string from disk is rendered with `textContent` (a folder named `<img onerror=x>` shows as
+  text).
+
+### Verification
+- [ ] All tests pass.
+- [ ] In Premiere (throwaway project): add folders by button and by drag-drop, edit each setting,
+      and confirm the sidecar file reflects each edit (read it after each).
+- [ ] Close and reopen the project → the mirror auto-starts (log: `Mirror started`) with no
+      Preview prompt. Open a brand-new saved project with a sidecar copied in → Preview runs and
+      the mirror does **not** start until Start is pressed.
+- [ ] Unwatch → Remove on a folder with one clip on a timeline → that clip is refused and offered
+      "Remove anyway". The others are removed. Hand-made bins survive.
+
+---
+
+## 9. Step 7 — Labels, Import Date, notifications, image sequences
+
+**Goal:** the Watchtower-style extras (D5, D14, D17), on the APIs proven in step 5.
+
+Tasks:
+1. **Labels:** on import (label the item) and on bin creation (label the bin). A colour change in
+   the sidecar → the planner emits `setLabel` for every tracked item of that folder whose indexed
+   label differs, and runs it **automatically** (D12, harmless). `autoApply.setLabel = true`.
+2. **Import Date:** `ensureImportDateField` once per session, and the `import` verb writes the
+   date (local time, ISO `YYYY-MM-DD HH:MM`). It is never written on adoption or refresh.
+3. **Notifications:** at most one `notify` per cycle that applied something:
+   `Bin Sync: 12 imported into SFX, 3 into Shoot`. None on quiet cycles. Failures are summarized
+   too (`2 failed — see the panel`).
+4. **Image sequences** (`sequences.js`), on folders with `imageSequences: true`:
+   - A run is ≥ `sequenceMinFrames` (3) files in the same folder sharing prefix + extension, with
+     the frame number = the trailing digits (≥ 3 digits, e.g. `cleanup_000`; `sframe_00` is not a
+     sequence).
+   - Gaps in numbering are allowed; Premiere decides what it reads. Record the frame count.
+   - A run is **ready** when no frame has been added, removed or changed for `sequenceQuietMs`.
+     Until then its frames are invisible to the normal import path (no still is imported one by
+     one).
+   - Ready and unknown → `importSequence` of the first frame. Memory records `importedFrames`.
+   - Ready, imported, and `frames > importedFrames` → a **question**: "frame_[001-240] grew from 120
+     to 240 frames: re-import the longer range?" The yes-path is whatever S5 proved.
+   - Frames removed after import → no action (removal of sequences is out of scope); logged once.
+
+### Tests to write first
+- `sequences.test.js`: detection (3+ digits, prefix and extension grouping, two interleaved runs
+  in one folder, mixed padding), the quiet timer, growth, and stills that look numbered but are
+  below the minimum (`shot_001.png` alone stays a still).
+- `planner.test.js`: a colour change → `setLabel` actions, auto-applied; a sequence still growing →
+  no actions for its frames; growth after import → a held question.
+- `host-driver.test.js`: fake Premiere gains `setColorLabel`, the numbered-stills import
+  (behaviour copied exactly from the S4/S5 findings), metadata and `setSDKEventMessage`; the
+  end-to-end run asserts all four.
+
+### Verification
+- [ ] All tests pass.
+- [ ] In Premiere (throwaway project, fixture folder with `label: 4` and `imageSequences: true`):
+      - drop 5 stills → 5 green items in a green bin, each with an Import Date value
+      - Window > Events shows one `Bin Sync: 5 imported…` line
+      - copy a 60-frame sequence in slowly (e.g. 1 frame per 0.5 s with a small script) → nothing
+        is imported until about 10 s after the last frame, then **one** clip of 60 frames
+      - add 30 more frames → a question appears in Needs you, and answering yes gives the
+        S5-defined result
+      - change the folder's label to blue → every item of that folder turns blue within one cycle,
+        with no question.
+
+---
+
+## 10. Step 8 — Watcher + safety scan
+
+**Goal:** changes are noticed within about 1 s, with no full rescan every 3 s (D18).
+
+Tasks:
+1. `watcher.js`: one recursive `fs.watch` per enabled, online folder. Events are debounced
+   (`watchDebounceMs`) into "folder X is dirty". Ignored-folder paths are filtered *before*
+   debouncing, so Premiere's `Adobe Premiere Pro Auto-Save` writes never trigger cycles.
+2. The loop triggers on a dirty folder **or** the `safetyScanMs` timer (60 s), with one cycle at a
+   time (existing rule). A dirty event during a cycle schedules exactly one follow-up cycle.
+3. Settle logic is unchanged: a file seen once by a watcher-triggered scan is "not yet settled",
+   and the follow-up scan after `settleMs` settles it, so the watcher also schedules a re-check
+   `settleMs` later.
+4. Any watcher `error` or `close` → log once, fall back to polling at the S6 fallback rate for that
+   folder, and try to re-arm the watcher on the next safety scan.
+5. Remove the 2/3/5/10 s interval dropdown from the panel, or relabel it "safety scan" with 30 s /
+   60 s / 5 min options.
+
+### Tests to write first
+- `watcher.test.js` (real temp dirs): nested create → one dirty event after debounce; 50 rapid
+  writes → one event; writes inside `Adobe Premiere Pro Auto-Save` → none; watcher error → falls
+  back to polling.
+- `loop.test.js` (fake timers): a dirty event mid-cycle → exactly one follow-up; no events → cycles
+  only every `safetyScanMs`.
+
+### Verification
+- [ ] All tests pass.
+- [ ] In Premiere: drop a file into a watch folder → it appears in the project within ~`settleMs`
+      + 2 s. The log timestamps (file drop → `import … ok`) show it.
+- [ ] Leave Premiere idle for 5 minutes while editing the timeline → the log shows about 5 safety
+      cycles and **no** cycles triggered by Auto-Save.
+
+---
+
+## 11. Step 9 — Re-file question and following bin renames and deletions
+
+**Goal:** D12 and D13.
+
+Tasks:
+1. **Re-file (D12):** when a folder's `revision` > memory `appliedRevision`, compute the tracked
+   items of that folder that are **still in the bin the mirror recorded** (items the user moved are
+   left alone: they are already "moved-in-project") and whose `binPathFor` under the new settings
+   differs. If N > 0 → `pending.refile[id]` = a question "Re-file N items to match the new
+   settings?" Yes → `move` actions (plus `ensureBin`), and then `appliedRevision = revision`.
+   No → `appliedRevision = revision` with no moves, and records keep their old bins. New files follow
+   the new mapping either way.
+2. **Bin rename (D13):** a mirror-created bin path is missing from the index, **and** every tracked
+   item that the memory places in it is now found (by media path) in one single other bin with the
+   same parent → record `binAliases[old] = new`, update the tracked items' `binPath`, and log
+   `Following your rename: SFX → Sound FX`. No question. If the evidence is ambiguous (items split
+   across bins, or no tracked items) it is **not** treated as a rename.
+3. **Bin deleted (D13):** a mirror-created bin path is missing and its tracked items are gone from
+   the project → the folder is paused (`enabled: false` in the sidecar, with
+   `pausedReason: "bin-deleted"`), its row shows **Recreate** / **Stop watching**. Recreate =
+   clear the records of the vanished items and re-enable (it re-imports). Stop watching = the
+   unwatch flow with "Keep everything". This replaces the generic `removed-in-project` conflict
+   flood for that case.
+4. The existing `moved-in-project` conflict for single items stays as it is.
+
+### Tests to write first (`planner.test.js` / `host-driver.test.js`)
+- Revision bump nest → flatten: N items still in their recorded bins → a question with the right
+  N. Items the user moved by hand are excluded. Yes → moves; No → none, and new files go to the
+  flattened bin.
+- Rename `SFX` → `Sound FX` in fake Premiere → an alias is recorded; the next new file imports into
+  `Sound FX`, and no `ensureBin SFX` is emitted.
+- An ambiguous rename (items split across two bins) → no alias, conflicts reported instead.
+- Delete `SFX` in fake Premiere (its items go with it) → the folder is paused, there are no
+  imports, and the question is shown. Recreate → imports resume.
+
+### Verification
+- [ ] All tests pass.
+- [ ] In Premiere (throwaway): rename a mirror bin, then drop a new file → it lands in the renamed
+      bin, and the log shows `Following your rename`.
+- [ ] Delete a mirror bin → the folder row shows paused with Recreate / Stop watching, and nothing
+      is reimported until answered.
+- [ ] Switch a folder from nest to flatten → the question shows the right count. Answer No → old
+      items stay, and a newly dropped file lands in the flattened bin.
+
+---
+
+## 12. Final acceptance (all steps done)
+
+Run in this order and record the results in `TOOL\PLAN.md` *Verification checklist* (tick only
+what was actually watched):
+
+1. [ ] `node --test test/*.test.js` → all pass. Record the count.
+2. [ ] Fresh copy-install on this PC (`install.cmd`, not `-Dev`), restart Premiere, and the panel's
+       self-test passes.
+3. [ ] **B2A4_26 regression:** Preview shows no duplicate imports, `bins to create: 0` (unless new
+       folders exist in `ads/`), and the mirror behaves exactly as before v2.
+4. [ ] **New project, any folder:** a project saved in `D:\` or `C:\Temp\` with two watch folders
+       elsewhere on disk mirrors correctly, proving nothing depends on `ads/`.
+5. [ ] **Friend's PC:** the zip from `make-package.ps1` → install → one watch folder mirrors one
+       dropped file. The user reports the result.
+6. [ ] **Safety still holds:** delete a mirrored file on disk → nothing happens until 5 scans and
+       60 s, then a question appears. Answer No → the item stays and is not asked about again.
+7. [ ] **Offline drive:** unplug or rename a watch folder's drive or folder → no removals are
+       proposed, and the row shows offline.
+8. [ ] `README.md` and `SESSION.md` are rewritten for v2 (how to add folders, what each setting
+       does, the sidecar, the memory files, install on another PC). `TOOL\PLAN.md` links to this
+       plan as the v2 plan of record.
+
+---
+
+## 13. Risks
+
+| Risk | Mitigation |
+|---|---|
+| A spike fails (S1, S2 or S5) and changes the promised behaviour | Step 5 stops and reports before any dependent work. The fallbacks are pre-agreed above. |
+| Several folders plus the watcher make a heavier cycle, and the Premiere UI blocks longer | One shared work budget (existing self-tuning chunk size). The index walk happens once per cycle, not once per folder. |
+| The sidecar is deleted or edited by hand into nonsense | Validation and the corrupt-file handling. The memory survives independently, so re-adding the same folder (new id) re-adopts everything in place. Nothing is lost. |
+| Save As puts the project in a new folder without its sidecar | Accepted and documented (D7): the new project starts with no watch folders. `SESSION.md` tells the user to copy the `.binsync.json` along, renamed to match. |
+| The friend's Premiere is a different version | `manifest.xml` host range `[22,99.9]`. The self-test gates every button. Step 2's friend-PC check is the evidence. |
+| CEP is eventually removed by Adobe | Out of scope. The engine stays pure Node, so a future UXP port replaces only `jsx/` + `host.js` + `panel.js`. |
+| A regex in `ignoreFolders` is catastrophic (ReDoS) | The editor accepts patterns of at most 200 characters. The scan tests names (short strings), not paths. |
