@@ -15,9 +15,9 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | Step | Status | Commit | Notes |
 |---|---|---|---|
 | 1. Bug fixes | **done**, verified in Premiere 2026-11-26 | `9a9d6d0` | Adoption also checked for real: Forget memory → Preview `360 already in the project` → one scan → `0`. |
-| 2. Self-contained + copy install | **done** except two user-run checks | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). Dev junction restored afterwards. Open: (a) restart Premiere once on the `-Dev` junction and confirm the panel opens; (b) friend's PC with `dist\bin-sync-0.2.0.zip` (does not block step 3). |
-| 3. Sidecar, memory, migration | **code done**, Premiere checks open | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Open: the three "In Premiere" checks of step 3, then delete `_binsync-test`. |
-| 4. Multi-folder engine | **next**, after the step 3 Premiere checks | | |
+| 2. Self-contained + copy install | **done** except the friend's PC | `7af5bf1` | Copy install verified in Premiere (self-test 9/9 from the copy). The `-Dev` junction is installed, and Premiere opened the panel through it on 2026-11-26. Open: friend's PC with `dist\bin-sync-0.2.0.zip` (blocks nothing). |
+| 3. Sidecar, memory, migration | **done**, verified in Premiere 2026-11-26 | `929ddea` | 143 tests pass (115 + 28 new; 63 were seen failing first). The panel mirrors exactly one enabled folder with `target: root`, `subfolders: nest` and a `looseFilesBin` (the migrated v1 layout) and says why for anything else. Sidecar created on first open, Preview = dry run exactly. Start on B2A4_26 was skipped by the user's choice (see the step 3 results: 10 moved files would import twice). `_binsync-test` deleted. |
+| 4. Multi-folder engine | **next** | | Carry forward: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). |
 | 5–9 | not started | | |
 
 **State of this PC at hand-over:**
@@ -25,11 +25,12 @@ decision while implementing**: if one turns out to be impossible, stop and repor
   `TODO.md` are the user's unrelated changes: never stage them.
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
   Premiere restart (or panel reload).
-- `%LOCALAPPDATA%\PremiereBinSync\state.json` (v1, 360 files of the throwaway project) is renamed to
-  `state.v1-retired.json` the first time the step-3 panel opens. Memory now lives in
-  `PremiereBinSync\projects\<key>.json`, the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`.
-  The throwaway project `ads\_binsync-test\binsync-test.prproj` is **kept** until the step 3
-  Premiere checks pass; then delete `_binsync-test`.
+- The v1 `state.json` was retired to `%LOCALAPPDATA%\PremiereBinSync\state.v1-retired.json` on
+  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (none written yet: nothing has
+  been applied since), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
+  project `ads\_binsync-test` was deleted after the step 3 checks.
+- `B2A4_26.binsync.json` exists beside `B2A4_26.prproj` (migrated, all of `ads/`). B2A4_26 has
+  not been mirrored since 01-10-2026: Preview shows 104 imports, 10 of them moved files.
 - Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
   open (D20). Start is still manual until step 6.
 - Tests: `node --test test/*.test.js` from `TOOL\` → **143 pass**. If the suite ever hangs, run it with
@@ -479,10 +480,10 @@ file has been written yet, because nothing has been applied.
       `imports` = the number of media files in `ads/` that are genuinely not in the project (0 if
       nothing new was added since 01-10-2026), `bins to create: 0`, everything else adopted, and no
       `move` actions.
-- [~] In Premiere, `B2A4_26.prproj`: the panel creates `B2A4_26.binsync.json` next to it (check
+- [x] (Start skipped, user's choice) In Premiere, `B2A4_26.prproj`: the panel creates `B2A4_26.binsync.json` next to it (check
       the file contents against task 3). Preview matches the dry run's numbers exactly. Start runs
       without importing duplicates.
-- [ ] In Premiere: switch to an unrelated project and back three times. The memory file for
+- [x] (no reset logged; no memory file yet to count) In Premiere: switch to an unrelated project and back three times. The memory file for
       B2A4_26 keeps its file count each time (read `projects\<key>.json`), and the log never shows
       a memory reset.
 
