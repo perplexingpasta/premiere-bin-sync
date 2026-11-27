@@ -21,7 +21,8 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 5. Spikes | **done**, run in Premiere 2026-11-27 | `e2c949b` | 180 tests pass (176 + 4 new, all seen failing first). Dev-only **Run spikes** / **Clean up spikes** buttons (`js/spike2.js`, `jsx/spike2.jsx`). S1-S8 pass; S9 takes its fallback (labels go in their own batch after the import, which is what step 7's `setLabel` actions already do). No locked decision changes. Results, with exact values, in section 14.2. S2's on-screen column is checked in step 7. |
 | 6. Folders UI, auto-start, unwatch | **done**, verified in Premiere 2026-11-27 | `639e8df` | 201 tests pass (180 + 21 new, all seen failing first). In Premiere (`C:\Temp\binsync-bench`, real clips): `footage` added by + Add, `stills` by drag-drop, Watch this project's folder refused as overlapping; label and subfolder edits each landed in the sidecar (the other settings share that write path and are covered by tests only); Start → 8 items in `footage`, `footage/gifts`, `stills`, `stills/couple`. Reopen → "starting by itself", no Preview prompt; a new `bench2` with the sidecar copied → Preview of 8 files, nothing imported. Stop watching `footage` → Remove took 3 clips and `gifts`, kept `dancing.mp4` (on a timeline) with Remove anyway, and kept `footage` because it held a hand-made bin and a sequence; Remove anyway then removed the clip, **and Premiere took it out of the sequence too**. Fixed after the run: adding a folder before Start now runs the Preview again (it had covered only the first folder), and both Remove anyway buttons now say "(also takes it out of sequences)". New: `engine/unwatch.js`, `watchconfig.updateFolder` / `removeFolder` / `corruptAside`, the **Watch folders** card (rows, inline editor, + Add, drag-drop, Watch this project's folder), the supervisor (2 s poll), D15 and the unwatch question under **Needs you**. Choice made here: **Scan now** also counts as your go-ahead for the open project in this session (it applies work, like Start), but only Start records `lastStartedAt`. Carry forward to step 9: changing a folder's target leaves a `removeBin` question for the old mirror bins (the host refuses it while they hold items). |
 | 7. Labels, Import Date, notifications, image sequences | **done**, verified in Premiere 2026-11-27 | `b38edb2` | 231 tests pass (201 + 30 new, all seen failing first). In Premiere (`C:\Tempinsync-bench`, 5 real jpgs, `label: 4`, `imageSequences: true`): 5 items and the `stills` bin at label 4 (read back from Export index), each with an Import Date shown in the Project panel, and one `Bin Sync: 5 imported into stills` line in Window > Events. 60 PNG frames written 1 per 0.5 s → nothing imported while they arrived, then 13 s after the last frame **one** clip `frame_001.png` (60 frames) in `stills/render`. Frames 61-90 added → one question in Needs you; yes → the same clip re-read at 90 frames (memory `importedFrames: 90`, answer forgotten). Label changed to 7 → all 6 items and both bins at 7 in one cycle (8 actions), no question. How it was built, where it differs from the task list: labels are set by `setLabel` on the cycle **after** the import (S9's fallback), never inside the import; only bins the mirror created are labelled; the Import Date field is added inside the import verb, once per project per session, so there is no separate `ensureImportDateField` verb; a sequence is keyed by `folder/prefix#ext` and only stills (png, jpg, jpeg, tif, tiff, psd) form one; Stop watching → Remove does not remove sequences; a sequence whose clip was deleted in the project is left alone. Fixed after the run: a sequence import now counts in the project's `imports` counter. |
-| 8–9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Still open (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
+| 8. Watcher + safety scan | **done**, verified in Premiere 2026-11-27 | (this commit) | 251 tests pass (231 + 20 new, all seen failing first except the re-point test, written after its fix). Each cycle is counted by what started it (`stats.cyclesBy`, shown as `checks N: …` on the numbers line), a change-started cycle logs `Change in <folder> - looking now.`, and the Events line is copied into the log, so the Premiere checks can be read from the log. New: `engine/watcher.js` (recursive `fs.watch`, filtered before a 750 ms debounce, reports at least every 5× debounce during a non-stop write, closes itself and reports once on `error` or an unasked `close`). The loop arms one watcher per readable folder while running (closed on Stop, offline, unbound; re-armed on a new path), runs a cycle at once on a change, or exactly one follow-up if a cycle is running. Where it differs from the task list: the "look again soon" re-check is decided by the cycle itself, not scheduled by the watcher: after `settleMs` while anything is unsettled, budget work is left over, or a sequence waits for quiet; after `watchFallbackPollMs` (5 s) while a watcher is broken (re-armed after one safety interval); otherwise `safetyScanMs` (60 s). The dropdown is now "safety scan 30s / 60s / 5 min". `scanIntervalMs` is gone from `config.js`. |
+| 9 | not started | | Carry forward to the rename work: a file moved on disk whose old item is offline in the project gets imported again (step 3 results). Still open (failures): a file Premiere cannot decode makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (seen 2026-11-26 with filler-byte fixture files that had media extensions; `sniff.js` only catches contents that match another format). The import is then counted as a failure and retried, as designed. |
 
 **State of this PC at hand-over:**
 - Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
@@ -716,11 +717,16 @@ Tasks:
   only every `safetyScanMs`.
 
 ### Verification
-- [ ] All tests pass.
-- [ ] In Premiere: drop a file into a watch folder → it appears in the project within ~`settleMs`
-      + 2 s. The log timestamps (file drop → `import … ok`) show it.
-- [ ] Leave Premiere idle for 5 minutes while editing the timeline → the log shows about 5 safety
-      cycles and **no** cycles triggered by Auto-Save.
+- [x] All tests pass.
+- [x] In Premiere: drop a file into a watch folder → it appears in the project within ~`settleMs`
+      + 2 s. The log timestamps (file drop → `import … ok`) show it. 2026-11-27, `bench.prproj`
+      watching its own folder: `12:40:14 Change in C:/Temp/binsync-bench - looking now.` →
+      `12:40:15 Bin Sync: 1 imported into binsync-bench`.
+- [x] Leave Premiere idle for 5 minutes while editing the timeline → the log shows about 5 safety
+      cycles and **no** cycles triggered by Auto-Save. First run failed: one `Change in` per Auto-Save,
+      caused by Premiere's `<Project><GUID>` save temp files (now ignored, see 14.5). Rerun 2026-11-27
+      12:54-12:57 with Auto-Save at 1 min: Auto-Saves at 12:55:31 and 12:57:31 and a Ctrl+S at
+      12:57:14 → numbers line `checks 4: 1 start · 3 safety`, no `Change in` line.
 
 ---
 
@@ -915,7 +921,10 @@ identical before and after):
 ### 14.5 Sync rules
 
 **Always ignored:** any folder whose name starts with `Adobe `, `*.prproj`, `*.cfa`, `*.pek`,
-`*.prin`, partial and temp files (`*.crdownload`, `*.part`, `*.tmp`, `*.!ut`), dotfiles.
+`*.prin`, partial and temp files (`*.crdownload`, `*.part`, `*.tmp`, `*.!ut`), dotfiles. The
+watcher also drops Premiere's save temp files: every save and Auto-Save of `<Project>.prproj`
+first writes and renames `<Project><GUID>` (no extension) beside it (seen 2026-11-27, 26.5.1; the
+first quiet-project check had a cycle per Auto-Save because of them).
 **Media allowlist** (global default, a folder may replace it): mp4 mov m4v mkv webm avi wav mp3 m4a
 aac aif png jpg jpeg gif webp tif psd ai. Not svg: Premiere cannot import it.
 

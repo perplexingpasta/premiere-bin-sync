@@ -366,6 +366,13 @@
             var bits = [];
             var t = stats.lastTimings || {};
             bits.push("last cycle " + ms(stats.lastCycleMs));
+            var by = stats.cyclesBy;
+            if (by) {
+                var total = 0;
+                var said = [];
+                Object.keys(by).forEach(function (k) { total += by[k]; if (by[k]) { said.push(by[k] + " " + k); } });
+                if (total) { bits.push("checks " + total + ": " + said.join(" · ")); }
+            }
             if (t.scanMs !== undefined) {
                 bits.push("scan " + ms(t.scanMs) + " · index " + ms(t.indexMs) + " · plan " + ms(t.planMs) +
                           (t.applyMs !== undefined ? " · apply " + ms(t.applyMs) : ""));

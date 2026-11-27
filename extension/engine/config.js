@@ -40,11 +40,19 @@ function defaultStateDir() {
 
 function defaults(overrides) {
     var config = {
-        /* How often the panel scans. Cheap: the tree holds hundreds of files, not millions. */
-        scanIntervalMs: 3000,
+        /* Change detection (D18): a recursive watcher per folder starts a cycle within about a second
+           of a change, after watchDebounceMs of quiet. The full safety scan runs every safetyScanMs
+           anyway, so a missed event costs at most that long. A folder whose watcher fails is polled
+           every watchFallbackPollMs (spike S6's fallback) until it can be watched again. */
+        safetyScanMs: 60000,
+        watchDebounceMs: 750,
+        watchFallbackPollMs: 5000,
 
         /* A file must look identical in two consecutive scans (or already be this old on the very
-           first sighting) before the mirror will touch it - so half-written downloads are invisible. */
+           first sighting) before the mirror will touch it - so half-written downloads are invisible.
+           While anything is still settling (or work is left over from the budget, or an image
+           sequence is waiting for quiet) the loop looks again after this long, not after the safety
+           scan. */
         settleMs: 3000,
 
         /* Actions per ExtendScript call. A 280-file import in one call freezes Premiere's UI for

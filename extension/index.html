@@ -107,11 +107,10 @@
     <button id="btnStop" disabled>Stop</button>
     <button id="btnScan" disabled>Scan now</button>
     <button id="btnPreview" disabled>Preview only</button>
-    <select id="interval" title="How often the mirror looks for changes">
-      <option value="2000">every 2s</option>
-      <option value="3000" selected>every 3s</option>
-      <option value="5000">every 5s</option>
-      <option value="10000">every 10s</option>
+    <select id="interval" title="Changes are picked up within about a second. On top of that, a full safety check runs this often.">
+      <option value="30000">safety scan 30s</option>
+      <option value="60000" selected>safety scan 60s</option>
+      <option value="300000">safety scan 5 min</option>
     </select>
   </div>
   <div id="project" class="dim" style="margin-top:6px">project: &mdash;</div>

@@ -24,6 +24,12 @@
  *   6. MEMORY IS WRITTEN IMMEDIATELY, THE PROJECT ONLY WHEN IDLE. The memory file is the mirror's
  *      memory and costs one small write; project.save() is deferred until saveIdleMs after the last
  *      change, so a run of imports produces one save instead of one per batch.
+ *   7. A CHANGE ON DISK STARTS A CYCLE, A TIMER BACKS IT UP (D18). Each readable folder gets a
+ *      watcher (steps.watch); its "dirty" starts a cycle at once, or exactly one follow-up when a
+ *      cycle is already running. Otherwise the loop looks again after settleMs while something is
+ *      still settling, after watchFallbackPollMs while a folder's watcher is broken, and after
+ *      safetyScanMs (60 s) when all is quiet. A broken watcher is said once and re-armed after a
+ *      safety-scan interval.
  */
 "use strict";
 
@@ -164,7 +170,9 @@ function createLoop(options) {
     var budgetActions = budget.budgetActions || 20;
     var budgetMs = budget.budgetMs || 2000;
     var saveIdleMs = budget.saveIdleMs || 120000;
-    var intervalMs = options.intervalMs || config.scanIntervalMs || 3000;
+    var safetyScanMs = options.safetyScanMs || config.safetyScanMs || 60000;
+    var recheckMs = config.settleMs || 3000;
+    var pollMs = config.watchFallbackPollMs || 5000;
 
     var running = false;
     var busy = false;
@@ -179,6 +187,10 @@ function createLoop(options) {
     var lastSaveErrorAt = null;
     var chunkSize = budgetActions;
     var lastTick = null;                /* the cycle in flight, so Stop can wait for it */
+    var cycling = false;                /* a timer-started cycle has not re-armed the timer yet */
+    var followUp = false;               /* a change arrived during a cycle: run one more at once */
+    var soon = false;                   /* the last cycle left something to look at again shortly */
+    var watchers = {};                  /* folder key -> { handle, retry } or { failedAt } */
 
     var stats = {
         ticks: 0,
@@ -194,7 +206,9 @@ function createLoop(options) {
         lastError: null,
         lastWarning: null,
         lastAt: null,
-        intervalMs: intervalMs,
+        safetyScanMs: safetyScanMs,
+        /* What started each cycle: the proof that a quiet project costs one scan a minute. */
+        cyclesBy: { start: 0, change: 0, settle: 0, safety: 0, poll: 0, manual: 0 },
         chunkSize: chunkSize
     };
 
@@ -452,6 +466,7 @@ function createLoop(options) {
             return Promise.resolve({ skipped: true });
         }
         busy = true;
+        soon = false;
         stats.ticks++;
         stats.lastAt = now();
         var cycleStart = now();
@@ -516,6 +531,8 @@ function createLoop(options) {
 
                 stats.lastHeld = parts.held.length;
                 stats.lastApplied = 0;
+                var waiting = (plan.stats.unsettled || 0) > 0 || (plan.stats.sequencesWaiting || 0) > 0;
+                soon = waiting;
 
                 /* remember() runs for EVERY readable folder on EVERY cycle, even one with nothing to
                    apply: it is where the absence bookkeeping lives, and a missing file has to be
@@ -528,6 +545,7 @@ function createLoop(options) {
                 }
 
                 var slice = takeSlice(parts.auto, cycle.entries);
+                soon = waiting || parts.auto.length > slice.length;
                 var applyStart = now();
                 return steps.apply(slice).then(function (results) {
                     var applyMs = now() - applyStart;
@@ -551,6 +569,7 @@ function createLoop(options) {
                     });
 
                     var message = notifyMessage(slice, results || {});
+                    if (message) { log(message, ""); }
                     if (message && steps.notify) {
                         /* A line in the Events panel is a courtesy: it can never fail the cycle. */
                         try {
@@ -601,30 +620,126 @@ function createLoop(options) {
                 /* busy clears before the status is published, or every listener is told about a loop
                    that looks permanently busy - which is what the first version of this did. */
                 busy = false;
+                syncWatchers();
                 if (result.error) { return publish({ error: result.error }); }
                 return publish({ outcome: { applied: (result.outcome && result.outcome.applied) || 0 } });
             });
     }
 
-    function arm(delay) {
+    /* ---------- when to look again (rule 7) ---------- */
+
+    function anyWatcherFailed() {
+        return Object.keys(watchers).some(function (key) { return watchers[key].failedAt !== undefined; });
+    }
+
+    function nextDelay() {
+        if (followUp) { followUp = false; return { ms: 0, reason: "change" }; }
+        var next = { ms: safetyScanMs, reason: "safety" };
+        if (soon && recheckMs < next.ms) { next = { ms: recheckMs, reason: "settle" }; }
+        if (anyWatcherFailed() && pollMs < next.ms) { next = { ms: pollMs, reason: "poll" }; }
+        return next;
+    }
+
+    function arm(delay, reason) {
         if (!running) { return; }
+        if (timer) { clearTimer(timer); }
         timer = setTimer(function () {
+            timer = null;
+            cycling = true;
+            stats.cyclesBy[reason] = (stats.cyclesBy[reason] || 0) + 1;
             lastTick = tick();
-            lastTick.then(function () { arm(intervalMs); });
+            lastTick.then(function () {
+                cycling = false;
+                var next = nextDelay();
+                arm(next.ms, next.reason);
+            });
         }, delay);
+    }
+
+    /* A watcher's "dirty": now, or once more straight after the cycle that is running. */
+    function requestCycle(folder) {
+        if (!running) { return; }
+        if (busy || cycling) { followUp = true; return; }
+        log("Change in " + labelOf(folder) + " - looking now.", "");
+        arm(0, "change");
+    }
+
+    function closeWatcher(key) {
+        var entry = watchers[key];
+        delete watchers[key];
+        if (entry && entry.handle) {
+            try { entry.handle.close(); } catch (e) { /* already gone */ }
+        }
+    }
+
+    function watcherFailed(key, folder, error) {
+        var entry = watchers[key];
+        if (entry && entry.handle) {
+            try { entry.handle.close(); } catch (e) { /* already gone */ }
+        }
+        watchers[key] = { failedAt: now() };
+        if (!(entry && entry.retry)) {
+            log("Watch folder " + labelOf(folder) + ": change notifications stopped (" +
+                (error && error.message ? error.message : String(error)) + ") - checking it every " +
+                Math.round(pollMs / 1000) + "s instead.", "warn");
+        }
+        if (running && !busy && !cycling) { arm(pollMs, "poll"); }
+    }
+
+    function armWatcher(key, folder) {
+        var previous = watchers[key];
+        var entry = { handle: null, label: labelOf(folder), retry: !!(previous && previous.failedAt !== undefined) };
+        watchers[key] = entry;
+        try {
+            entry.handle = steps.watch(folder, {
+                onDirty: function () { requestCycle(folder); },
+                onError: function (error) { if (watchers[key] === entry) { watcherFailed(key, folder, error); } }
+            });
+        } catch (error) {
+            watcherFailed(key, folder, error);
+            return;
+        }
+        if (entry.retry) {
+            entry.retry = false;
+            log("Watch folder " + labelOf(folder) + ": change notifications are back.", "good");
+        }
+    }
+
+    /* One watcher per readable folder while the mirror runs; none for anything else. */
+    function syncWatchers() {
+        if (!steps.watch) { return; }
+        var wanted = {};
+        if (running && bound) {
+            (currentFolders || []).forEach(function (folder) {
+                var key = keyOf(folder);
+                if (folderStates[key] !== "offline") { wanted[key] = folder; }
+            });
+        }
+        Object.keys(watchers).forEach(function (key) { if (!wanted[key]) { closeWatcher(key); } });
+        Object.keys(wanted).forEach(function (key) {
+            var entry = watchers[key];
+            /* Same folder id, new place (re-pointed): watch the new place. */
+            if (entry && entry.handle && entry.label !== labelOf(wanted[key])) { closeWatcher(key); entry = null; }
+            if (entry && entry.handle) { return; }
+            if (entry && now() - entry.failedAt < safetyScanMs) { return; }
+            armWatcher(key, wanted[key]);
+        });
     }
 
     function start() {
         if (running) { return; }
         running = true;
-        log("Mirror started (every " + Math.round(intervalMs / 1000) + "s).", "good");
-        arm(0);
+        log("Mirror started: it reacts to changes in the watch folders, with a full check every " +
+            Math.round(safetyScanMs / 1000) + "s.", "good");
+        arm(0, "start");
     }
 
     function stop() {
         if (!running) { return; }
         running = false;
+        followUp = false;
         if (timer) { clearTimer(timer); timer = null; }
+        syncWatchers();
         log("Mirror stopped.", "");
         /* A tick may still be in flight, and it can still mark the project dirty: let it settle. */
         (lastTick || Promise.resolve()).then(safeFlush, safeFlush);
@@ -632,26 +747,22 @@ function createLoop(options) {
     }
 
     /* One manual cycle, whether or not the timer is running. Used by "Scan now" and by tests. */
-    function once() { lastTick = tick(); return lastTick; }
+    function once() { stats.cyclesBy.manual++; lastTick = tick(); return lastTick; }
 
-    function setIntervalMs(ms) {
-        var next = Math.max(1000, ms || intervalMs);
-        if (next === intervalMs) { return intervalMs; }
-        intervalMs = next;
-        stats.intervalMs = intervalMs;
-        if (running && timer) {
-            clearTimer(timer);
-            timer = null;
-            arm(intervalMs);
-        }
-        return intervalMs;
+    function setSafetyScanMs(ms) {
+        var next = Math.max(1000, ms || safetyScanMs);
+        if (next === safetyScanMs) { return safetyScanMs; }
+        safetyScanMs = next;
+        stats.safetyScanMs = safetyScanMs;
+        if (running && timer && !cycling) { var next = nextDelay(); arm(next.ms, next.reason); }
+        return safetyScanMs;
     }
 
     return {
         start: start,
         stop: stop,
         tick: once,
-        setIntervalMs: setIntervalMs,
+        setSafetyScanMs: setSafetyScanMs,
         isRunning: function () { return running; },
         stats: stats,
         getPlan: function () { return lastPlan; },

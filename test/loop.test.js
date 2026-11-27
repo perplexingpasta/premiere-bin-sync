@@ -70,7 +70,7 @@ function harness(options) {
 
     var loop = loopModule.createLoop({
         config: config,
-        intervalMs: opts.intervalMs || 3000,
+        safetyScanMs: opts.safetyScanMs || 3000,
         now: function () { return clock.now(); },
         log: function (line, kind) { logs.push({ line: line, kind: kind }); },
         setTimer: function (fn, ms) { calls.timer = { fn: fn, ms: ms }; return calls.timer; },
@@ -85,7 +85,7 @@ function harness(options) {
                 return Promise.resolve({
                     root: "C:\\ads", scannedAt: clock.now(),
                     files: { "a.mp4": { size: 1, mtimeMs: 1 } },
-                    skipped: { folders: 0, files: 0 }, errors: []
+                    skipped: { folders: 0, files: 0 }, errors: opts.scanErrors ? opts.scanErrors() : []
                 });
             },
             index: function () {
@@ -106,6 +106,7 @@ function harness(options) {
                 actions.forEach(function (a, i) {
                     results[i] = { status: opts.applyStatus || "ok", payload: "payload", verb: a.type };
                 });
+                if (opts.applyGate) { return opts.applyGate().then(function () { return results; }); }
                 return Promise.resolve(results);
             },
             remember: function (plan, actions, results, snapshot) {
@@ -121,7 +122,8 @@ function harness(options) {
                 if (saveProjectFails) { return Promise.reject(new Error("premiere said no")); }
                 if (saveProjectGate) { return saveProjectGate; }        /* held open by the test */
                 return Promise.resolve();
-            }
+            },
+            watch: opts.watch
         }
     });
 
@@ -439,16 +441,16 @@ test("a plan warning is logged when it appears, not on every tick", async functi
     assert.equal(h.logLines(/Hold on/).length, 1);
 });
 
-test("changing the interval re-arms the timer", function () {
-    var h = harness({ intervalMs: 3000 });
+test("changing the safety-scan interval re-arms the timer", function () {
+    var h = harness({ safetyScanMs: 60000 });
 
     h.loop.start();
     assert.equal(h.calls.timer.ms, 0, "start() takes one cycle immediately");
-    assert.equal(h.loop.stats.intervalMs, 3000);
+    assert.equal(h.loop.stats.safetyScanMs, 60000);
 
-    h.loop.setIntervalMs(10000);
-    assert.equal(h.calls.timer.ms, 10000);
-    assert.equal(h.loop.stats.intervalMs, 10000);
+    h.loop.setSafetyScanMs(300000);
+    assert.equal(h.calls.timer.ms, 300000);
+    assert.equal(h.loop.stats.safetyScanMs, 300000);
 
     h.loop.stop();
     assert.equal(h.calls.timer, null, "stop() clears the pending timer");
@@ -637,4 +639,194 @@ test("the loop sends one Events line per cycle that applied imports, and none on
     await h.loop.tick();
     await h.loop.tick();
     assert.deepEqual(h.calls.notify, ["Bin Sync: 2 imported into SFX"]);
+});
+
+/* ---------- step 8: the watcher triggers cycles, the safety scan backs it up ---------- */
+
+function flush() {
+    var p = Promise.resolve();
+    for (var i = 0; i < 10; i++) { p = p.then(function () { return new Promise(function (r) { setImmediate(r); }); }); }
+    return p;
+}
+
+/* Run the armed timer, as if its time had come, and let the cycle finish. */
+async function fire(h) {
+    var timer = h.calls.timer;
+    assert.ok(timer, "a timer is armed");
+    h.calls.timer = null;
+    timer.fn();
+    await flush();
+    return timer.ms;
+}
+
+function fakeWatcher(options) {
+    var opts = options || {};
+    var made = [];
+    var calls = 0;
+    return {
+        made: made,
+        watch: function (folder, handlers) {
+            calls++;
+            if (opts.throwFirst && calls === 1) { throw new Error("EPERM: cannot watch"); }
+            var w = { folder: folder, handlers: handlers, closed: false, close: function () { w.closed = true; } };
+            made.push(w);
+            return w;
+        }
+    };
+}
+
+test("with no changes on disk, the loop looks again only every safetyScanMs", async function () {
+    var fw = fakeWatcher();
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch });
+    h.loop.start();
+    assert.equal(await fire(h), 0);
+    assert.equal(h.calls.timer.ms, 60000);
+    await fire(h);
+    assert.equal(h.calls.timer.ms, 60000);
+    assert.equal(h.calls.scan, 2);
+    assert.equal(fw.made.length, 1, "one watcher for the folder, armed once");
+    assert.equal(h.loop.getStatus().stats.safetyScanMs, 60000);
+});
+
+test("a change while the loop is idle runs a cycle at once", async function () {
+    var fw = fakeWatcher();
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch });
+    h.loop.start();
+    await fire(h);
+    fw.made[0].handlers.onDirty();
+    assert.equal(h.calls.timer.ms, 0, "the 60 s wait is replaced by an immediate cycle");
+    await fire(h);
+    assert.equal(h.calls.scan, 2);
+    assert.equal(h.calls.timer.ms, 60000, "then back to the safety scan");
+});
+
+test("changes during a cycle schedule exactly one follow-up cycle", async function () {
+    var fw = fakeWatcher();
+    var release = null;
+    var gated = false;
+    var h = harness({
+        safetyScanMs: 60000, watch: fw.watch,
+        plans: [planOf([]), planOf([action("import")])],
+        applyGate: function () {
+            if (!gated) { return Promise.resolve(); }
+            return new Promise(function (resolve) { release = resolve; });
+        }
+    });
+    h.loop.start();
+    await fire(h);                                   /* quiet cycle: arms the watcher */
+    gated = true;
+    fw.made[0].handlers.onDirty();
+    await fire(h);                                   /* the cycle is now stuck inside apply */
+    assert.ok(release, "the import is in flight");
+    fw.made[0].handlers.onDirty();
+    fw.made[0].handlers.onDirty();
+    fw.made[0].handlers.onDirty();
+    assert.equal(h.calls.timer, null, "nothing is armed while a cycle runs");
+    gated = false;
+    release();
+    await flush();
+    assert.equal(h.calls.timer.ms, 0, "one follow-up, at once");
+    await fire(h);
+    assert.equal(h.calls.timer.ms, 60000, "and only one");
+    assert.equal(h.calls.scan, 3);
+});
+
+test("a file still settling, work left over, or a waiting image sequence is looked at again after settleMs", async function () {
+    var cases = [
+        planOf([], { unsettled: 1 }),
+        planOf(someImports(30)),
+        planOf([], { sequencesWaiting: 1 })
+    ];
+    for (var i = 0; i < cases.length; i++) {
+        var h = harness({ safetyScanMs: 60000, budgetActions: 20, plans: [cases[i]] });
+        h.loop.start();
+        await fire(h);
+        assert.equal(h.calls.timer.ms, h.config.settleMs, "case " + i);
+        await fire(h);
+        assert.equal(h.calls.timer.ms, 60000, "case " + i + ": settled, so back to the safety scan");
+    }
+});
+
+test("a watcher error is said once, the folder is polled every few seconds, and the watcher is re-armed on the next safety scan", async function () {
+    var fw = fakeWatcher();
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch });
+    h.loop.start();
+    await fire(h);
+    fw.made[0].handlers.onError(new Error("EPERM"));
+    assert.equal(h.logLines(/change notifications stopped/).length, 1);
+    assert.equal(h.calls.timer.ms, h.config.watchFallbackPollMs);
+    await fire(h);
+    assert.equal(h.calls.timer.ms, h.config.watchFallbackPollMs, "still polling");
+    assert.equal(fw.made.length, 1, "not re-armed before a safety-scan interval has passed");
+    h.clock.advance(60000);
+    await fire(h);
+    assert.equal(fw.made.length, 2, "re-armed");
+    assert.equal(h.calls.timer.ms, 60000, "and back to the safety scan");
+    assert.equal(h.logLines(/change notifications stopped/).length, 1, "the error was said once");
+    assert.equal(h.logLines(/change notifications are back/).length, 1);
+});
+
+test("a folder that cannot be watched at all is polled instead", async function () {
+    var fw = fakeWatcher({ throwFirst: true });
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch });
+    h.loop.start();
+    await fire(h);
+    assert.equal(h.logLines(/change notifications stopped/).length, 1);
+    assert.equal(h.calls.timer.ms, h.config.watchFallbackPollMs);
+});
+
+test("Stop, a paused mirror and an offline folder each close the watcher; a change after Stop does nothing", async function () {
+    var fw = fakeWatcher();
+    var offline = false;
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch,
+                      scanErrors: function () { return offline ? ["watched root unreadable: ENOENT"] : []; } });
+    h.loop.start();
+    await fire(h);
+    offline = true;
+    await fire(h);
+    assert.equal(fw.made[0].closed, true, "offline: closed");
+    offline = false;
+    await fire(h);
+    assert.equal(fw.made.length, 2, "back: watched again");
+    h.setBinding({ ok: false, reason: "another project" });
+    await fire(h);
+    assert.equal(fw.made[1].closed, true, "not bound: closed");
+    h.setBinding({ ok: true, projectPath: "C:\ads\p.prproj" });
+    await fire(h);
+    assert.equal(fw.made.length, 3);
+    h.loop.stop();
+    assert.equal(fw.made[2].closed, true, "stopped: closed");
+    fw.made[2].handlers.onDirty();
+    assert.equal(h.calls.timer, null, "a late event after Stop arms nothing");
+});
+
+test("a folder re-pointed to a new place gets a watcher on the new place", async function () {
+    var fw = fakeWatcher();
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch,
+                      binding: { ok: true, projectPath: "C:\p.prproj", folders: [{ id: "A", label: "C:/old" }] } });
+    h.loop.start();
+    await fire(h);
+    assert.equal(fw.made[0].folder.label, "C:/old");
+    h.setBinding({ ok: true, projectPath: "C:\p.prproj", folders: [{ id: "A", label: "D:/new" }] });
+    await fire(h);
+    assert.equal(fw.made[0].closed, true);
+    assert.equal(fw.made[1].folder.label, "D:/new");
+    h.loop.stop();
+});
+
+test("every cycle is counted by what started it, and a change says so in the log", async function () {
+    var fw = fakeWatcher();
+    var h = harness({ safetyScanMs: 60000, watch: fw.watch,
+                      plans: [planOf([]), planOf([], { unsettled: 1 }), planOf([action("import", { binPath: "SFX" })])] });
+    h.loop.start();
+    await fire(h);                                  /* start */
+    fw.made[0].handlers.onDirty();
+    await fire(h);                                  /* change: a file still settling */
+    await fire(h);                                  /* settle: imports it */
+    await fire(h);                                  /* safety */
+    await h.loop.tick();                            /* manual (Scan now) */
+    assert.deepEqual(h.loop.stats.cyclesBy, { start: 1, change: 1, settle: 1, safety: 1, poll: 0, manual: 1 });
+    assert.equal(h.logLines(/^Change in .* - looking now\.$/).length, 1);
+    assert.equal(h.logLines(/^Bin Sync: 1 imported into SFX$/).length, 1, "the Events line is in the log too");
+    h.loop.stop();
 });

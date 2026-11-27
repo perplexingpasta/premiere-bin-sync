@@ -139,7 +139,6 @@ function boot(options) {
         __binsyncConfig: {
             legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
             stateDir: stateDir,
-            scanIntervalMs: 200,
             settleMs: 0,
             /* The grace window has its own tests in planner.test.js; here it is shortened so the
                panel's question-and-answer wiring can be exercised without waiting a minute. */

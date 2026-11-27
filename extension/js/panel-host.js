@@ -70,7 +70,7 @@
     var lastReasonLogged = null;
     var notesLogged = {};
     var previewPlan = null;
-    var intervalMs = 3000;
+    var safetyScanMs = 60000;
 
     /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
     var folderView = { enabled: false, list: [], note: "" };
@@ -96,6 +96,7 @@
             memory: nodeRequire(path.join(engineDir, "memory.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
+            watcher: nodeRequire(path.join(engineDir, "watcher.js")),
             config: nodeRequire(path.join(engineDir, "config.js")),
             paths: nodeRequire(path.join(engineDir, "paths.js"))
         };
@@ -424,6 +425,19 @@
         });
     }
 
+    /* D18: a recursive watcher on the folder, with the same ignore rules as its scan. */
+    function watchFolder(folder, handlers) {
+        var ctx = contextFor(folder.id);
+        if (!ctx) { throw new Error("no watch folder " + folder.id + " in this project any more"); }
+        return modules.watcher.createWatcher({
+            root: ctx.resolved.root,
+            debounceMs: config.watchDebounceMs,
+            isIgnored: modules.watcher.ignoreFilter(ctx.config, ctx.resolved.rules.ignoreFolders),
+            onDirty: handlers.onDirty,
+            onError: handlers.onError
+        });
+    }
+
     function planFolder(input, previous) {
         var ctx = contextFor(input.folder.id);
         return modules.planner.plan({
@@ -462,7 +476,7 @@
         if (loop) { return loop; }
         loop = modules.loop.createLoop({
             config: config,
-            intervalMs: intervalMs,
+            safetyScanMs: safetyScanMs,
             log: log,
             onStatus: function () {
                 /* A live cycle supersedes a read-only preview: otherwise the panel would keep showing
@@ -473,6 +487,7 @@
             steps: {
                 checkBinding: loopBinding,
                 scan: scanFolder,
+                watch: watchFolder,
                 index: function () { return host.index(); },
                 plan: function (input) { return planFolder(input, input.previous); },
                 apply: function (actions) { return host.apply(actions, config.batchSize); },
@@ -864,7 +879,7 @@
         if (bridge.setLogDir) { bridge.setLogDir(path.join(config.stateDir, "logs")); }
 
         var intervalEl = document.getElementById("interval");
-        intervalMs = intervalEl ? (parseInt(intervalEl.value, 10) || config.scanIntervalMs) : config.scanIntervalMs;
+        safetyScanMs = intervalEl ? (parseInt(intervalEl.value, 10) || config.safetyScanMs) : config.safetyScanMs;
 
         ui = window.__binsyncUi.createUi({
             onStart: function () {
@@ -879,9 +894,10 @@
             },
             onPreview: previewOnly,
             onInterval: function (ms) {
-                intervalMs = ms;
-                if (loop) { loop.setIntervalMs(ms); }
-                log("Looking for changes every " + Math.round(ms / 1000) + "s.", "");
+                safetyScanMs = ms;
+                if (loop) { loop.setSafetyScanMs(ms); }
+                log("Full safety check every " + (ms >= 60000 ? Math.round(ms / 60000) + " min" : Math.round(ms / 1000) + "s") +
+                    " (changes are still picked up within about a second).", "");
             },
             onApproval: answer,
             onRetry: retry,
