@@ -251,8 +251,8 @@ function allButtons(app) {
     while (top.parentNode) { top = top.parentNode; }
     var out = [];
     (function walk(node) {
-        if (node.tagName === "button") { out.push(node); }
-        (node.children || []).forEach(walk);
+        if (node.tagName === "BUTTON") { out.push(node); }
+        panel.kidsOf(node).forEach(walk);
     })(top);
     return out;
 }
@@ -281,7 +281,7 @@ test("after a check with no changes, the panel's buttons are the same ones as be
         var row = null;
         (function walk(node) {
             if (node.folderId === "f-sfx001") { row = node; }
-            (node.children || []).forEach(walk);
+            panel.kidsOf(node).forEach(walk);
         })(app.byId.folders);
         row.onclick();
         var typed = fieldNamed(app.byId.folders, "targetBin");

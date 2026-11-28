@@ -9,40 +9,19 @@
 var test = require("node:test");
 var assert = require("node:assert/strict");
 var fs = require("fs");
-var os = require("os");
 var path = require("path");
 
 var panel = require("./helpers/panel");
-var folders = require("./helpers/folders");
-var watchconfig = require("../extension/engine/watchconfig");
+var bootFootage = panel.bootFootage;
 var waitFor = panel.waitFor, textOf = panel.textOf, findButton = panel.findButton, isShown = panel.isShown;
 var statusOf = panel.statusOf, readState = panel.readState;
 
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-/* A project outside the fixture tree whose sidecar watches <root>/Footage as a wrapper bin. */
-function bootFootage(files) {
-    var lone = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-needs-"));
-    var app = panel.boot({
-        files: files,
-        projectPath: path.join(lone, "Edit.prproj"),
-        legacyRoot: path.join(lone, "not-ads"),
-        sidecar: function (root) {
-            var doc = watchconfig.emptyDoc();
-            doc.folders.push(folders.entry(path.join(root, "Footage"),
-                { target: { kind: "wrapper", binName: "Footage" }, looseFilesBin: null }, "f-foot01"));
-            return doc;
-        }
-    });
-    var stop = app.stop;
-    app.stop = function () { stop(); try { fs.rmSync(lone, { recursive: true, force: true }); } catch (e) { /* temp */ } };
-    return app;
-}
-
 function buttonsIn(node, out) {
     var list = out || [];
     if (String(node.tagName).toLowerCase() === "button") { list.push(node); }
-    (node.children || []).forEach(function (child) { buttonsIn(child, list); });
+    panel.kidsOf(node).forEach(function (child) { buttonsIn(child, list); });
     return list;
 }
 

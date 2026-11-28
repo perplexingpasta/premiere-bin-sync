@@ -428,8 +428,10 @@
 
         function buttonsOf(node, out) {
             var list = out || [];
-            if (node.tagName === "button") { list.push(node); }
-            (node.children || []).forEach(function (child) { buttonsOf(child, list); });
+            /* A browser's tagName is upper case, and `children` has no forEach. */
+            if (String(node.tagName).toLowerCase() === "button") { list.push(node); }
+            var children = node.children || [];
+            for (var i = 0; i < children.length; i++) { buttonsOf(children[i], list); }
             return list;
         }
 
@@ -464,11 +466,16 @@
                     /* "Change settings first" (screens.md section 4) opens that folder's settings. */
                     if (answer.decision === "settings") { openFolder(entry.folderId); return; }
                     answered = true;
-                    buttonsOf(box).forEach(function (b) { b.disabled = true; });
-                    handlers.onAnswer(entry, answer);
+                    var buttons = buttonsOf(box);
+                    var was = buttons.map(function (b) { return b.disabled; });
+                    buttons.forEach(function (b) { b.disabled = true; });
+                    /* false: the question is still open (a refused rename, Show in Explorer, Copy
+                       details), so the card can be answered again. */
+                    if (handlers.onAnswer(entry, answer) === false) {
+                        answered = false;
+                        buttons.forEach(function (b, i) { b.disabled = was[i]; });
+                    }
                 });
-                /* Its action arrives in plan phase 4 (user, 2026-11-28: shown, switched off). */
-                if (answer.off) { node.disabled = true; }
                 acts.appendChild(node);
             });
             box.appendChild(acts);

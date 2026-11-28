@@ -475,12 +475,12 @@ test("a file moved on disk whose old item is offline: asked as Moved, and yes re
 function findAll(node, predicate, out) {
     var list = out || [];
     if (predicate(node)) { list.push(node); }
-    (node.children || []).forEach(function (child) { findAll(child, predicate, list); });
+    panel.kidsOf(node).forEach(function (child) { findAll(child, predicate, list); });
     return list;
 }
 
 function buttonIn(node, pattern) {
-    var found = findAll(node, function (n) { return n.tagName === "button" && pattern.test(n.textContent); });
+    var found = findAll(node, function (n) { return n.tagName === "BUTTON" && pattern.test(n.textContent); });
     return found[0] || null;
 }
 

@@ -58,7 +58,7 @@ function parseBody(html, node) {
         var name = match[2].toLowerCase();
         if (match[1]) {
             for (var i = stack.length - 1; i > 0; i--) {
-                if (stack[i].tagName === name) { stack.length = i; break; }
+                if (String(stack[i].tagName).toLowerCase() === name) { stack.length = i; break; }
             }
             continue;
         }
@@ -80,24 +80,42 @@ function parseBody(html, node) {
     return byId;
 }
 
+/* As in a browser, `children` is an HTMLCollection: indexed, with a length, and no forEach or map
+   (a panel script that calls them breaks in Premiere: phase 4's Premiere check, 2026-11-28). */
+function collection(list) {
+    var out = { length: list.length, item: function (i) { return list[i] || null; } };
+    list.forEach(function (child, i) { out[i] = child; });
+    return out;
+}
+
+/* A node's children as a plain array, for test code. */
+function kidsOf(node) {
+    var children = (node && node.children) || [];
+    var out = [];
+    for (var i = 0; i < children.length; i++) { out.push(children[i]); }
+    return out;
+}
+
 function makeDom(extensionDir) {
     function node(tag) {
         var attributes = {};
         var own = "";
+        var kids = [];
         var element = {
-            tagName: tag, className: "", hidden: false, disabled: false, value: "",
-            children: [], firstChild: null, parentNode: null, onclick: null, onchange: null, style: {},
+            /* Upper case, as a browser reports an HTML element's tag. */
+            tagName: tag.charAt(0) === "#" ? tag : tag.toUpperCase(), className: "", hidden: false, disabled: false, value: "",
+            firstChild: null, parentNode: null, onclick: null, onchange: null, style: {},
             scrollTop: 0, scrollHeight: 0,
             appendChild: function (child) {
-                element.children.push(child);
-                element.firstChild = element.children[0] || null;
+                kids.push(child);
+                element.firstChild = kids[0] || null;
                 child.parentNode = element;
                 return child;
             },
             removeChild: function (child) {
-                var at = element.children.indexOf(child);
-                if (at >= 0) { element.children.splice(at, 1); }
-                element.firstChild = element.children[0] || null;
+                var at = kids.indexOf(child);
+                if (at >= 0) { kids.splice(at, 1); }
+                element.firstChild = kids[0] || null;
                 child.parentNode = null;
                 return child;
             },
@@ -107,19 +125,23 @@ function makeDom(extensionDir) {
             },
             /* What the panel actually reads back: the text of everything inside. */
             text: function () {
-                if (!element.children.length) { return own; }
-                return element.children.map(function (child) {
+                if (!kids.length) { return own; }
+                return kids.map(function (child) {
                     return child.text ? child.text() : child.textContent;
                 }).join(" ") + " " + own;
             }
         };
         /* As in a browser: reading gives all the text inside; writing replaces everything inside. */
+        Object.defineProperty(element, "children", {
+            enumerable: true, configurable: true,
+            get: function () { return collection(kids); }
+        });
         Object.defineProperty(element, "textContent", {
             enumerable: true, configurable: true,
-            get: function () { return element.children.length ? element.text() : own; },
+            get: function () { return kids.length ? element.text() : own; },
             set: function (value) {
-                element.children.forEach(function (child) { child.parentNode = null; });
-                element.children.length = 0;
+                kids.forEach(function (child) { child.parentNode = null; });
+                kids.length = 0;
                 element.firstChild = null;
                 own = value === undefined || value === null ? "" : String(value);
             }
@@ -173,20 +195,21 @@ function makeCep(context, extensionDir) {
 
 function boot(options) {
     var opts = options || {};
-    var root = fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
+    /* `root`, `stateDir` and `context` are given by reopen(): the same disk, memory and project. */
+    var root = opts.root || fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
     var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
     /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
        a project anywhere at the temp tree. */
     if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
     /* Anything else on disk before the panel opens (a memory file, a second folder). */
-    var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
+    var stateDir = opts.stateDir || fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
     if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
     /* Items already in the project before the panel opens, given by their path under the root:
        the adoption cases. */
     var items = (opts.items || []).map(function (spec) {
         return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
     });
-    var context = fake.create({ projectPath: projectPath, items: items });
+    var context = opts.context || fake.create({ projectPath: projectPath, items: items });
     /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
        plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
     var extensionDir = opts.extensionDir || EXTENSION;
@@ -263,6 +286,7 @@ function boot(options) {
     windowStub.dispatch("DOMContentLoaded");      /* the event Premiere fires when the panel opens */
 
     return {
+        options: opts,
         root: root, context: context, dom: dom, window: windowStub, timers: timers,
         byId: dom.byId,
         stateDir: stateDir,
@@ -282,6 +306,35 @@ function boot(options) {
             try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
         }
     };
+}
+
+/*
+ * The panel closed and opened again on the same project: the same disk, memory folder and Premiere
+ * project, and a new panel. The old one is paused first (a running mirror keeps node alive and
+ * would go on checking); that pause is taken out of the memory again, so the new panel runs.
+ * Stopping the new panel cleans up after both.
+ */
+async function reopen(app) {
+    if (textOf(app.byId.btnPause) === "Pause") { app.byId.btnPause.onclick(); }
+    await waitFor("the old panel to pause", function () {
+        var m = readMemory(app);
+        return m && m.pausedAt > 0;
+    });
+    var opts = {};
+    Object.keys(app.options).forEach(function (k) { opts[k] = app.options[k]; });
+    opts.root = app.root;
+    opts.stateDir = app.stateDir;
+    opts.context = app.context;
+    delete opts.sidecar;
+    opts.before = function (env) {
+        var loaded = memory.load(env.stateDir, env.projectPath).memory;
+        loaded.pausedAt = 0;
+        memory.save(env.stateDir, loaded);
+    };
+    var again = boot(opts);
+    var stop = again.stop;
+    again.stop = function () { stop(); app.stop(); };
+    return again;
 }
 
 /* The memory of one project as it is on disk (not as the panel holds it). */
@@ -399,8 +452,34 @@ function bootRunning(extra) {
     return app;
 }
 
+/* A project outside ads/ whose sidecar watches <root>/Footage as a wrapper bin "Footage". Moved here
+   from panel-needsyou.test.js (phase 4) so the answer tests can use it too. */
+function bootFootage(files, extra) {
+    var folders = require("./folders");
+    var lone = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-needs-"));
+    var opts = {
+        files: files,
+        projectPath: path.join(lone, "Edit.prproj"),
+        legacyRoot: path.join(lone, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "Footage"),
+                { target: { kind: "wrapper", binName: "Footage" }, looseFilesBin: null }, "f-foot01"));
+            return doc;
+        }
+    };
+    Object.keys(extra || {}).forEach(function (k) { opts[k] = extra[k]; });
+    var app = boot(opts);
+    var stop = app.stop;
+    app.stop = function () { stop(); try { fs.rmSync(lone, { recursive: true, force: true }); } catch (e) { /* temp */ } };
+    return app;
+}
+
 module.exports = {
     bootRunning: bootRunning,
+    bootFootage: bootFootage,
+    kidsOf: kidsOf,
+    reopen: reopen,
     EXTENSION: EXTENSION,
     FILES: FILES,
     makeDom: makeDom,

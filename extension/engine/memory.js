@@ -35,6 +35,10 @@
  *   deletedBins       { "<bin path>": [rel] }: mirror bins you deleted in the project together with
  *                     their items, and the records that went with them. While this is not empty the
  *                     folder is paused and asks Recreate / Stop watching (D13).
+ *   ignored           { rel: "size:mtime" }: mismatched files you said Ignore to. A file that changed
+ *                     is asked about again (the rule ADR 0004 uses for answers).
+ *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project and said
+ *                     Leave it out to. The same rule: a file that changed is asked about again.
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *
@@ -70,6 +74,8 @@ function emptyFolder() {
         approvals: {},
         sequences: {},
         deletedBins: {},
+        ignored: {},
+        leftOut: {},
         appliedRevision: 1
     };
 }

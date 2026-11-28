@@ -412,7 +412,8 @@ function plan(input) {
                 unreadable: entry.unreadable === true,
                 detected: entry.format || "something else",
                 expects: entry.expects || null,
-                suggestExtension: entry.suggestExtension || null
+                suggestExtension: entry.suggestExtension || null,
+                fingerprint: sizeTimeKey(entry.size, entry.mtimeMs)     /* what Ignore is remembered against */
             });
             return;
         }
@@ -458,6 +459,7 @@ function plan(input) {
                     rel: rel,
                     mediaPath: mediaPath,
                     lastKnownNodeId: tracked.nodeId || null,
+                    fingerprint: sizeTimeKey(entry.size, entry.mtimeMs),    /* what Leave it out is remembered against */
                     detail: "the file is on disk but no project item points at it any more"
                 });
                 stats.conflicts++;

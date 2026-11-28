@@ -69,6 +69,7 @@
     var safetyScanMs = 60000;
     var lastChangeAt = 0;           /* when a check last changed the project, in this session */
     var pausingAt = 0;              /* Pause pressed, its save of the project not done yet */
+    var renameRefused = {};         /* folder id -> { rel: why Rename it for me refused }, this session */
 
     /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
     var folderView = { enabled: false, list: [], note: "" };
@@ -93,6 +94,7 @@
             loop: nodeRequire(path.join(engineDir, "loop.js")),
             memory: nodeRequire(path.join(engineDir, "memory.js")),
             needsyou: nodeRequire(path.join(engineDir, "needsyou.js")),
+            fixname: nodeRequire(path.join(engineDir, "fixname.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
@@ -196,6 +198,7 @@
                 unwatch: unwatchQuestions(),
                 folders: folders.list,
                 memory: memory,
+                renameRefused: renameRefused,
                 lastError: running && status.error ? status.error : null
             })
         });
@@ -417,11 +420,14 @@
         });
     }
 
-    /* The system edge (plan section 2): open a file with its usual program. Tests hand the panel a
-       fake child_process, so nothing opens for real. */
-    function openExternal(file) {
+    /* The system edge (plan section 2): "open" a file with its usual program, or "select" it in an
+       Explorer window. Tests hand the panel a fake child_process, so nothing opens for real. */
+    function openExternal(kind, file) {
+        var args = kind === "select" ? ["/select,\"" + file + "\""] : [file];
         try {
-            nodeRequire("child_process").spawn("explorer.exe", [file], { detached: true, stdio: "ignore" }).unref();
+            /* Verbatim: Node would escape the quotes of /select,"…", and Explorer would not find the file. */
+            nodeRequire("child_process").spawn("explorer.exe", args,
+                { detached: true, stdio: "ignore", windowsVerbatimArguments: kind === "select" }).unref();
         } catch (e) {
             log("Could not open " + file + ": " + e.message, "warn");
         }
@@ -517,6 +523,13 @@
             saveMemory(applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
                        applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" : "absence bookkeeping");
         }
+        /* L10: an item you moved to another bin stays there. Not a question: one Activity line, once
+           per session (the user, 2026-11-28). */
+        (plan.conflicts || []).forEach(function (c) {
+            if (c.kind !== "moved-in-project") { return; }
+            logNoteOnce("You moved " + path.basename(c.rel) + " to bin \"" + String(c.currentBin || "").split("/").join(" ▸ ") +
+                        "\". It stays there.", "");
+        });
         if (plan.deletedBins && plan.deletedBins.length) { pauseForDeletedBins(folder.id, ctx, plan.deletedBins); }
         return { changed: applied.actions, failed: applied.failed };
     }
@@ -663,11 +676,137 @@
         active.tick().then(renderNow, renderNow);
     }
 
+    /* L9, ADR 0006: the panel's one write into a watch folder. Each file is renamed to the extension
+       its contents show; the next check imports it under its new name. A refusal is shown on the
+       card, and false tells the card nothing was done, so its buttons work again. */
+    function renameForMe(entries) {
+        var renamed = 0;
+        entries.forEach(function (entry) {
+            var ctx = contextFor(entry.folderId);
+            if (!ctx) { return; }
+            var refused = renameRefused[entry.folderId] = renameRefused[entry.folderId] || {};
+            var from = path.join(ctx.resolved.root, entry.rel);
+            var result = modules.fixname.renameToMatch(from, entry.suggestExtension, ctx.resolved.root);
+            if (!result.ok) {
+                refused[entry.rel] = result.reason;
+                log("Did not rename " + entry.rel + ": " + result.reason, "warn");
+                return;
+            }
+            delete refused[entry.rel];
+            log("Renamed " + path.basename(from) + " to " + path.basename(result.newPath), "good");
+            renamed++;
+        });
+        if (!renamed) { renderNow(); return false; }
+        createTheLoop().tick().then(renderNow, renderNow);
+    }
+
+    /* The system edge (plan section 2): Windows' clip.exe reads UTF-16 with a byte order mark, so
+       any file name survives the copy. */
+    function copyText(text) {
+        try {
+            var child = nodeRequire("child_process").spawn("clip.exe", [], { stdio: ["pipe", "ignore", "ignore"] });
+            child.on("error", function (e) { log("Could not copy the details: " + e.message, "warn"); });
+            /* Required, not the global: a CEP panel's window does not always have Node's Buffer. */
+            var Bytes = nodeRequire("buffer").Buffer;
+            child.stdin.end(Bytes.concat([Bytes.from([0xff, 0xfe]), Bytes.from(text, "utf16le")]));
+            return true;
+        } catch (e) {
+            log("Could not copy the details: " + e.message, "warn");
+            return false;
+        }
+    }
+
+    function versions() {
+        var ours = "?";
+        try {
+            var manifest = fs.readFileSync(path.join(extDir, "CSXS", "manifest.xml"), "utf8");
+            ours = (/ExtensionBundleVersion="([^"]+)"/.exec(manifest) || [])[1] || "?";
+        } catch (e) { /* left as "?" */ }
+        var premiere = "?";
+        try {
+            var shown = cep.getHostEnvironment().appVersion;
+            try {
+                var parsed = JSON.parse(shown);
+                if (parsed && parsed.major !== undefined) { shown = parsed.major + "." + parsed.minor; }
+            } catch (e) { /* a plain string */ }
+            premiere = shown || "?";
+        } catch (e) { /* left as "?" */ }
+        return "Bin Sync " + ours + ", Premiere " + premiere;
+    }
+
+    /* For a bug report (the user, 2026-11-28): the versions, then each file and its error. It answers
+       nothing, so the card's buttons stay usable (false). */
+    function copyDetails(entries) {
+        var lines = [versions()];
+        entries.forEach(function (entry) {
+            var ctx = entry.rel ? contextFor(entry.folderId) : null;
+            if (ctx) { lines.push("File: " + path.join(ctx.resolved.root, entry.rel)); }
+            var error = String(entry.lastError || "").replace(/\.?\s*$/, ".");
+            lines.push("Error: " + error + (entry.attempts ? " Tried " + entry.attempts + " times." : ""));
+        });
+        if (copyText(lines.join("\r\n"))) { log("Copied the details", ""); }
+        return false;
+    }
+
+    /* L9: a mismatched file you said Ignore to is not asked about again until it changes (its size
+       and time are what is remembered, the rule ADR 0004 uses for answers). */
+    function ignore(entries) {
+        entries.forEach(function (entry) {
+            var ctx = contextFor(entry.folderId);
+            if (!ctx) { return; }
+            ctx.block.ignored[entry.rel] = entry.fingerprint;
+            log("Ignoring " + entry.rel + " until it changes", "");
+        });
+        saveMemory("Ignore");
+        renderNow();
+    }
+
+    /* L10: an item you removed in Premiere, its file still on disk. Forgetting the record of it makes
+       it an untracked file again, and the next check imports it the usual way. */
+    function importAgain(entries) {
+        entries.forEach(function (entry) {
+            var ctx = contextFor(entry.folderId);
+            if (!ctx) { return; }
+            delete ctx.block.files[entry.rel];
+            delete ctx.block.absent[entry.rel];
+            delete ctx.block.leftOut[entry.rel];
+            log("Importing " + entry.rel + " again", "");
+        });
+        saveMemory("Import it again");
+        createTheLoop().tick().then(renderNow, renderNow);
+    }
+
+    /* L10: the item stays out of the project. Remembered against the file as it is now, so a file
+       that changes is asked about again. */
+    function leaveOut(entries) {
+        entries.forEach(function (entry) {
+            var ctx = contextFor(entry.folderId);
+            if (!ctx) { return; }
+            ctx.block.leftOut[entry.rel] = entry.fingerprint;
+            log("Leaving " + entry.rel + " out of the project", "");
+        });
+        saveMemory("Leave it out");
+        renderNow();
+    }
+
+    /* Shows the file; it answers nothing, so the card's buttons stay usable (false). */
+    function showInExplorer(entry) {
+        var ctx = entry ? contextFor(entry.folderId) : null;
+        if (ctx) { openExternal("select", path.join(ctx.resolved.root, entry.rel)); }
+        return false;
+    }
+
     /* A card's answer (engine/needsyou.js names them), sent down the path that already does it. */
     function answerCard(entry, choice) {
         switch (choice.decision) {
         case "approve": case "deny": case "force": return answer(entry.actions, choice.decision);
         case "retry": return retry(entry.actions);
+        case "renameForMe": return renameForMe(entry.actions);
+        case "ignore": return ignore(entry.actions);
+        case "importAgain": return importAgain(entry.actions);
+        case "leaveOut": return leaveOut(entry.actions);
+        case "showInExplorer": return showInExplorer(entry.actions[0]);
+        case "copyDetails": return copyDetails(entry.actions);
         case "scan": return scanNow();
         case "keep": return answerUnwatch(entry.folderId, "keep");
         case "remove": return answerUnwatch(entry.folderId, "remove");
@@ -1043,7 +1182,7 @@
             onResume: resume,
             onScanNow: scanNow,
             onPreview: previewOnly,
-            onOpenLog: function () { openExternal(bridge.logFile()); },
+            onOpenLog: function () { openExternal("open", bridge.logFile()); },
             onAnswer: answerCard,
             onAddFolder: pickFolder,
             onWatchProjectFolder: watchProjectFolder,

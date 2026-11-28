@@ -137,9 +137,9 @@ test("the ⋯ menu offers Scan now, Preview changes, Activity and Open log file,
         more.onclick();
         assert.ok(panel.isShown(menu), "open");
         assert.equal(more.getAttribute("aria-expanded"), "true");
-        var labels = (menu.children || []).map(function (b) { return textOf(b); });
+        var labels = panel.kidsOf(menu).map(function (b) { return textOf(b); });
         assert.deepEqual(labels, ["Scan now", "Preview changes", "Activity", "Open log file"]);
-        (menu.children || []).forEach(function (b) { assert.equal(b.getAttribute("role"), "menuitem"); });
+        panel.kidsOf(menu).forEach(function (b) { assert.equal(b.getAttribute("role"), "menuitem"); });
 
         app.window.dispatch("keydown", { key: "Escape" });
         assert.equal(panel.isShown(menu), false, "Escape closes it");

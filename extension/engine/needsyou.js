@@ -4,7 +4,7 @@
  *
  *   build({ plan, unwatch, folders, memory, lastError }) -> entries
  *   entry = { key, kind, folderId, title, detail, items: [entry...], answers: [answer...], actions }
- *   answer = { label, decision, primary?, quiet?, off? }
+ *   answer = { label, decision, primary?, quiet?, rel? }
  *
  * The words live here, not in ui.js, so they are tested without the DOM. They come from
  * docs/design/screens.md section 5, and from the user's answers of 2026-11-28 where it has none.
@@ -14,6 +14,8 @@
  * Pure: no I/O, no DOM.
  */
 "use strict";
+
+var config = require("./config");
 
 function baseName(rel) {
     var parts = String(rel || "").split("/");
@@ -146,22 +148,30 @@ var GROUPS = {
         title: function (n, where) { return n + " image sequences grew in " + where; },
         answers: function (n) { return yesNo(n === 2 ? "Update both" : "Update all " + n, "Leave them"); }
     },
-    /* Rename all N for me comes with Rename it for me (plan phase 4). */
     mismatched: {
         title: function (n, where) { return n + " files in " + where + " have the wrong extension"; },
-        answers: function () { return []; }
+        /* Only when every one of them has a known fix (screens.md section 5). */
+        answers: function (n, list) {
+            var all = list.every(function (e) { return e.answers.some(function (a) { return a.decision === "renameForMe"; }); });
+            return all ? [{ label: "Rename all " + n + " for me", decision: "renameForMe", primary: true }] : [];
+        },
+        /* The user, 2026-11-28: each file's line says why it was not renamed. */
+        note: function (list) {
+            var refused = list.filter(function (e) { return e.note; }).length;
+            return refused ? "Couldn't rename " + refused + " of them. Review each… says why." : "";
+        }
     },
     removedInProject: {
         title: function (n, where) { return "You removed " + n + " files of " + where + " from the project"; },
         answers: function () {
-            return [{ label: "Import them again", decision: "importAgain", off: true },
-                    { label: "Leave them out", decision: "leaveOut", off: true }];
+            return [{ label: "Import them again", decision: "importAgain" },
+                    { label: "Leave them out", decision: "leaveOut" }];
         }
     },
     gaveUp: {
         title: function (n, where) { return "Couldn't import " + n + " files from " + where; },
         answers: function () {
-            return [{ label: "Try again", decision: "retry", primary: true }, { label: "Copy details", decision: "copyDetails", off: true }];
+            return [{ label: "Try again", decision: "retry", primary: true }, { label: "Copy details", decision: "copyDetails" }];
         }
     }
 };
@@ -172,16 +182,19 @@ function group(kind, folderId, list, folders) {
     var spec = GROUPS[kind];
     var actions = [];
     list.forEach(function (e) { actions = actions.concat(e.actions || []); });
-    return {
+    var card = {
         key: kind + ":" + folderId,
         kind: kind,
         folderId: folderId,
         title: spec.title(list.length, folderName(folders, folderId)),
         detail: spec.detail || "",
         items: list.map(spec.item ? spec.item : function (e) { return e; }),
-        answers: spec.answers(list.length).concat([REVIEW]),
+        answers: spec.answers(list.length, list).concat([REVIEW]),
         actions: actions
     };
+    var note = spec.note ? spec.note(list) : "";
+    if (note) { card.note = note; }
+    return card;
 }
 
 function grouped(cards, folders) {
@@ -214,8 +227,8 @@ function gaveUp(entry) {
         title: "Couldn't import " + baseName(entry.rel),
         detail: quoted(entry.lastError) + "Tried " + entry.attempts + " times, now waiting for you.",
         items: [],
-        answers: [{ label: "Try again", decision: "retry", primary: true }, { label: "Copy details", decision: "copyDetails", off: true },
-                  { label: "Show in Explorer", decision: "showInExplorer", quiet: true, off: true }],
+        answers: [{ label: "Try again", decision: "retry", primary: true }, { label: "Copy details", decision: "copyDetails" },
+                  { label: "Show in Explorer", decision: "showInExplorer", quiet: true }],
         actions: [entry]
     };
 }
@@ -228,18 +241,24 @@ var KINDS = {
     avi: "an AVI video", pdf: "a PDF", svg: "an SVG picture", postscript: "a PostScript file"
 };
 
-function mismatched(entry) {
+function mismatched(entry, refused) {
     var name = baseName(entry.rel);
     var kind = entry.unreadable ? null : KINDS[entry.detected];
-    var off = [{ label: "Show in Explorer", decision: "showInExplorer", off: true },
-               { label: "Ignore", decision: "ignore", quiet: true, off: true }];
+    var answers = [{ label: "Show in Explorer", decision: "showInExplorer" },
+                   { label: "Ignore", decision: "ignore", quiet: true }];
+    /* Only a rename fixname.js will do (ADR 0006): to an extension Bin Sync adds. */
+    if (kind && config.MEDIA_EXTENSIONS.indexOf(entry.suggestExtension) !== -1) {
+        answers.unshift({ label: "Rename it for me", decision: "renameForMe", primary: true });
+    }
     var card = { key: "mismatched:" + entry.folderId + ":" + entry.rel, kind: "mismatched", folderId: entry.folderId,
-                 items: [], answers: off, actions: [entry] };
+                 items: [], answers: answers, actions: [entry] };
     if (!kind) {
         card.title = name + " isn't a file Premiere can open";
         card.detail = "Its contents don't match its name, and Bin Sync can't tell what it really is.";
         return card;
     }
+    var why = refused && refused[entry.folderId] ? refused[entry.folderId][entry.rel] : null;
+    if (why) { card.note = "Couldn't rename it: " + why + ". Nothing was changed."; }
     card.title = name + " is really " + kind;
     card.detail = "Premiere can't open it under this name." + (entry.suggestExtension
         ? " Renaming it to " + name.replace(/\.[^.]+$/, "") + entry.suggestExtension + " fixes it, then it's added by itself."
@@ -256,8 +275,8 @@ function removedInProject(entry, folders) {
         title: "You removed " + baseName(entry.rel) + " from the project",
         detail: "The file is still in " + folderName(folders, entry.folderId) + ". Bin Sync won't add it back unless you say so.",
         items: [],
-        answers: [{ label: "Import it again", decision: "importAgain", off: true },
-                  { label: "Leave it out", decision: "leaveOut", off: true }],
+        answers: [{ label: "Import it again", decision: "importAgain" },
+                  { label: "Leave it out", decision: "leaveOut" }],
         actions: [entry]
     };
 }
@@ -294,6 +313,13 @@ function binDeletedCard(row, memory) {
                        { label: "Stop watching…", decision: "stopWatching" }] };
 }
 
+/* Ignore or Leave it out was said to this file as it is now (same path, same size + time). */
+function answeredBefore(memory, entry, list) {
+    var block = memory && memory.folders ? memory.folders[entry.folderId] : null;
+    var said = block && block[list] ? block[list][entry.rel] : undefined;
+    return said !== undefined && said === entry.fingerprint;
+}
+
 function build(input) {
     var plan = input.plan || {};
     var cards = [];
@@ -301,9 +327,9 @@ function build(input) {
         var reason = String(input.lastError).replace(/\.?\s*$/, ".");
         cards.push({ key: "error", kind: "error", folderId: null, title: "Something went wrong while checking",
                      detail: reason.charAt(0).toUpperCase() + reason.slice(1) + " Bin Sync tries again on the next check.",
-                     items: [], actions: [],
+                     items: [], actions: [{ lastError: String(input.lastError) }],
                      answers: [{ label: "Try again", decision: "scan", primary: true },
-                               { label: "Copy details", decision: "copyDetails", off: true }] });
+                               { label: "Copy details", decision: "copyDetails" }] });
     }
     (input.unwatch || []).forEach(function (q) { cards.push(unwatchCard(q)); });
     (input.folders || []).forEach(function (row) { if (row.binDeleted) { cards.push(binDeletedCard(row, input.memory)); } });
@@ -311,9 +337,13 @@ function build(input) {
         var entry = single(action, input.folders);
         if (entry) { cards.push(entry); }
     });
-    (plan.mismatched || []).forEach(function (entry) { cards.push(mismatched(entry)); });
+    (plan.mismatched || []).forEach(function (entry) {
+        if (answeredBefore(input.memory, entry, "ignored")) { return; }
+        cards.push(mismatched(entry, input.renameRefused));
+    });
     (plan.conflicts || []).forEach(function (entry) {
-        if (entry.kind === "removed-in-project") { cards.push(removedInProject(entry, input.folders)); }
+        if (entry.kind !== "removed-in-project" || answeredBefore(input.memory, entry, "leftOut")) { return; }
+        cards.push(removedInProject(entry, input.folders));
     });
     (plan.flagged || []).forEach(function (entry) { cards.push(gaveUp(entry)); });
     return grouped(cards, input.folders);
