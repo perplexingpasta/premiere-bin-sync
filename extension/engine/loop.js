@@ -462,6 +462,11 @@ function createLoop(options) {
         return total;
     }
 
+    /* An image sequence is one clip, so it counts as one file being added. */
+    function countImports(actions) {
+        return actions.filter(function (a) { return a.type === "import" || a.type === "importSequence"; }).length;
+    }
+
     function folderStatus() {
         return (currentFolders || []).map(function (folder) {
             return { id: folder.id, label: labelOf(folder), state: folderStates[keyOf(folder)] || "watching" };
@@ -554,6 +559,11 @@ function createLoop(options) {
 
                 var slice = takeSlice(parts.auto, cycle.entries);
                 soon = waiting || parts.auto.length > slice.length;
+                /* The panel says "Adding N files…" from this: every import still to run, published
+                   once before the chunk goes in, and what is left over afterwards. */
+                var toAdd = countImports(parts.auto);
+                var leftToAdd = toAdd - countImports(slice);
+                if (toAdd > 0) { publish({ adding: toAdd }); }
                 var applyStart = now();
                 return steps.apply(slice).then(function (results) {
                     var applyMs = now() - applyStart;
@@ -605,7 +615,8 @@ function createLoop(options) {
                     }
                     stats.chunkSize = chunkSize;
 
-                    return { cycle: cycle, parts: parts, applied: slice.length, counts: counts, applyMs: applyMs };
+                    return { cycle: cycle, parts: parts, applied: slice.length, counts: counts, applyMs: applyMs,
+                             adding: leftToAdd };
                 });
             })
             .then(function (outcome) {
@@ -630,7 +641,8 @@ function createLoop(options) {
                 busy = false;
                 syncWatchers();
                 if (result.error) { return publish({ error: result.error }); }
-                return publish({ outcome: { applied: (result.outcome && result.outcome.applied) || 0 } });
+                return publish({ outcome: { applied: (result.outcome && result.outcome.applied) || 0 },
+                                 adding: (result.outcome && result.outcome.adding) || 0 });
             });
     }
 

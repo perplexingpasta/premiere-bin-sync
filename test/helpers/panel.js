@@ -18,21 +18,74 @@ var watchconfig = require("../../extension/engine/watchconfig");
 var EXTENSION = path.join(__dirname, "..", "..", "extension");
 var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
 
-/* Every id the panel files reach for, from index.html. */
-var IDS = [
-    "log", "pill", "project", "numbers", "approvals", "needsCount", "preview", "autoSummary",
-    "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
-    "conflictsCard", "conflicts", "conflictsCount",
-    "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
-    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean",
-    "foldersCard", "folders", "folderNote", "btnAddFolder", "btnWatchProjectFolder", "dropHint"
-];
+var VOID_TAGS = { meta: true, br: true, input: true, img: true, link: true, hr: true };
+var ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&rarr;": "→",
+                 "&mdash;": "—", "&middot;": "·", "&hellip;": "…", "&rsaquo;": "›", "&nbsp;": " " };
 
-function makeDom() {
+function decode(text) {
+    return text.replace(/&[a-z#0-9]+;/g, function (e) { return ENTITIES[e] !== undefined ? ENTITIES[e] : e; });
+}
+
+/*
+ * index.html's <body> as a tree of stub nodes: each element with its tag, its attributes, `hidden`
+ * and `disabled`, and its text. So a test sees the labels and the nesting the user sees. Script and
+ * style contents are skipped. Text is kept as text children, as in a browser, so clearing an element
+ * (or setting its textContent) takes the markup's text away too.
+ */
+function parseBody(html, node) {
+    var body = html.replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, "");
+    var start = body.indexOf("<body");
+    var end = body.lastIndexOf("</body>");
+    body = body.slice(body.indexOf(">", start) + 1, end);
+
+    var root = node("body");
+    var stack = [root];
+    var byId = {};
+    var tag = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s=>\/]+(?:\s*=\s*"[^"]*")?)*)\s*\/?>/g;
+    var last = 0;
+    var match;
+    function addText(text) {
+        var clean = decode(text.replace(/\s+/g, " "));
+        if (!clean.trim()) { return; }
+        var text = node("#text");
+        text.textContent = clean.trim();
+        stack[stack.length - 1].appendChild(text);
+    }
+    while ((match = tag.exec(body)) !== null) {
+        addText(body.slice(last, match.index));
+        last = tag.lastIndex;
+        var name = match[2].toLowerCase();
+        if (match[1]) {
+            for (var i = stack.length - 1; i > 0; i--) {
+                if (stack[i].tagName === name) { stack.length = i; break; }
+            }
+            continue;
+        }
+        var element = node(name);
+        var attr = /([^\s=]+)(?:\s*=\s*"([^"]*)")?/g;
+        var a;
+        while ((a = attr.exec(match[3])) !== null) {
+            var value = a[2] === undefined ? "" : decode(a[2]);
+            element.setAttribute(a[1], value);
+            if (a[1] === "hidden") { element.hidden = true; }
+            else if (a[1] === "disabled") { element.disabled = true; }
+            else if (a[1] === "id") { element.id = value; byId[value] = element; }
+            else if (a[1] === "class") { element.className = value; }
+            else if (a[1] === "value") { element.value = value; }
+        }
+        stack[stack.length - 1].appendChild(element);
+        if (!VOID_TAGS[name]) { stack.push(element); }
+    }
+    return byId;
+}
+
+function makeDom(extensionDir) {
     function node(tag) {
         var attributes = {};
+        var own = "";
         var element = {
-            tagName: tag, className: "", textContent: "", hidden: false, disabled: false, value: "",
+            tagName: tag, className: "", hidden: false, disabled: false, value: "",
             children: [], firstChild: null, parentNode: null, onclick: null, onchange: null, style: {},
             scrollTop: 0, scrollHeight: 0,
             appendChild: function (child) {
@@ -54,18 +107,29 @@ function makeDom() {
             },
             /* What the panel actually reads back: the text of everything inside. */
             text: function () {
-                if (!element.children.length) { return element.textContent; }
+                if (!element.children.length) { return own; }
                 return element.children.map(function (child) {
                     return child.text ? child.text() : child.textContent;
-                }).join(" ") + " " + element.textContent;
+                }).join(" ") + " " + own;
             }
         };
+        /* As in a browser: reading gives all the text inside; writing replaces everything inside. */
+        Object.defineProperty(element, "textContent", {
+            enumerable: true, configurable: true,
+            get: function () { return element.children.length ? element.text() : own; },
+            set: function (value) {
+                element.children.forEach(function (child) { child.parentNode = null; });
+                element.children.length = 0;
+                element.firstChild = null;
+                own = value === undefined || value === null ? "" : String(value);
+            }
+        });
         return element;
     }
 
-    var byId = {};
-    IDS.forEach(function (id) { byId[id] = node("div"); });
-    byId.interval.value = "3000";
+    var byId = parseBody(fs.readFileSync(path.join(extensionDir || EXTENSION, "index.html"), "utf8"), node);
+    /* A 3 s safety check keeps the tests quick. */
+    if (byId.interval) { byId.interval.value = "3000"; }
 
     return {
         byId: byId,
@@ -127,7 +191,7 @@ function boot(options) {
     /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
        plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
     var extensionDir = opts.extensionDir || EXTENSION;
-    var dom = makeDom();
+    var dom = makeDom(extensionDir);
     /* The folder picker (spike S8's shape): the test says which folder the user "chooses". */
     var picker = { next: null, calls: 0 };
     var timers = [];
@@ -229,10 +293,9 @@ async function waitFor(description, condition, timeoutMs) {
     throw new Error("timed out waiting for: " + description);
 }
 
-/* What the top of the panel says right now. The one place a test reads it, so the redesign changes
-   only this when the pill becomes a status sentence (plan phase 1). */
+/* What the top of the panel says right now: its one status sentence. */
 function statusOf(env) {
-    return env.byId.pill.textContent;
+    return textOf(env.byId.statusLine);
 }
 
 /* Wait until what the top of the panel says matches `predicate(text)`. */

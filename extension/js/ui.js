@@ -35,12 +35,6 @@
         if (kind !== undefined) { node.className = kind; }
     }
 
-    /* "1.9s" / "340ms" - a tick's worth of milliseconds is easier to read than four numbers. */
-    function ms(value) {
-        if (value === undefined || value === null) { return "—"; }
-        return value < 1000 ? Math.round(value) + "ms" : (value / 1000).toFixed(1) + "s";
-    }
-
     var REQUIRES = {
         remove: {
             what: function (action) { return "File gone from disk: " + action.rel; },
@@ -111,9 +105,6 @@
 
     function createUi(handlers) {
         var els = {
-            pill: document.getElementById("pill"),
-            project: document.getElementById("project"),
-            numbers: document.getElementById("numbers"),
             approvals: document.getElementById("approvals"),
             needsCount: document.getElementById("needsCount"),
             preview: document.getElementById("preview"),
@@ -136,7 +127,13 @@
             folders: document.getElementById("folders"),
             folderNote: document.getElementById("folderNote"),
             addFolder: document.getElementById("btnAddFolder"),
-            watchProject: document.getElementById("btnWatchProjectFolder")
+            watchProject: document.getElementById("btnWatchProjectFolder"),
+            chooseFolder: document.getElementById("btnChooseFolder"),
+            statusDot: document.getElementById("statusDot"),
+            statusLine: document.getElementById("statusLine"),
+            statusDetail: document.getElementById("statusDetail"),
+            notSetUp: document.getElementById("notSetUp"),
+            foldersCard: document.getElementById("foldersCard")
         };
 
         var openFolderId = null;            /* the folder whose editor is open */
@@ -155,6 +152,13 @@
         }
         if (els.addFolder) { els.addFolder.onclick = function () { handlers.onAddFolder(); }; }
         if (els.watchProject) { els.watchProject.onclick = function () { handlers.onWatchProjectFolder(); }; }
+        if (els.chooseFolder) { els.chooseFolder.onclick = function () { handlers.onAddFolder(); }; }
+        /* Until the Activity view exists (plan phase 6), Activity › shows and hides the log. */
+        var footerActivity = document.getElementById("btnFooterActivity");
+        var logCard = document.getElementById("logCard");
+        if (footerActivity && logCard) {
+            footerActivity.onclick = function () { logCard.hidden = !logCard.hidden; };
+        }
 
         /* ---------- watch folders ---------- */
 
@@ -368,69 +372,107 @@
             });
         }
 
-        function renderPill(view) {
-            var status = view.status || {};
-            var text = "stopped";
-            var kind = "";
-            if (status.running && status.busy) { text = "working"; kind = "busy"; }
-            else if (status.running) { text = "watching"; kind = "running"; }
-            else if (status.bound === false) { text = "paused"; kind = "paused"; }
-            if (status.lastError) { text = "error"; kind = "bad"; }
-            els.pill.textContent = text;
-            els.pill.className = "pill" + (kind ? " " + kind : "");
-        }
-
-        function renderProject(view) {
-            var status = view.status || {};
+        /*
+         * The one sentence at the top. Exactly one state wins, and the order of these checks is the
+         * spec (plan phase 1): not set up, unsaved, paused, working, needs you, error, offline, up to
+         * date. Wording from docs/design/screens.md.
+         */
+        function statusFor(view) {
             var binding = view.binding || {};
-            var parts = [];
-            parts.push(binding.project ? "project: " + binding.project : "project: —");
-            if (binding.ok) { parts.push(binding.folderLabel ? "watching " + binding.folderLabel : "watching"); }
-            else if (binding.reason) { parts.push(binding.reason); }
-            /* A folder the loop could not read is said here as long as it stays that way. */
-            var offline = (status.folders || []).filter(function (f) { return f.state === "offline"; });
-            if (binding.ok && offline.length) {
-                parts.push("offline: " + offline.map(function (f) { return f.label; }).join(", "));
+            var folders = view.folders || {};
+            var saved = !!binding.projectPath;
+            if (!view.ready) { return { dot: "", line: "Starting…", detail: "" }; }
+            if (binding.projectPath === "") {
+                return { dot: "", line: "Save your project to start", unsaved: true, notSetUp: true,
+                         detail: "Bin Sync keeps its settings in a small file next to your project, so the project " +
+                                 "needs to be saved once." };
             }
-            els.project.textContent = parts.join(" · ");
-            els.project.className = binding.ok ? "dim" : "dim";
+            if (saved && folders.enabled && !(folders.list || []).length) {
+                return { dot: "amber", line: "Not set up", detail: "This project isn't watching any folders yet.", notSetUp: true };
+            }
+            /* Until Start and Stop go (plan phase 2, where Paused takes over). */
+            if (!view.running) { return { dot: "", line: "Stopped", detail: "Press Start to mirror this project." }; }
+            var status = view.status || {};
+            var mirrored = (folders.list || []).filter(function (f) { return f.status === "watching" || f.status === "offline"; });
+            var files = 0;
+            mirrored.forEach(function (f) { files += f.files || 0; });
+            var counts = plural(files, "file") + " from " + plural(mirrored.length, "folder");
+            if (status.adding > 0) {
+                return { dot: "blue", line: "Adding " + plural(status.adding, "file") + "…", detail: counts };
+            }
+            if (status.error) {
+                return { dot: "red", line: "Something went wrong while checking",
+                         detail: sentence(status.error) + " Bin Sync tries again on the next check." };
+            }
+            /* Running, but nothing here may be mirrored (until phase 3 asks about it under Needs you). */
+            if (status.bound === false) {
+                return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason || "") };
+            }
+            /* Started, but its first check has not finished yet. */
+            if (!status.plan) { return { dot: "", line: "Starting…", detail: "" }; }
+            var offline = mirrored.filter(function (f) { return f.status === "offline"; });
+            if (offline.length) {
+                return { dot: "amber", line: "Up to date", detail: counts, notes: offline.map(function (f) {
+                    return f.name + " is offline. It will carry on when the drive is back. Nothing is removed meanwhile.";
+                }) };
+            }
+            return { dot: "green", line: "Up to date", detail: counts };
         }
 
-        function renderNumbers(view) {
-            var status = view.status || {};
-            var stats = status.stats || {};
-            var plan = view.plan;
-            var bits = [];
-            var t = stats.lastTimings || {};
-            bits.push("last cycle " + ms(stats.lastCycleMs));
-            var by = stats.cyclesBy;
-            if (by) {
-                var total = 0;
-                var said = [];
-                Object.keys(by).forEach(function (k) { total += by[k]; if (by[k]) { said.push(by[k] + " " + k); } });
-                if (total) { bits.push("checks " + total + ": " + said.join(" · ")); }
+        /* "the project is gone" -> "The project is gone." */
+        function sentence(text) {
+            var s = String(text).replace(/\.?\s*$/, ".");
+            return s.charAt(0).toUpperCase() + s.slice(1);
+        }
+
+        function show(id, on) {
+            var node = document.getElementById(id);
+            if (node) { node.hidden = !on; }
+        }
+
+        /*
+         * A section is redrawn only when what it would show has changed. Otherwise every check would
+         * rebuild it: focus and open lists would be lost, and the status would be read aloud again.
+         */
+        var drawn = {};
+        function changed(section, signature) {
+            if (drawn[section] === signature) { return false; }
+            drawn[section] = signature;
+            return true;
+        }
+
+        function renderStatus(view) {
+            var s = statusFor(view);
+            var binding = view.binding || {};
+            if (!changed("status", JSON.stringify([s, view.ready, binding.projectPath]))) { return; }
+            if (els.statusLine) { els.statusLine.textContent = s.line; }
+            if (els.statusDetail) { els.statusDetail.textContent = s.detail; }
+            if (els.statusDot) { els.statusDot.className = "dot" + (s.dot ? " " + s.dot : ""); }
+            show("statusHint", !!s.unsaved);
+            var note = document.getElementById("statusNote");
+            if (note) {
+                clear(note);
+                (s.notes || []).forEach(function (text) { note.appendChild(el("div", "", text)); });
+                note.hidden = !(s.notes && s.notes.length);
             }
-            if (t.scanMs !== undefined) {
-                bits.push("scan " + ms(t.scanMs) + " · index " + ms(t.indexMs) + " · plan " + ms(t.planMs) +
-                          (t.applyMs !== undefined ? " · apply " + ms(t.applyMs) : ""));
+            if (els.notSetUp) { els.notSetUp.hidden = !s.notSetUp; }
+            if (els.foldersCard) { els.foldersCard.hidden = !!s.notSetUp; }
+            /* Unsaved: the drop zone is shown switched off, with nothing but a disabled Choose. */
+            show("dropZoneOn", !s.unsaved);
+            show("dropZoneOff", !!s.unsaved);
+            show("reassure", !s.unsaved);
+            if (els.watchProject) { els.watchProject.hidden = !!s.unsaved; }
+            var footer = document.getElementById("footerProject");
+            if (footer && view.ready) {
+                footer.textContent = "Project: " + (binding.projectPath ? lastSegment(binding.projectPath) : "Untitled");
             }
-            if (stats.chunkSize) { bits.push(stats.chunkSize + " per batch"); }
-            bits.push("applied " + (stats.applied || 0));
-            if (stats.saves) { bits.push(stats.saves + " save" + (stats.saves === 1 ? "" : "s")); }
-            if (status.dirty) {
-                bits.push("save in " + Math.max(1, Math.round((status.pendingSaveInMs || 0) / 1000)) + "s of quiet");
-            }
-            if (plan && plan.stats) {
-                bits.push(plan.stats.filesOnDisk + " files on disk");
-                if (plan.stats.unsettled) { bits.push(plan.stats.unsettled + " still settling"); }
-            }
-            if (status.lastError) { bits.push("last error: " + status.lastError); }
-            els.numbers.textContent = bits.join(" · ");
         }
 
         function renderApprovals(view) {
             var held = view.plan && view.plan.held ? view.plan.held : [];
             var unwatch = view.unwatch || [];
+            var refused = held.map(function (action) { return !!(view.failureFor && view.failureFor(action)); });
+            if (!changed("approvals", JSON.stringify([held, unwatch, refused]))) { return; }
             clear(els.approvals);
             els.needsCount.textContent = String(held.length + unwatch.length);
 
@@ -491,6 +533,9 @@
             if (stats.imports) { summary += " · " + stats.imports + " import" + (stats.imports === 1 ? "" : "s"); }
             if (stats.binsToCreate) { summary += " · " + stats.binsToCreate + " bin" + (stats.binsToCreate === 1 ? "" : "s"); }
             if (stats.adopts) { summary += " · " + stats.adopts + " already there, left alone"; }
+            if (!changed("preview", JSON.stringify([summary, view.planWarnings, auto.length, auto.slice(0, 10).map(function (a) {
+                return [a.type, a.rel || a.binPath || ""];
+            })]))) { return; }
             els.autoSummary.textContent = summary;
 
             clear(els.preview);
@@ -520,6 +565,7 @@
          */
         function renderMismatched(view) {
             var list = (view.plan && view.plan.mismatched) || [];
+            if (!changed("mismatched", JSON.stringify(list))) { return; }
             els.mismatchCard.hidden = list.length === 0;
             els.mismatchCount.textContent = String(list.length);
             clear(els.mismatch);
@@ -547,6 +593,7 @@
 
         function renderFlagged(view) {
             var flagged = view.plan && view.plan.flagged ? view.plan.flagged : [];
+            if (!changed("flagged", JSON.stringify(flagged))) { return; }
             els.flaggedCard.hidden = flagged.length === 0;
             els.flaggedCount.textContent = String(flagged.length);
             clear(els.flagged);
@@ -569,6 +616,7 @@
 
         function renderConflicts(view) {
             var conflicts = view.plan && view.plan.conflicts ? view.plan.conflicts : [];
+            if (!changed("conflicts", JSON.stringify(conflicts))) { return; }
             els.conflictsCard.hidden = conflicts.length === 0;
             els.conflictsCount.textContent = String(conflicts.length);
             clear(els.conflicts);
@@ -591,14 +639,13 @@
             var foldersOn = ready && !!(view.folders && view.folders.enabled);
             if (els.addFolder) { els.addFolder.disabled = !foldersOn; }
             if (els.watchProject) { els.watchProject.disabled = !foldersOn; }
+            if (els.chooseFolder) { els.chooseFolder.disabled = !foldersOn; }
         }
 
         function render(view) {
             var safe = view || {};
-            renderPill(safe);
-            renderProject(safe);
+            renderStatus(safe);
             renderFolders(safe);
-            renderNumbers(safe);
             renderApprovals(safe);
             renderPreview(safe);
             renderMismatched(safe);

@@ -25,19 +25,22 @@
 
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   header h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
-  .tag {
-    font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
-    color: var(--dim); border: 1px solid var(--line); border-radius: 3px;
-    padding: 1px 4px; margin-left: 6px; vertical-align: 1px;
+  /* The status at the top (full styling in redesign phase 7). */
+  .statusHead { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--dim); }
+  .dot.green { background: var(--good); border: none; }
+  .dot.blue  { background: var(--accent); border: none; }
+  .dot.amber { background: var(--warn); border: none; }
+  .dot.red   { background: var(--bad); border: none; }
+  .note.warn { color: var(--warn); margin-top: 8px; }
+  .dropzone {
+    border: 1.5px dashed var(--line); border-radius: 6px; padding: 20px 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
   }
-  .pill {
-    font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
-    border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--dim);
-  }
-  .pill.running { color: var(--good); border-color: var(--good); }
-  .pill.paused  { color: var(--warn); border-color: var(--warn); }
-  .pill.busy    { color: var(--accent); border-color: var(--accent); }
-  .pill.bad     { color: var(--bad); border-color: var(--bad); }
+  .dropzone .big { font-size: 14px; font-weight: 600; }
+  footer { display: flex; justify-content: space-between; align-items: center; color: var(--dim); }
+  #logCard { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  [hidden] { display: none !important; }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
   .cardhead { display: flex; justify-content: space-between; color: var(--dim); margin-bottom: 4px; }
@@ -97,9 +100,31 @@
 <body>
 
 <header>
-  <h1>Bin Sync<span class="tag">folders &rarr; project</span></h1>
-  <span id="pill" class="pill">starting</span>
+  <h1>Bin Sync</h1>
+  <!-- Pause / Resume and the ⋯ menu go here (redesign phase 2). -->
 </header>
+
+<section id="status" aria-live="polite">
+  <div class="statusHead"><span id="statusDot" class="dot"></span><span id="statusLine">Starting…</span></div>
+  <div id="statusDetail" class="dim"></div>
+  <div id="statusNote" class="note warn" hidden></div>
+  <div id="statusHint" class="dim" hidden>Press Ctrl + S in Premiere. This panel updates by itself.</div>
+</section>
+
+<section id="notSetUp" hidden>
+  <div class="dropzone">
+    <div class="big">Drop a folder here</div>
+    <div id="dropZoneOn" class="dim">Anything you put in that folder shows up in your project by itself, in bins that match its subfolders.</div>
+    <div id="dropZoneOff" class="dim" hidden>Available once the project is saved.</div>
+    <button id="btnChooseFolder" class="primary" disabled>Choose a folder…</button>
+    <button id="btnWatchProjectFolder" disabled>Watch this project's folder</button>
+  </div>
+  <ul id="reassure" class="dim">
+    <li>New and changed files are added automatically.</li>
+    <li>Removing or renaming anything in your project always asks you first.</li>
+    <li>It works while this panel is open in Premiere.</li>
+  </ul>
+</section>
 
 <section class="card">
   <div class="row">
@@ -113,17 +138,13 @@
       <option value="300000">safety scan 5 min</option>
     </select>
   </div>
-  <div id="project" class="dim" style="margin-top:6px">project: &mdash;</div>
-  <div id="numbers" class="dim">waiting for the host layer</div>
 </section>
 
 <section class="card" id="foldersCard">
   <div class="cardhead"><span>Watch folders</span><button id="btnAddFolder" class="small" disabled>+ Add</button></div>
   <div id="folderNote" class="dim"></div>
   <div id="folders"></div>
-  <div id="dropHint" class="dim" style="margin-top:4px">
-    drop folders here &middot; <button id="btnWatchProjectFolder" class="link" disabled>Watch this project's folder</button>
-  </div>
+  <div id="dropHint" class="dim" style="margin-top:4px">Drop a folder anywhere on this panel to watch it</div>
 </section>
 
 <section class="card">
@@ -151,12 +172,18 @@
   <div id="conflicts"></div>
 </section>
 
-<section class="row" style="justify-content:space-between; color:var(--dim)">
-  <span>Log</span>
-  <button id="btnClear" class="link">clear</button>
+<section id="logCard" hidden>
+  <div class="row" style="justify-content:space-between; color:var(--dim)">
+    <span>Log</span>
+    <button id="btnClear" class="link">clear</button>
+  </div>
+  <pre id="log"></pre>
 </section>
 
-<pre id="log"></pre>
+<footer>
+  <span id="footerProject">Project: &mdash;</span>
+  <button id="btnFooterActivity" class="link">Activity &rsaquo;</button>
+</footer>
 
 <details>
   <summary>developer</summary>
@@ -178,8 +205,8 @@
 </details>
 
 <script src="js/panel.js?v=6"></script>
-<script src="js/ui.js?v=6"></script>
-<script src="js/panel-host.js?v=9"></script>
+<script src="js/ui.js?v=7"></script>
+<script src="js/panel-host.js?v=10"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>

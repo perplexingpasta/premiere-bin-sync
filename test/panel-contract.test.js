@@ -250,7 +250,7 @@ test("opening a project with no watch folders leaves the mirror's memory alone, 
         app.context.resetProject(other);
         app.byId.btnScan.onclick();
         await waitFor("the panel to notice the project has no watch folders", function () {
-            return app.byId.project.text().indexOf("no watch folders") >= 0;
+            return statusOf(app) === "Not set up";
         });
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
 
@@ -373,9 +373,9 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
     });
     try {
         await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
-        assert.ok(/2 watch folders/.test(app.byId.project.textContent), "both are named: " + app.byId.project.textContent);
         app.byId.btnStart.onclick();
         await waitFor("all four files to be imported", function () { return app.context.allClips().length === 4; });
+        await waitFor("both folders to be counted", function () { return panel.textOf(app.byId.statusDetail) === "4 files from 2 folders"; });
         assert.deepEqual(app.context.allBins(), ["SFX", "SFX/Hits", "Shoot"]);
         assert.ok(app.context.itemAt("SFX/Hits", "a.wav"));
         assert.ok(app.context.itemAt("Shoot", "d.mp4"));
@@ -420,9 +420,7 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
 
         assert.equal(app.window.__binsyncUi !== undefined, true, "ui.js loaded");
         assert.ok(app.window.__adobe_cep__.loadedJsx >= 1, "the panel loaded the host layer itself");
-        assert.equal(statusOf(app), "stopped", "it starts out stopped");
-        assert.ok(app.byId.project.textContent.indexOf("watching " + app.root.split(path.sep).join("/")) >= 0,
-            "the watch folder is reported: " + app.byId.project.textContent);
+        assert.equal(statusOf(app), "Stopped", "it starts out stopped");
 
         app.byId.btnStart.onclick();                     /* Start mirror */
 
@@ -431,11 +429,11 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
         });
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "imported and placed in the right bin");
         assert.ok(app.context.itemAt("statics", "poster.png"));
-        assert.equal(statusOf(app), "watching");
-        assert.ok(/applied [1-9]/.test(app.byId.numbers.textContent), "the panel shows its work: " + app.byId.numbers.textContent);
+        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to finish");
+        assert.equal(panel.textOf(app.byId.statusDetail), "2 files from 1 folder", "the panel shows its work");
 
         app.byId.btnStop.onclick();
-        assert.equal(statusOf(app), "stopped");
+        assert.equal(statusOf(app), "Stopped");
     } finally {
         app.stop();
         fs.rmSync(copyParent, { recursive: true, force: true });
@@ -670,18 +668,6 @@ test("'Watch this project's folder' adds it as a wrapper bin, and refuses when i
     }
 });
 
-test("an unsaved project disables the folder section and says why", async function () {
-    var app = boot({ files: { "a.wav": 10 }, projectPath: "" });
-    try {
-        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
-        await waitFor("the reason", function () { return /Save the project first/.test(app.byId.folderNote.textContent); });
-        assert.equal(app.byId.btnAddFolder.disabled, true);
-        assert.equal(app.byId.btnWatchProjectFolder.disabled, true);
-    } finally {
-        app.stop();
-    }
-});
-
 test("a project the mirror has run on before starts by itself after the supervisor's first look", async function () {
     var app = bootWithSfx({
         before: function (env) {
@@ -691,7 +677,7 @@ test("a project the mirror has run on before starts by itself after the supervis
         }
     });
     try {
-        await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
+        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         assert.ok(/Mirror started/.test(app.byId.log.text()));
         assert.ok(!/First time for this project/.test(app.byId.log.text()), "no Preview prompt");
@@ -707,7 +693,7 @@ test("a project the mirror has never run on gets a Preview and waits for Start; 
         await waitFor("the automatic Preview", function () { return /Preview \(nothing applied\)/.test(app.byId.log.text()); });
         assert.ok(/First time for this project: check the Preview, then Start/.test(app.byId.log.text()), app.byId.log.text());
         await new Promise(function (resolve) { setTimeout(resolve, 150); });
-        assert.notEqual(statusOf(app), "watching", "the loop is not running");
+        assert.equal(statusOf(app), "Stopped", "the loop is not running");
         assert.equal(app.context.allClips().length, 0, "nothing was imported");
         assert.equal(readMemory(app), null, "nothing remembered yet");
 
@@ -756,7 +742,7 @@ test("switching to a never-seen project while running stops the mirror and previ
         });
         await new Promise(function (resolve) { setTimeout(resolve, 400); });
         assert.equal(app.context.allClips().length, 0, "nothing imported into the new project without Start");
-        assert.notEqual(statusOf(app), "watching");
+        assert.equal(statusOf(app), "Stopped");
     } finally {
         app.stop();
     }
@@ -875,7 +861,7 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
         }
     });
     try {
-        await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
+        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
         await waitFor("the sequence clip", function () { return app.context.itemAt("Shots", "frame_001.png"); });
         var clip = app.context.itemAt("Shots", "frame_001.png");
         assert.equal(app.context.allClips().length, 1, "five frames, one clip");
@@ -915,7 +901,7 @@ async function runningSfx() {
     /* A running mirror keeps real timers and a watcher alive: always Stop before cleaning up. */
     var cleanup = app.stop;
     app.stop = function () { if (!app.byId.btnStop.disabled) { app.byId.btnStop.onclick(); } cleanup(); };
-    await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
+    await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
     await waitFor("both files imported and recorded", function () {
         var recorded = readState(app);
         return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;

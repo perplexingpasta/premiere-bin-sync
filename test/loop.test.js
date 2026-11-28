@@ -843,3 +843,28 @@ test("every cycle is counted by what started it, and a change says so in the log
     assert.equal(h.logLines(/^Bin Sync: 1 imported into SFX$/).length, 1, "the Events line is in the log too");
     h.loop.stop();
 });
+
+/* ---------- what the panel's status line reads (redesign phase 1) ---------- */
+
+test("the loop reports how many files it is about to add", async function () {
+    var seenWhileApplying = null;
+    var h = null;
+    var imports = someImports(29).concat([action("importSequence", { rel: "shots/f_001.png" })]);
+    h = harness({
+        budgetActions: 20,
+        plans: [planOf([action("ensureBin", { binPath: "b" }), action("refresh")].concat(imports)),
+                planOf(someImports(10)), planOf([])],
+        applyGate: function () {
+            if (seenWhileApplying === null) { seenWhileApplying = h.loop.getStatus().adding; }
+            return Promise.resolve();
+        }
+    });
+
+    await h.loop.tick();
+    assert.equal(seenWhileApplying, 30, "every import still to run in this check, and nothing else");
+    assert.equal(h.loop.getStatus().adding, 30 - 18, "after the first chunk (20 actions, 18 of them imports), what is left");
+
+    await h.loop.tick();
+    await h.loop.tick();
+    assert.equal(h.loop.getStatus().adding || 0, 0, "a check with nothing to add says so");
+});

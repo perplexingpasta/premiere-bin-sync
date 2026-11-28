@@ -153,6 +153,9 @@
             var copy = {};
             Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
             if (copy.status === "watching" && offline[copy.id]) { copy.status = "offline"; copy.statusText = "the folder cannot be read"; }
+            /* What the mirror has of this folder in the project (kept as it is while offline). */
+            var block = memory && memory.folders ? memory.folders[copy.id] : null;
+            copy.files = block && block.files ? Object.keys(block.files).length : 0;
             return copy;
         });
         var note = folderView.note;
@@ -175,6 +178,7 @@
         var status = (loop && loop.getStatus()) || {};
         ui.render({
             ready: ready && escapeVerified,
+            running: !!(loop && loop.isRunning()),
             status: status,
             binding: binding,
             folders: foldersForUi(status),
