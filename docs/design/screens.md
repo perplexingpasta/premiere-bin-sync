@@ -70,6 +70,10 @@ The everyday view.
 - Header: **Pause**, ⋯.
 - ⋯ menu (`role="menu"`): **Scan now**, **Preview changes**, **Activity**, **Open log file**.
 - Status: green dot, **Up to date**. Detail: "214 files from 3 folders · last change 2 min ago".
+- While files are being added: blue dot, **Adding 12 files…**. A check with nothing to do leaves
+  the status as it is, so there is no flashing "Checking…".
+- Open lists, focus and anything typed but not saved stay put when the panel updates after a
+  check.
 - When a folder is offline, an amber note sits under the status: "Renders is offline. It will carry
   on when the drive is back. Nothing is removed meanwhile."
 - **Folders** label, with an **+ Add** button on the right.
@@ -99,14 +103,15 @@ Every kind of question in one list. In the mockup, answering a card removes it. 
 empty, the status goes back to green **Up to date** with the detail "Nothing needs you."
 
 - Status: amber dot, **4 things need you** (singular: "1 thing needs you"). Detail: "Everything else
-  is up to date · 214 files".
+  is up to date · 214 files". The number counts **cards, not files**: the card for 12 deleted files
+  counts as 1.
 - **Needs you** label, then cards. Each card has a bold "what happened" line, a dim "what the answer
   does" line, and its buttons.
 
 | Card | Text | Buttons |
 |---|---|---|
 | Deleted files, grouped | **12 files were deleted from Footage**. "They're still in your project. Remove them from the project too?" | **Remove all 12** (primary), **Keep all**, **Review each…** (quiet; becomes **Hide list**, `aria-expanded`) |
-| … its review list | One line per file: path, a note ("not in a sequence" / "used in 2 sequences"), small **Remove** and **Keep**. Then "and 9 more". | |
+| … its review list | One line per file: path, small **Remove** and **Keep**. Then "and 9 more". No note about sequences: the panel only knows a clip is in a sequence after Premiere refuses to remove it, and then the card offers "Remove anyway". | |
 | Mismatched file | **logo.png is really a JPEG picture**. "Premiere can't open it under this name. Renaming it to logo.jpg fixes it, then it's added by itself." | **Rename it for me** (primary), **Show in Explorer**, **Ignore** (quiet) |
 | Removed in project | **You removed interview_02.mp4 from the project**. "The file is still in Footage. Bin Sync won't add it back unless you say so." | **Import it again**, **Leave it out** |
 | Gave up / error (red border, red dot) | **Couldn't import drone_04.mov**. "Premiere said "The file format is not supported." Tried 3 times, now waiting for you." | **Try again**, **Copy details**, **Show in Explorer** (quiet) |
@@ -123,7 +128,7 @@ Opened by clicking a folder row.
 - **Put its files in** (`<label for>` + select):
   - A bin named "Footage" (default)
   - The top of the project
-  - A bin that's already there…
+  - A bin that's already there… (shows a text box for the bin's path, as the old editor does)
 - **Subfolders** (select):
   - Become bins inside it (default)
   - All go into the same bin

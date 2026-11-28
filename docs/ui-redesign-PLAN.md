@@ -21,7 +21,7 @@ report it to the user.
 | 2. Runs on its own, Pause remembered, big import asks | not started | | | |
 | 3. One Needs you list, asked in groups | not started | | | |
 | 4. Answers that fix things | not started | | | |
-| 5. Folder list and folder settings | not started | | | |
+| 5. Folder list and folder settings | not started | | | **Could ship here.** The panel is complete for editors after this phase. |
 | 6. Activity, settings file and hidden developer tools | not started | | | |
 | 7. Look, keyboard and screen readers | not started | | | |
 | 8. Docs and the Premiere acceptance run | not started | | | |
@@ -147,6 +147,7 @@ Defaults taken without asking (the user saw these with the mockup and did not ob
 | Q1 | Which test seams to use. The TDD rules say to agree on these before writing any test. | **The three seams in section 2.** |
 | Q2 | "Pause this folder only" uses the word **Paused** for one folder, but `CONTEXT.md` said Paused is the whole mirror. | **The glossary is widened** (already done in `CONTEXT.md`): Paused is the mirror, or one watch folder, stopped because someone pressed Pause. A folder stopped because its bin was deleted is **not** Paused. Its row says "Its bin was deleted", and it is a Needs you item with Recreate / Stop watching. |
 | Q3 | README says `%LOCALAPPDATA%\PremiereBinSync\settings.json` holds machine-wide defaults, but **no code reads that file today**. `config.defaults()` only takes overrides from the test seam (`window.__binsyncConfig`, `panel-host.js:953`). L4 (scan timing) and L15 (the `dev` switch) both rely on this file. | **Phase 6 adds a small reader.** It reads the file if it is there, checks each value, ignores the ones it does not know and says so in Activity. A missing file means plain defaults. |
+| R1 | A senior review of this plan (user, 2026-11-28: "yes"). | Six changes, written into the phases below: **(1)** the panel redraws a part only when what it shows changed, so focus, open lists and unsaved settings survive a check (phases 1, 3, 5). Today every check clears and rebuilds every list. **(2)** No flashing "Checking…": the status changes only when there is real work (phase 1). The status area is read aloud, so a flicker would be announced every time. **(3)** Short Premiere checks at the end of phases 2 and 4, not only in phase 8. **(4)** The review list shows no "used in N sequences" note: the panel only learns that after Premiere refuses a removal, and finding out earlier means scanning every sequence. **(5)** "N things need you" counts cards, not files. **(6)** A "could ship here" mark after phase 5. Also cut: no new list of every bin for "A bin that's already there…" (keep the old editor's text box), Premiere's version comes from CEP's host info (no new ExtendScript), and the old pill waits in the tests move to one helper in phase 0 instead of one failing test each. |
 | — | The mockup's HTML files are not Markdown and do not open on their own. | **[`docs/design/screens.md`](design/screens.md) is the reference**: every screen's text, buttons and layout, plus a link to the live mockup. **[`docs/design/screens/`](design/screens/) holds plain HTML copies** that open in any browser, for looking. |
 
 ---
@@ -207,12 +208,17 @@ do either yet. Changing the harness while product code also changes would hide w
    field, and `querySelector`-free helpers in `test/helpers/panel.js`:
    `findButton(node, label)` (depth-first, matches a button's text that starts with `label`),
    `textOf(node)`, `isShown(node)` (no `hidden` on it or any parent).
-4. The seams (Q1) are already confirmed: no step here.
+4. Add `waitForStatus(env, predicate)` to `test/helpers/panel.js`, and switch every
+   `pill.textContent === "watching"` wait in the suite to it. For now it reads the pill, so the
+   suite stays green. Phase 1 changes only this helper to read the status sentence. This is a test
+   tidy-up with no behaviour change, so it gets no failing test of its own.
+5. The seams (Q1) are already confirmed: no step here.
 
 **Verify (agent runs these):**
 
 - [ ] `node --test --test-timeout=15000 test/*.test.js` shows **286 pass, 0 fail**, the same tests
       as before. No test was added, removed or renamed.
+- [ ] `grep -n 'pill.textContent' test/*.test.js` prints nothing. Only `waitForStatus` reads it.
 - [ ] `git diff --stat` shows changes only under `test/` (plus this plan file).
 - [ ] No product file changed: `git diff --stat -- extension` prints nothing.
 
@@ -237,12 +243,18 @@ Pause button (L13).
    (rewrites "an unsaved project disables the folder section and says why").
 3. `a running mirror with nothing to do says "Up to date" with its file and folder counts`
    (expected detail, from `screens.md` section 3: `214 files from 3 folders`. Use the fixture's real numbers.)
-4. `while a cycle is working the status says "Checking…"`
-5. `an offline folder turns the status amber, names the folder, and says nothing was removed`
+4. `while files are being added the status says "Adding N files…"`
+5. `a check with nothing to do never changes the status line` (no flashing "Checking…"). Reason:
+   the panel checks within a second of any file change, and the status area is read aloud, so a
+   flicker would be announced every time (R1).
+6. `an offline folder turns the status amber, names the folder, and says nothing was removed`
    (rewrites the "offline: <folder>" part of "a sidecar with two folders mirrors both…").
-6. `a loop error turns the status red with the reason`
-7. Rewrite every remaining `pill.textContent === "watching"` wait in the suite to wait on the
-   status sentence instead. One at a time: each is a small red → green.
+7. `a loop error turns the status red with the reason`
+8. `after a check with no changes, the panel's buttons are the same ones as before, and an open
+   folder editor stays open with what was typed` (R1). Today every check clears and rebuilds every
+   list, so a keyboard user loses their place and typing is cut off.
+9. Switch `waitForStatus` (phase 0) from the pill to the status sentence. The whole suite is the
+   test.
 
 **Build:**
 
@@ -253,7 +265,11 @@ Pause button (L13).
   screen, not logged elsewhere.
 - `ui.js`: one `renderStatus(view)` that picks exactly one state: not set up, unsaved, paused (in
   phase 2), working, needs you (in phase 3), error, offline, up to date. **The order of those checks
-  is the spec**: an error beats offline, and offline beats up to date.
+  is the spec**: an error beats offline, and offline beats up to date. "Working" means the check
+  has files to add or change, never only that a check is running.
+- `ui.js`: redraw a section only when what it would draw has changed. Keep it simple: build a
+  short text signature of the section's content, and skip the redraw if it matches the last one.
+  Later phases rely on this for open lists and unsaved settings.
 - Footer: project file name and "Activity ›" (the button is wired in phase 6; until then it opens
   the log card that still exists).
 
@@ -333,6 +349,10 @@ nothing that ADR 0004 does not guard already.
 - [ ] A memory file from before this phase still loads: test 2 is green.
 - [ ] `node extension/engine/dryrun.js` on the test fixture still runs. The dry run uses the
       planner, so check that the `bigImport` hold shows up there in words, not as a raw type.
+- [ ] **Quick Premiere check** (about 10 minutes, throwaway project, real media, rule 8). Do P2,
+      P3 and P4 from phase 8. The mock is not Premiere, and this phase changes when the mirror
+      runs, so it gets checked for real now and not only at the end (R1). If the agent cannot
+      drive Premiere, it writes the steps for the user and reads the log afterwards.
 - [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
 
 ---
@@ -374,10 +394,14 @@ live here, not in `ui.js`, so they can be tested without the DOM. `ui.js` only d
     question, and the button in the list gets the removal done"). Keep its double-click check:
     one click answers once, and every button in that entry turns off.
 12. S1: `Keep all keeps them, and they are not asked again on the next cycle`.
-13. S1: `Review each… lists the files; answering one leaves the others asked`.
-14. S1: `while anything needs you, the status says "N things need you"`, then
-    `"1 thing needs you"` (singular), then "Up to date" once it is empty.
-15. S1: `a folder whose bin was deleted is asked under Needs you with Recreate and Stop watching`
+13. S1: `Review each… lists the files; answering one leaves the others asked`. The lines carry no
+    "used in N sequences" note (R1): the panel only knows a clip is in a sequence after Premiere
+    refuses to remove it, and that case already gets "Remove anyway".
+14. S1: `an open Review each… list stays open across a check` (R1, using phase 1's redraw rule).
+15. S1: `while anything needs you, the status says "N things need you"`, then
+    `"1 thing needs you"` (singular), then "Up to date" once it is empty. **N counts cards, not
+    files**: 12 deleted files in one card plus 1 mismatched file is "2 things need you" (R1).
+16. S1: `a folder whose bin was deleted is asked under Needs you with Recreate and Stop watching`
     (rewrites "a mirror bin you delete in Premiere pauses its folder with Recreate / Stop
     watching…"; its row says "Its bin was deleted", not "Paused" (Q2).
 
@@ -455,6 +479,9 @@ It returns `{ ok: true, newPath }` or `{ ok: false, reason }`.
       ever written.
 - [ ] `fixname.js` never overwrites: test 2 is green, and the code checks that the new name does not
       exist immediately before it renames.
+- [ ] **Quick Premiere check** (throwaway project, real media, rule 8). Do P6 and P7 from phase 8.
+      This is the panel's first write into a user's folder (ADR 0006), so it gets checked on a real
+      disk now (R1).
 - [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
 
 ---
@@ -490,12 +517,14 @@ mode**, **Re-file**, **Unwatch**. `ui.js` `editorFor`, `renderFolders`. `panel-h
 9. `a re-file is never asked under Needs you any more`.
 10. `More options holds colour label, file types, skip folders and image sequences, and each one saves`
     (rewrites "the folder list shows each watch folder, and a row opens an editor that writes to the sidecar").
-11. `"A bin that's already there…" lists the project's bins to choose from`.
-12. `Pause this folder only stops just that folder; its row says Paused and the others keep going`
+11. `"A bin that's already there…" shows a text box for the bin's path, as the old editor does`.
+    No new list of every bin: big projects have hundreds (R1).
+12. `unsaved changes in the settings view survive a check` (R1, using phase 1's redraw rule).
+13. `Pause this folder only stops just that folder; its row says Paused and the others keep going`
     (Q2: Paused here means someone pressed this folder's Pause).
-13. `Stop watching… asks the unwatch question` (the existing unwatch tests keep passing, started
+14. `Stop watching… asks the unwatch question` (the existing unwatch tests keep passing, started
     from the new button).
-14. `a folder that overlaps another is refused with a sentence, and the sidecar is left as it was`
+15. `a folder that overlaps another is refused with a sentence, and the sidecar is left as it was`
     (existing test, new place).
 
 **Build:**
@@ -546,6 +575,8 @@ in `startup`. `config.js`. README "The files it keeps". Q3 (add the reader).
 7. S1: `Preview changes adds one Activity line saying what the mirror would do, and changes nothing`.
 8. S1 (edge mocked): `Open log file opens today's log`.
 9. S1 (edge mocked): `Copy details for a bug report copies the panel version, Premiere's version and the last 50 lines`.
+   Premiere's version comes from CEP's host info (`getHostEnvironment().appVersion`), not a new
+   ExtendScript call (rule 7).
 
 **Build:**
 
