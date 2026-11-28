@@ -6,7 +6,7 @@
  * Keeping the transport injectable is what lets the whole loop (scan -> plan -> apply -> remember)
  * be tested in Node without Premiere.
  *
- * Two rules encoded here, both from the host contract in bin-sync-PLAN.md (section 14.4):
+ * Two rules encoded here, both from the host contract in docs/archive/bin-sync-PLAN.md (section 14.4):
  *   - commands carry media paths, never nodeIds (a nodeId belongs to one Premiere session)
  *   - the escape table is verified against the host at startup, because esc/unesc is the one
  *     coupling between the two languages that can corrupt silently

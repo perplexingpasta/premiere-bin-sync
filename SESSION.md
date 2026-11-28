@@ -2,7 +2,8 @@
 
 What a session looks like, what the numbers mean, and what to do when something looks wrong. How to
 install it and what each setting does is in [README.md](README.md); the design and the verification
-record are in [bin-sync-PLAN.md](bin-sync-PLAN.md) (section 14).
+record are in the archived plan, [docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md)
+(section 14).
 
 ## Before
 

@@ -1,7 +1,7 @@
 /*
  * mapping - which bin a file belongs in, for every way a watch folder can be set up.
  *
- * The table in bin-sync-PLAN.md (step 4, task 1) is the contract: every row is a test here, so a
+ * The table in docs/archive/bin-sync-PLAN.md (step 4, task 1) is the contract: every row is a test here, so a
  * placement rule cannot change without one of these failing.
  */
 "use strict";

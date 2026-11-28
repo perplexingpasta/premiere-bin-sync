@@ -5,13 +5,14 @@ watched folder and it appears in the right bin within a few seconds, without imp
 Anything that would remove or move what you already have is a question in the panel, never automatic.
 
 **Status: v2.** Any number of watch folders per project, each with its own settings, kept in a small
-file next to the project. Built and checked in Premiere 26.5.1 step by step (see the progress table
-in [bin-sync-PLAN.md](bin-sync-PLAN.md)); the final acceptance run (plan section 12) is still to do.
-286 tests pass (`node --test test/*.test.js`).
+file next to the project. Built and checked in Premiere 26.5.1 step by step, and the final
+acceptance passed on 2026-11-28; only the install on a second PC is still to be checked. 286 tests
+pass (`node --test test/*.test.js`).
 
 [SESSION.md](SESSION.md) is the runbook: what a session looks like, what the numbers mean, and what
-to do when something looks wrong. [bin-sync-PLAN.md](bin-sync-PLAN.md) is the plan of record: the
-decisions, the proven facts and the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the
+to do when something looks wrong. The finished v2 plan is archived in
+[docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md): the decisions, the step-by-step
+verification record, the proven facts and the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the
 words, and `docs/adr/` records the decisions behind the tool's shape.
 
 ## Install
@@ -154,9 +155,9 @@ make-package.ps1       build dist/bin-sync-<version>.zip for another PC
 test/                  tests, no Premiere and no dependencies
   helpers/fake-premiere.js   a mock Premiere, so the real .jsx runs in Node
   panel-contract.test.js     the three real panel files, run against that mock and a DOM stub
-bin-sync-PLAN.md       the plan of record
 CONTEXT.md             the glossary
 docs/adr/              the decisions behind the tool's shape, one short file each
+docs/archive/          the finished v2 plan and its verification record
 SESSION.md             the runbook
 ```
 

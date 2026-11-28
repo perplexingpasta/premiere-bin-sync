@@ -1,8 +1,9 @@
 # Bin Sync
 
 A Premiere Pro panel that mirrors folders on disk into project bins, so media dropped in a folder
-appears in the project without being imported by hand. The plan of record is `bin-sync-PLAN.md`;
-the decisions behind its shape are in `docs/adr/`.
+appears in the project without being imported by hand. The finished v2 plan, with its
+verification record, is archived in `docs/archive/bin-sync-PLAN.md`; the decisions behind its shape
+are in `docs/adr/`.
 
 ## Language
 

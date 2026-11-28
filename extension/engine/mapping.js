@@ -1,7 +1,7 @@
 /*
  * mapping.js - which bin a file belongs in, for one watch folder's settings.
  *
- * The contract is the table in bin-sync-PLAN.md (step 4), and every row of it is a test in
+ * The contract is the table in docs/archive/bin-sync-PLAN.md (step 4), and every row of it is a test in
  * test/mapping.test.js:
  *
  *   target                 subfolders   a.wav          Hits/b.wav            Hits/Big/c.wav

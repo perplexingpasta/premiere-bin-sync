@@ -5,6 +5,11 @@ into project bins) from a single hard-coded folder (`brands/cupidsgram/ads/`) in
 Watchtower-style tool: any number of watch folders per project, each with its own settings,
 installable on a second Windows PC with no dependency on this one.
 
+**Status: complete, 2026-11-28.** Every step is done and verified in Premiere 26.5.1, and the final
+acceptance (section 12) passed on this PC. One check is left: the install on a friend's PC (section
+12 item 5, and step 2's last box). This plan is archived; the living docs are `README.md`,
+`SESSION.md` and `CONTEXT.md` in the tool folder.
+
 Every decision below was settled in a design interview on 2026-11-26. **Do not re-open a locked
 decision while implementing**: if one turns out to be impossible, stop and report it.
 
@@ -23,29 +28,27 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | 7. Labels, Import Date, notifications, image sequences | **done**, verified in Premiere 2026-11-27 | `b38edb2` | 231 tests pass (201 + 30 new, all seen failing first). In Premiere (`C:\Temp\binsync-bench`, 5 real jpgs, `label: 4`, `imageSequences: true`): 5 items and the `stills` bin at label 4 (read back from Export index), each with an Import Date shown in the Project panel, and one `Bin Sync: 5 imported into stills` line in Window > Events. 60 PNG frames written 1 per 0.5 s → nothing imported while they arrived, then 13 s after the last frame **one** clip `frame_001.png` (60 frames) in `stills/render`. Frames 61-90 added → one question in Needs you; yes → the same clip re-read at 90 frames (memory `importedFrames: 90`, answer forgotten). Label changed to 7 → all 6 items and both bins at 7 in one cycle (8 actions), no question. How it was built, where it differs from the task list: labels are set by `setLabel` on the cycle **after** the import (S9's fallback), never inside the import; only bins the mirror created are labelled; the Import Date field is added inside the import verb, once per project per session, so there is no separate `ensureImportDateField` verb; a sequence is keyed by `folder/prefix#ext` and only stills (png, jpg, jpeg, tif, tiff, psd) form one; Stop watching → Remove does not remove sequences; a sequence whose clip was deleted in the project is left alone. Fixed after the run: a sequence import now counts in the project's `imports` counter. |
 | 8. Watcher + safety scan | **done**, verified in Premiere 2026-11-27 | `73fbeef` | 251 tests pass (231 + 20 new, all seen failing first except the re-point test, written after its fix). Each cycle is counted by what started it (`stats.cyclesBy`, shown as `checks N: …` on the numbers line), a change-started cycle logs `Change in <folder> - looking now.`, and the Events line is copied into the log, so the Premiere checks can be read from the log. New: `engine/watcher.js` (recursive `fs.watch`, filtered before a 750 ms debounce, reports at least every 5× debounce during a non-stop write, closes itself and reports once on `error` or an unasked `close`). The loop arms one watcher per readable folder while running (closed on Stop, offline, unbound; re-armed on a new path), runs a cycle at once on a change, or exactly one follow-up if a cycle is running. Where it differs from the task list: the "look again soon" re-check is decided by the cycle itself, not scheduled by the watcher: after `settleMs` while anything is unsettled, budget work is left over, or a sequence waits for quiet; after `watchFallbackPollMs` (5 s) while a watcher is broken (re-armed after one safety interval); otherwise `safetyScanMs` (60 s). The dropdown is now "safety scan 30s / 60s / 5 min". `scanIntervalMs` is gone from `config.js`. |
 | 9. Re-file, bin renames and deletions | **done**, verified in Premiere 2026-11-28 | `e549a45` | 273 tests pass (251 + 22 new; 20 seen failing first: 12 planner, 2 mapping, 3 memory, and the 4 panel tests against the step 8 panel files. The ambiguous-rename planner test passed from the start, because it asks for what the code already did. The host-driver end-to-end test was written after the code. The 22nd came out of the Premiere checks: the pause line showed the code `bin-deleted`; it now reads "its bin was deleted in the project".) Premiere checks on the bench: rename `binsync-bench` → `bench renamed` followed (log `Following your rename`), a new file landed in it, no second bin made; nest → flatten asked "Re-file 1 item", No kept the old clip in `shots`, a new `shots/` clip landed in `bench renamed`, and the old `shots` bin was not offered for deletion; deleting `bench renamed` paused the folder within one check, nothing came back, and Recreate brought all 5 clips back under `bench renamed` (the rename is kept). How it was built, where it differs from the task list: the re-file answer is an ordinary question under **Needs you** (`approvals.refile`, fingerprint = the revision), not `pending.refile`; after a yes the moves run over as many cycles as the budget needs, and the revision is settled when nothing is left to move (or at once on a no). A rename is followed in `mapping.followRename` (aliases keyed by the name the mapping produces, plus `binsCreated` and every record renamed). A deleted bin plans nothing for that folder; the panel pauses it in the sidecar (`pausedReason: "bin-deleted"`), keeps what went with it in the new memory field `deletedBins`, and the **row** (not Needs you) offers Recreate / Stop watching. A vanished bin with no recorded items in it is neither: it is rebuilt when a file needs it, as before. Also fixed (step 6 carry-forward): a mirror bin still holding the mirror's own items whose files are on disk is no longer proposed for deletion. Still open: a file that opens like a valid file but is broken further in still makes `importFiles` show a modal "File Import Failure" dialog **despite `suppressUI`**, and the cycle blocks until someone clicks OK (14.3; junk under a media name no longer reaches Premiere, 14.5). |
+| Final acceptance (section 12) | **done** except the friend's PC, 2026-11-28 | `5df42e7`, `46fa49a`, `81fee5a`, `8ac9960`, `ff12331` | 286 tests pass. B2A4_26's Preview turned up 10 files moved on disk whose old items were offline; they would have imported twice, so the mirror now asks "Moved: point the item at the new place?" (`5df42e7`), and all 10 re-pointed in Premiere. A project in `C:\Temp` with two folders outside `ads/`, a deleted file (Remove and Keep it), and an offline folder all behaved. Three fixes came out of the run (`8ac9960`): the cycle line counts re-pointed and removed items, a question's buttons switch off after one click, and a bin holding a kept item is not offered for deletion. Results under each item in section 12. |
 
-**State of this PC at hand-over:**
-- Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed. `.obsidian/workspace.json` and
-  `TODO.md` are the user's unrelated changes: never stage them.
+**State of this PC at the end (2026-11-28):**
+- Branch `bin-sync-v2` in the workspace repo, one commit per step (see the table), not pushed or
+  merged. `.obsidian/workspace.json` and `TODO.md` are the user's unrelated changes: never stage them.
 - Installed panel = **junction** (`install.ps1 -Dev`) to `TOOL\extension`, so edits are live after a
-  Premiere restart (or panel reload).
-- The v1 `state.json` was retired to `%LOCALAPPDATA%\PremiereBinSync\state.v1-retired.json` on
-  2026-11-26. Memory lives in `PremiereBinSync\projects\<key>.json` (none at the moment), the panel log in `PremiereBinSync\logs\panel-YYYY-MM-DD.log`. The throwaway
-  project `ads\_binsync-test` was deleted after the step 3 checks.
-- `B2A4_26.binsync.json` exists beside `B2A4_26.prproj` (migrated, all of `ads/`). B2A4_26 has
-  not been mirrored since 01-10-2026: Preview shows 104 imports, 10 of them moved files.
-- The step 4/5 fixture `C:\Temp\binsync-fixture\`, its memory file and the spike media
-  (`PremiereBinSync\spike2\`) were deleted on 2026-11-27. Step 6 needs a new throwaway project and
-  fixture: rebuild it as step 4's verification describes, with **real** media (a filler-byte file with
-  a media extension triggers Premiere's modal import-failure dialog).
-- Every project inside `ads/` gets a `<name>.binsync.json` beside it the first time the panel sees it
-  open (D20). Since step 6 a project the mirror has started before (`lastStartedAt > 0` in its
-  memory) starts by itself when opened; B2A4_26 has never been started, so it gets a Preview first.
+  Premiere restart. `dist\bin-sync-0.2.0.zip` was rebuilt from `8ac9960` for the friend's PC.
+- Memory lives in `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`, the panel log in
+  `PremiereBinSync\logs\panel-YYYY-MM-DD.log`; the v1 `state.json` is retired to
+  `state.v1-retired.json`.
+- B2A4_26 is mirrored and starts by itself when opened (360 files tracked). A backup taken before
+  the acceptance run is in `PremiereBinSync\backups\B2A4_26-before-acceptance-2026-11-28.prproj`.
+- The bench project `C:\Temp\binsync-bench` is kept for checks; the acceptance project
+  `C:\Temp\binsync-accept` was deleted by the user. Test media must be **real** media: a
+  filler-byte file with a media extension triggers Premiere's modal import-failure dialog.
 - The step 5 spike buttons (**Run spikes** / **Clean up spikes**) stay in the developer row: dev
-  only, throwaway projects only. Their media is recreated in `PremiereBinSync\spike2\` on each run.
-- Tests: `node --test test/*.test.js` from `TOOL\` → **231 pass**. If the suite ever hangs, run it with
-  `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
-- Lessons: the panel reads `state.json` only when it opens, so renaming or editing it with the panel
+  only, throwaway projects only.
+- Tests: `node --test test/*.test.js` from `TOOL\` → **286 pass**. If the suite ever hangs, run it
+  with `--test-timeout=15000`: a failing panel test can leave a promise pending and keep node alive.
+  A panel test that presses Start must press Stop before it ends, or the mirror keeps node alive.
+- Lessons: the panel reads its memory only when it opens, so editing a memory file with the panel
   open proves nothing (use the developer **Forget the mirror's memory** button). Use the Edit tool,
   not shell `sed`/heredocs, for strings containing backslashes.
 
@@ -65,7 +68,7 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 | Runbook | `TOOL\SESSION.md` |
 | Tests | `node --test test/*.test.js`, run from `TOOL\` (112 at the start of v2, 115 after step 2) |
 | Engine | `TOOL\extension\engine\` since step 2 (was `TOOL\engine\`) |
-| This plan | `TOOL\bin-sync-PLAN.md` |
+| This plan | `TOOL\docs\archive\bin-sync-PLAN.md` (archived when complete) |
 
 ### What the current code does (one paragraph)
 
@@ -850,7 +853,7 @@ in this section without stopping and reporting it.
 - Premiere **26.5.1** ("Adobe Premiere Pro 2026"). CEP host, ExtendScript and UXP are all present.
 - Premiere has **no headless scripting host**: nothing outside the app can import into a project
   (no socket, no CLI, no watched-folder feature). The mirror therefore runs inside a docked CEP
-  panel ([ADR 0001](docs/adr/0001-cep-panel-not-uxp.md)).
+  panel ([ADR 0001](../adr/0001-cep-panel-not-uxp.md)).
 - Install route: `%APPDATA%\Adobe\CEP\extensions\<bundleId>` plus
   `HKCU\Software\Adobe\CSXS.<n>\PlayerDebugMode = "1"` (a string). Manifest values copied from
   Adobe's own panel in 26.5 (`com.adobe.LABOR.LearningPanel`): `Host PPRO [22,99.9]`,
@@ -869,7 +872,7 @@ in this section without stopping and reporting it.
 From the 01-10-2026 spike, against the live B2A4_26 project. Working: panel load, Node access,
 `createBin`, `moveBin`, `deleteBin`, `getMediaPath`, the sequence walk (192 referenced clips across 4
 sequences). Broken or unreliable, and each one is an engine rule
-([ADR 0002](docs/adr/0002-identity-by-media-path.md)):
+([ADR 0002](../adr/0002-identity-by-media-path.md)):
 
 - **`importFiles()` cannot be trusted with its `targetBin`.** On 01-10-2026 it returned `true` while
   the bin stayed empty, twice; in step 5 (2026-11-27) it honoured the bin for all 41 imports. Rule:
@@ -901,7 +904,7 @@ identical before and after):
 - **01-10-2026: a spike deleted a real project item.** The bogus lookup (14.2) returned 114
   unrelated items, the probe took the first, and its guarded delete removed a **pathless** subtitle
   preset, which lives only inside the `.prproj` and cannot be recovered. Origin of hard rule 6 and
-  [ADR 0003](docs/adr/0003-only-items-under-a-watch-folder.md).
+  [ADR 0003](../adr/0003-only-items-under-a-watch-folder.md).
 - **01-10-2026: two files whose names lied.** `statics/hoodie.jpg` held WebP bytes and
   `statics/wallet.png` JPEG bytes. Premiere picks its importer from the extension, so both imported
   nothing while `importFiles` returned success; the only clue was "imported but no project item
@@ -984,7 +987,7 @@ aac aif png jpg jpeg gif webp tif psd ai. Not svg: Premiere cannot import it.
 - **Failures:** an import that fails `maxAttempts` (3) times is listed under **Gave up** and retried
   only on demand.
 - **Only items whose media path is under a watch folder are ever touched**
-  ([ADR 0003](docs/adr/0003-only-items-under-a-watch-folder.md)).
+  ([ADR 0003](../adr/0003-only-items-under-a-watch-folder.md)).
 
 ### 14.6 The deletion guard
 
@@ -1002,7 +1005,7 @@ Before removing anything the mirror collects the nodeIds referenced by every seq
 |---|---|
 | One cycle at a time | A slow import batch must not be lapped by the next tick: both would decide to import the same file. |
 | Budget: 20 actions or ~2 s per cycle, self-tuning, shared by all folders | 20 imports blocked Premiere's UI for up to 3.1 s. A chunk that overruns halves itself (floor 5); a fast one doubles back to the cap. A cursor resumes where the budget stopped, so no folder starves. |
-| Additive work runs alone, destructive work asks | `ensureBin`, `import`, `refresh` run by themselves; `remove`, `changePath` and `removeBin` wait under **Needs you** ([ADR 0004](docs/adr/0004-destructive-changes-ask.md)). |
+| Additive work runs alone, destructive work asks | `ensureBin`, `import`, `refresh` run by themselves; `remove`, `changePath` and `removeBin` wait under **Needs you** ([ADR 0004](../adr/0004-destructive-changes-ask.md)). |
 | The project is re-checked every cycle | Switch projects and the mirror drops its plan and loads the new project's sidecar and memory. A project with no enabled watch folders is left alone, and an unsaved project can have none. |
 | Memory written at once, project saved when quiet | The memory is one small atomic write. `project.save()` waits until the mirror has been quiet for 2 minutes, so a run of imports gives one save. |
 | Stop flushes a pending save | It saves only a change this mirror made, to the project it made it in, re-checking the project first. Tested, not yet watched in Premiere. |
