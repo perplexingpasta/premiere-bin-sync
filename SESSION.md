@@ -1,25 +1,24 @@
-# Runbook — running the mirror
+# Runbook: running the mirror
 
-What a session looks like, what the numbers mean, and what to do when something looks off. The
-design and the verification record live in bin-sync-PLAN.md (section 14); this is the operational page.
+What a session looks like, what the numbers mean, and what to do when something looks wrong. How to
+install it and what each setting does is in [README.md](README.md); the design and the verification
+record are in [bin-sync-PLAN.md](bin-sync-PLAN.md) (section 14).
 
 ## Before
 
-1. **Restart Premiere if the panel was updated.** CEF caches the panel's files, and the engine is
-   loaded once at panel boot, so a code change needs a restart to take effect. The install itself
-   never needs repeating.
-2. **Open the project you want mirrored.** It must be **saved inside `ads/`** — that is the binding
-   rule, and it is what stops the mirror touching a project that has nothing to do with this folder.
-   `B2A4_26.prproj` lives at `ads/projects/B2A4C1 - personalized DIY angle emily ai ugc/`, so it
-   qualifies.
-3. `Window > Extensions > Bin Sync`.
+1. **Restart Premiere if the panel was updated.** The panel's code is loaded once, when Premiere
+   starts, so a change needs a restart. The install itself never needs repeating.
+2. **Open a saved project**, then `Window > Extensions > Bin Sync`. The panel runs its self-tests
+   first, and does nothing at all until they pass.
+3. **Give it a watch folder** if the project has none (README, "Using it").
 
-The pill top-right says which state it is in: **stopped · watching · working · paused · error**.
+The pill top right says what it is doing: **stopped · watching · working · paused · error**.
 
-## Preview first, for any project the mirror has not seen
+## Preview first, for a project the mirror has not seen
 
-**Preview only** reads the folder and the project, plans everything, and applies none of it. This is
-the real output for `B2A4_26.prproj` on 01-10-2026, its first ever run:
+A project the mirror has never run on gets a **Preview** automatically: it reads every watch folder
+and the project, plans everything, and applies none of it. **Preview only** runs it again by hand.
+The line looks like this (the real v1 numbers for `B2A4_26.prproj`, 01-10-2026, its first run):
 
 ```
 Preview (nothing applied): 268 files on disk · 195 automatic · 0 waiting for you ·
@@ -31,86 +30,91 @@ Read four numbers:
 
 | Number | What it means |
 |---|---|
-| `files on disk` | must match what you expect in `ads/` (268 today). If it is 0, the watched folder is not readable and the panel says so. |
-| `bins to create` | the part of the folder structure this project does not have yet. It is 25 here rather than 29 because four bins already existed by hand. |
+| `files on disk` | what the watch folders hold. If it is 0, a folder cannot be read, and its row says so. |
+| `bins to create` | the bins this project does not have yet. Bins you already made by hand are reused. |
 | `imports` | **the real cost of the first run**: this many new items appear in the project. |
-| `already in the project and left alone` | items you imported yourself. The mirror adopts them exactly where they are — it never re-files, never duplicates, never asks. |
+| `already in the project and left alone` | items you imported yourself. The mirror records them where they are; it never moves, duplicates or asks about them. |
 
-`imports + already there` should equal `files on disk`. When it does, nothing on disk is
-unaccounted for.
+`imports + already there` should equal `files on disk`. When it does, nothing on disk is unaccounted
+for. If it looks right, press **Start mirror**. From then on this project starts by itself when opened.
 
-Two more things are informational, not problems: `N waiting for you` (removals, renames and
-empty-bin deletions never run unattended) and anything under **Needs a look** (a conflict, explained
-in a sentence).
+## A normal run
 
-## A normal run, start to finish
+1. **Bins first, then imports.** A batch is at most 20 actions, so the first batch or two can hold
+   zero imports.
+2. **A batch blocks Premiere for 1 to 3 seconds** (20 imports measured 1.9 to 3.1 s). If a batch runs
+   long, the next one shrinks (20 → 10 → 5) and grows back when the machine keeps up. That is the
+   mirror pacing itself, not a fault.
+3. **A file you drop in appears within a few seconds.** The log shows `Change in <folder> - looking
+   now.` and then `Bin Sync: 1 imported into <bin>`, and the same line goes to `Window > Events`.
+4. **A full check runs every 60 s anyway** (the `safety scan` dropdown), in case a change was missed.
+   The numbers line counts what started each check: `checks 4: 1 start · 3 safety`.
+5. **The project is saved after two quiet minutes:** `Project saved (quiet for 120s after the last
+   change)`. Not on every batch, on purpose.
+6. **Stop saves at once** if the mirror made changes it has not saved yet. *Tested, not yet watched
+   in Premiere.*
 
-Press **Start mirror**. The reference run — the whole of `ads/` into `B2A4_26.prproj` — took 2m22s
-for 195 actions, in this shape:
+Switching to a project with no watch folders, or an unsaved one, makes the mirror go quiet and say
+why once.
 
-1. **Bins are created first.** The plan is ordered that way, and a batch is at most 20 actions, so
-   the first batch or two can legitimately contain **zero imports**.
-2. **Then imports land.** A batch blocks Premiere's UI for 1–3 s (measured: 20 imports = 1.9–3.1 s),
-   which is why the batch is capped — and why the cap shrinks itself, 20 → 10 → 5, the moment a batch
-   overruns the budget. That is the loop tuning itself to this machine, not a fault.
-3. **A file dropped into `ads/` appears in the project within a few seconds** once the backlog is
-   done. New folders become bins on their own.
-4. **After two minutes with no changes** the log shows `Project saved (quiet for 120s after the last
-   change)`. Premiere is not saved on every batch, on purpose.
-5. **Stop saves on the spot** if the mirror has changes it never got to save:
-   `Saved the project on Stop - it had changes the mirror made.` If the project it changed is no
-   longer the open one, it says so instead of saving a project the mirror never touched.
-   *Tested, not yet watched in Premiere* - and it cannot run at all in a panel that was already open
-   when the panel's code last changed, because the engine is loaded once at panel boot.
+## What it asks, and what each answer does
 
-The mirror also goes quiet by itself the moment you switch to a project outside `ads/`, and says so
-once.
+All of these wait under **Needs you**. Nothing is lost whichever way you answer.
 
-## What it will not do
+| You did | It asks | Yes | No |
+|---|---|---|---|
+| Deleted a file on disk (it waits until the file has been missing for 5 checks **and** 60 s) | remove it from the project? | removed, unless it is on a timeline: then **Remove anyway** (also takes it out of sequences) | the item stays, and it is not asked again |
+| Renamed a file on disk (same size and timestamp) | point the item at the new file? | re-pointed, timeline uses kept | the new file comes in as a new item |
+| Deleted a folder whose bin the mirror made | delete the bin? | deleted, if empty | the bin stays |
+| Changed a folder's **Put it in** or **Subfolders** | re-file N items? | items move to the new place | items stay; new files still follow the new setting |
+| Added frames to an image sequence already in | re-read the longer range? | the same clip, re-read | left as it is |
+| Clicked **Stop watching this folder** | keep or remove what it brought in? | removes unused items and its empty bins | the project stays as it is |
 
-- **Nothing you already have is moved, renamed or deleted.** Removals and renames are questions under
-  **Needs you**, each with a yes and a no.
-- **Bins you made yourself are never deleted**, only emptied of mirrored items that no longer exist.
-- **Nothing outside `ads/` is touched.** Only items whose media path is under the watched folder are
-  managed; captions, presets and sequences have no media path and are invisible to it.
-- **No `.prproj`, `.cfa`, `.pek`, `Adobe …` folder, `.zip`, `.md` or partial download is imported.**
-- **A file whose contents contradict its name is never imported.** Premiere picks its importer from
-  the extension, so a JPEG named `.png` can only fail. The panel names the file and the rename that
-  fixes it instead of retrying it forever.
+Two things happen without a question, because nothing is lost:
+
+- **A file replaced in place** (same name, new contents) is re-read in the same item, so timeline uses
+  survive.
+- **A bin the mirror made, renamed by you in Premiere**, is followed: new files go into it.
+
+And one pauses instead of asking: **a bin the mirror made, deleted by you with its items**, pauses
+that folder. Its row offers **Recreate** (the files come back in) or **Stop watching**.
 
 ## If something looks wrong
 
 | What you see | What it is |
 |---|---|
-| First batch: `0 imports`, `bins to create 25` | correct. Bins precede imports in the ordered plan. |
-| Batch sizes shrinking from 20 to 5 | correct. The budget halves when a batch overruns ~2 s of blocked UI, and grows back when the machine keeps up. |
-| **Not imported — the name does not match the contents** | the bytes contradict the extension. The card names the file and the rename that fixes it. Two cases found on the first live run (`statics/hoodie.jpg` held WebP, `statics/wallet.png` held JPEG) were renamed to `.webp` / `.jpg` on 01-10-2026 and import normally now. |
-| `paused — the open project is outside the watched folder` | the guard. Save the project inside `ads/`, or switch back to one that is. |
-| `hold on: the watched folder looks empty while N mirrored files are missing` | the drive is not mounted, or the folder moved. Every removal and bin deletion is suppressed until it is back. |
-| `refuse: item is used in a sequence` in the log | the deletion guard. The item stays; the panel then offers **Remove anyway** for that one file. |
-| `A different project is open, so the mirror's file records start fresh here` | correct. The mirror's memory belongs to one project; a different one starts the file bookkeeping again and adopts whatever that project already holds. Without it, everything would be reported as "on disk but not in the project" — and never imported. |
-| Premiere stops responding during a batch | a dialog appeared despite `suppressUI`. Wait 30 s, dismiss it by hand, press Stop, and paste the wording — that failure class is the one thing the design forbids. |
-| `Escape self-test FAILED` | every button stays disabled on purpose: the two languages disagree about encoding, so no command can be trusted. |
+| First batch: `0 imports`, many bins to create | correct. Bins come before imports. |
+| Batch sizes shrinking from 20 to 5 | correct. The mirror slows down when a batch blocks Premiere for more than about 2 s. |
+| **Not imported**: the file contains X data, but its name says Y | the name lies (a WebP called `.jpg`). Premiere picks its importer from the name, so it can only fail. Rename it as the card says; it comes in on the next check. |
+| **Not imported**: this file looks broken or unfinished | its contents do not start like any file of that type (junk, an empty file, an error page saved as `.mp4`). Replace it with a good copy. |
+| **Gave up** | an import failed 3 times. It is retried only when you ask. |
+| A folder's row says **offline** | the drive is unplugged or the folder moved. Nothing of that folder is removed while it is offline; the other folders carry on, and it resumes by itself. |
+| A folder's row says its bin was deleted | you deleted the mirror's bin in Premiere. **Recreate** or **Stop watching**. |
+| `refuse: item is used in a sequence` in the log | the deletion guard. The item stays; the panel then offers **Remove anyway**. |
+| Premiere stops responding during a batch | a Premiere dialog is open (most likely **File Import Failure**: a file that starts like a real file but is broken further in). Click OK, then press Stop and note which file it named. |
+| `Escape self-test FAILED` | every button stays disabled on purpose: the panel and Premiere disagree about how text is passed, so no command can be trusted. |
 
-## Renaming and deleting on disk — what happens, and what is still untested
+## Proven in Premiere, and not yet
 
-| You do | The mirror asks | It is |
-|---|---|---|
-| Rename a file (same size and timestamp) | re-point the project item (keeping every timeline link) or import a fresh second item | **never done yet in a real project** - the one attempted was re-pointed by Premiere first, so the mirror had nothing to do |
-| Delete a file, then wait for 5 scans **and** 60 s | remove it from the project, or keep it | **never done yet in a real project** |
-| Delete a folder whose bin the mirror created | delete the bin, or keep it | **never done yet in a real project** |
-| Replace a file's contents in place | nothing - it re-links silently | **never done yet in a real project** |
-| Stop the mirror inside the two-minute quiet window | nothing - it saves the project itself | **tested only**, five cases (not dirty, switched project, failed save, changed mid-save, normal). Verify it once on a real Stop: the log should say `Saved the project on Stop` |
+Watched in Premiere 26.5.1 (dates and exact results in the plan's progress table and section 14.8):
+imports into the right bins, adoption of items you already had, ignored files, restart with no
+duplicates, several folders at once, an offline folder, the folder list and its editor, auto-start
+and Preview, **Stop watching** with Remove (including the in-use guard and Remove anyway), colour
+labels, Import Date, Events lines, image sequences, reacting to changes on disk, the quiet save,
+following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, and broken
+files listed instead of imported.
 
-All of the first four are questions, never automatic, and all of them are recoverable: a failed
-removal leaves the item visible and the plan proposes it again, and a re-point that Premiere refuses
-leaves the item exactly as it was. The cheapest deliberate test is to delete one throwaway file from
-`ads/`, wait a minute, and answer the question.
+**Not yet watched in Premiere:** a file renamed on disk, a file deleted on disk (the question after
+5 checks and 60 s), a file replaced in place, a deleted folder's bin, and Stop saving at once. All of
+them are questions or harmless, and each is covered by tests. The plan's final acceptance (section
+12) runs the deleted-file case.
+
+**Known gap:** a file moved on disk whose old item has gone offline in the project is imported again
+instead of matched to the old item.
 
 ## Rollback
 
-**Forget the mirror's memory** (developer row) makes the mirror treat the open project as a stranger:
-next cycle it adopts whatever is already there and imports only what is missing. It deletes nothing.
+**Forget the mirror's memory** (developer row) makes the mirror treat the open project as new: the
+next cycle adopts whatever is already there and imports only what is missing. It deletes nothing.
 
-Uninstall: `powershell -File install.ps1 -Uninstall` (the installed panel, and with `-ClearDebugFlags` the
-registry values too).
+To stop it for good: untick **Watching** on each folder, or uninstall (README).

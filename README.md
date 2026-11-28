@@ -1,23 +1,18 @@
 # Premiere Bin Sync
 
-A CEP panel that mirrors a folder on disk into Premiere project bins — so media you drop into
-`brands/cupidsgram/ads/` appears in the project without being imported by hand.
+A CEP panel for Premiere Pro that mirrors folders on disk into project bins. Drop a file into a
+watched folder and it appears in the right bin within a few seconds, without importing it by hand.
+Anything that would remove or move what you already have is a question in the panel, never automatic.
 
-**Status: built, and running the real folder into the real project.** 231 tests pass
-(`node --test test/*.test.js`). The first full run mirrored `B2A4_26.prproj` on 01-10-2026 - 195
-actions in 2m22s, **268 files on disk = 170 imported + 98 already there**, a bin holding 76 items
-placed by hand left untouched, 25 bins created, 0 conflicts, and the project saved after quiet.
-**Not yet exercised in a real project: renames, refreshes, removals** - which is why those three only
-ever run as questions in the panel, never unattended. [SESSION.md](SESSION.md) is the runbook:
-Preview first for any project the mirror has not seen.
+**Status: v2.** Any number of watch folders per project, each with its own settings, kept in a small
+file next to the project. Built and checked in Premiere 26.5.1 step by step (see the progress table
+in [bin-sync-PLAN.md](bin-sync-PLAN.md)); the final acceptance run (plan section 12) is still to do.
+277 tests pass (`node --test test/*.test.js`).
 
-Two files in `ads/statics/` were renamed on that first run (`hoodie.jpg` held WebP bytes,
-`wallet.png` held JPEG bytes); the mirror now detects that class of file and reports the rename
-instead of letting Premiere fail on it silently.
-
-Read [bin-sync-PLAN.md](bin-sync-PLAN.md) for the plan, the locked decisions, the verified facts and
-the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the words, and `docs/adr/` records
-the decisions behind the tool's shape.
+[SESSION.md](SESSION.md) is the runbook: what a session looks like, what the numbers mean, and what
+to do when something looks wrong. [bin-sync-PLAN.md](bin-sync-PLAN.md) is the plan of record: the
+decisions, the proven facts and the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the
+words, and `docs/adr/` records the decisions behind the tool's shape.
 
 ## Install
 
@@ -25,132 +20,162 @@ the decisions behind the tool's shape.
 install.cmd
 ```
 
-(equivalent: `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`)
+(the same as `powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1`)
 
 What it writes, so nothing is a surprise:
 
-- `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync` — a **copy** of `extension\` (which
-  holds the panel and the engine, so it works on a PC without this repo). For development,
-  `install.ps1 -Dev` makes a **junction** to `extension\` instead, so edits here are live in Premiere.
-  `make-package.ps1` builds `distin-sync-<version>.zip` to install on another PC.
-- `HKCU\Software\Adobe\CSXS.9 … CSXS.15` → `PlayerDebugMode = "1"` (string) — Adobe's flag that
-  lets unsigned CEP extensions load. Required for any self-built panel. Applied to the whole range
-  because it is unclear which version key 26.5 reads.
+- `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`: a **copy** of `extension\`, which holds the
+  panel and the engine, so it works on a PC without this repo. For development, `install.ps1 -Dev`
+  makes a **junction** (a link) to `extension\` instead, so edits here are live after a Premiere restart.
+- `HKCU\Software\Adobe\CSXS.9` to `CSXS.15`: `PlayerDebugMode = "1"`, Adobe's switch that lets a
+  self-built (unsigned) panel load. Set across the range because it is unclear which one 26.5 reads.
 
-Then **restart Premiere** (CEP only scans extensions at launch). The panel appears as
+Then **restart Premiere** (it only looks for panels at launch). The panel is under
 `Window > Extensions > Bin Sync`.
 
-## The spike (step 1) is done
+### On another PC
 
-The probe panel that proved the platform on this machine - four things, all of them now facts rather
-than hopes - is kept at `extension/jsx/spike.jsx` and is **no longer loaded by the host**. The four
-things it proved, and the two documented APIs it disproved, are recorded in bin-sync-PLAN.md,
-section 14.2. Nothing in the shipped panel depends on pressing a button in the right order any more.
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File make-package.ps1
+```
 
-## Uninstall
+builds `dist\bin-sync-<version>.zip`. Copy it over, unzip it, run `install.cmd` from inside, restart
+Premiere. Nothing on the other PC depends on this repo or on this PC's folders.
+
+### Uninstall
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 ```
 
-Add `-ClearDebugFlags` to also remove the `PlayerDebugMode` values. The spike's test clip sits at
-`%LOCALAPPDATA%\PremiereBinSync\spike\test-clip.mp4`, the mirror's memory (one file per project) in
-`%LOCALAPPDATA%\PremiereBinSync\projects\`, and the panel's daily log files in
-`%LOCALAPPDATA%\PremiereBinSync\logs\` - all of it can simply be deleted. Each project's watch
-folders live beside it, in `<Project>.binsync.json`.
+Add `-ClearDebugFlags` to remove the `PlayerDebugMode` values too. The mirror's own files (below) can
+simply be deleted.
 
 ## Using it
 
-1. `Window > Extensions > Bin Sync` (the panel keeps working in Premiere builds this was never
-   tested against, but it refuses to do anything until its own self-tests pass).
-2. Open a project. The mirror runs for it if its `<Project>.binsync.json` (beside the `.prproj`)
-   names watch folders; the panel then shows what it is watching, and otherwise stays paused and
-   says why. A project can have any number of watch folders, as long as none sits inside another,
-   and each has its own target: a wrapper bin, the project root, or an existing bin, with subfolders
-   nested, flattened or ignored. A folder that cannot be read (an unplugged drive) is skipped and
-   shown as offline, the others carry on, and it resumes by itself. A project saved inside
-   `brands/cupidsgram/ads/` gets that file automatically the first time the panel sees it, set up
-   exactly as before (all of `ads/`, subfolders as top-level bins, loose files in a bin called `ads`).
-   Folders are added in the panel's **Watch folders** card: **+ Add** (a folder picker), dragging a
-   folder from Explorer onto the panel, or **Watch this project's folder**. Click a folder's row to
-   change its settings (each change is saved to the file at once) or to **Stop watching** it, which
-   then asks under **Needs you** whether to keep or remove what it brought in. The project has to be
-   saved first, because the file lives next to it.
-3. A project the mirror has run on before starts by itself when it is opened. A project it has never
-   run on gets a **Preview** (read-only) automatically and waits: check it, then press **Start mirror**.
-4. Files you drop into the folder appear in the project within a few seconds. New subfolders become
-   nested bins. Each item gets an **Import Date** (add the column through the Project panel's
-   Metadata Display), and a folder with a colour label gives that colour to its items and the bins
-   the mirror made; changing the colour recolours them all on the next cycle. Every cycle that
-   brings something in leaves one line in **Window > Events** (`Bin Sync: 5 imported into stills`).
-   With **Image sequences** on, numbered stills (`frame_001.png` ...) become **one** clip once no
-   frame has changed for 10 s; if the render later grows, the panel asks before re-reading it.
-5. Anything destructive - a file deleted on disk, a rename, a bin whose folder is gone - arrives in
-   **Needs you** with a yes/no, and a sentence explaining what it means.
+1. **Open a saved project** and the panel. The project must be saved, because its watch folders
+   are kept in a file next to it.
+2. **Add a watch folder** in the **Watch folders** card: **+ Add** (a folder picker), drag a folder
+   from Explorer onto the panel, or **Watch this project's folder**. A project can have any number,
+   as long as none sits inside another and no two go into the same bin.
+3. **Check the Preview, then press Start mirror.** A project the mirror has never run on gets a
+   read-only Preview and waits for you. A project it has run on before starts by itself when opened.
+4. **Drop files in.** They appear within a few seconds: the panel reacts to changes in the folder, and
+   also does a full check every 60 s in case it missed one (`safety scan` dropdown: 30 s / 60 s / 5 min).
+   Each cycle that brings something in leaves one line in `Window > Events`
+   (`Bin Sync: 5 imported into stills`), and every item gets an **Import Date** (add the column through
+   the Project panel's Metadata Display).
+5. **Answer what it asks** under **Needs you**. Each question has a yes, a no, and one sentence on
+   what it means.
 
-The full walkthrough, including what the numbers mean and what to do when something looks wrong, is
-in [SESSION.md](SESSION.md).
+### Each folder's settings
+
+Click a folder's row to open its settings. Every change is saved at once.
+
+| Setting | What it does |
+|---|---|
+| **Put it in** | *a bin named after the folder* (you can rename it), *the project root* (each subfolder becomes a top-level bin), or *an existing bin* (a path such as `Footage/Day 1`). |
+| **Loose files bin** | Only with *the project root*: the bin for files sitting directly in the folder. Empty = the project root itself. |
+| **Subfolders** | *nest* (one bin per subfolder), *flatten* (everything into one bin), *ignore* (only files directly in the folder). |
+| **Colour label** | Gives that colour to the folder's items and to the bins the mirror made. Changing it recolours them all on the next cycle. |
+| **Image sequences** | Numbered stills (`frame_001.png` ...) come in as **one** clip once no frame has changed for 10 s. If the render later grows, the panel asks before re-reading it. |
+| **File types** | Empty = the usual media types. Otherwise only these, for example `.wav, .mp3`. |
+| **Skip folders** | Folder names to skip, comma-separated; `/pattern/` for a pattern. |
+| **Watching** | Untick to pause this folder; nothing it brought in is touched. |
+| **Stop watching this folder** | Removes it from the list, then asks under **Needs you**: keep what it brought in, or remove it. |
+
+Changing **Put it in** or **Subfolders** sends new files to the new place at once. If items already
+in the project would move, you get one question: **Re-file N items?** Yes moves them; no leaves them.
+
+### What it does when you change things in Premiere
+
+- **Rename a bin the mirror made:** it follows the new name. No question.
+- **Delete a bin the mirror made, with its items:** that folder pauses, and its row offers
+  **Recreate** (bring the files back) or **Stop watching** (leave the project as it is).
+- **Move an item into another bin yourself:** it stays where you put it, and a re-file skips it.
+
+### What it never does
+
+- Remove, move or re-point anything without asking: a file deleted on disk, a file renamed on disk, an
+  empty bin whose folder is gone, a re-file. All of these are questions.
+- Delete a bin you made yourself.
+- Touch anything that is not under a watch folder. Captions, presets and sequences have no file on
+  disk, so the mirror cannot even see them.
+- Import project files, Premiere's cache files, `Adobe ...` folders, zips, documents or a file still
+  being written.
+- Hand Premiere a file it cannot read: one whose contents contradict its name (a WebP called `.jpg`),
+  or one that looks broken (junk, an empty file, an error page saved as `.mp4`). Those are listed
+  under **Not imported**, with what to do.
+
+## The files it keeps
+
+| File | What it is |
+|---|---|
+| `<Project>.binsync.json`, next to the `.prproj` | The project's watch folders and their settings. Copy it with the project and the setup comes along. Paths inside the project's folder are stored relative to it. |
+| `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json` | The mirror's memory for one project: which file became which item, which bins it made, what you answered. **Forget the mirror's memory** (developer row) clears it; the next cycle then adopts what is already in the project and imports only what is missing. |
+| `%LOCALAPPDATA%\PremiereBinSync\settings.json` | Optional machine-wide defaults (media types, timings). Missing = built-in defaults. No folder path ever lives here. |
+| `%LOCALAPPDATA%\PremiereBinSync\logs\panel-YYYY-MM-DD.log` | The panel's log, one file per day. |
+
+A project saved inside `brands/cupidsgram/ads/` with no `.binsync.json` gets one the first time the
+panel sees it, set up as v1 was: all of `ads/`, subfolders as top-level bins, loose files in a bin
+called `ads`.
 
 ## Layout
 
 ```
-extension/             the panel itself, engine included (this is what gets copied into AppData)
+extension/             the panel, engine included (this is what gets copied into AppData)
   CSXS/manifest.xml    bundle id, host range, CEF flags + ScriptPath for the ExtendScript
   index.html           panel UI
+  js/panel.js          CEP glue: the ExtendScript bridge, the log
   js/host.js           Node-side driver: index/apply/save/selfTest, chunking, result parsing
-  js/panel.js          CEP glue: the ExtendScript bridge (two routes), the log
-  js/ui.js             everything on screen: status, the folder list and its editor, approvals,
-                       preview, flagged items, conflicts
-  js/panel-host.js     the app: engine + host layer + timer loop + approvals, the folder edits, the
-                       supervisor (auto-start or Preview when a project is opened), unwatch
-  jsx/binsync.jsx      the real Premiere side: index, apply, import-then-move, guards, batching
-  jsx/spike.jsx        the step-1 probe panel, kept as the record of the platform spike (not loaded)
-  jsx/spike2.jsx       the v2 step-5 probes (labels, Import Date, Events, stills sequences, batch
-  js/spike2.js         labelling) and their panel side (fs.watch, folder picker, drag-drop): the
-                       developer row's Run spikes / Clean up spikes. Throwaway projects only
-  engine/              pure Node, no Premiere: config, paths, protocol, scanner, planner, sniff
-                       (contents vs file name), loop (every folder, one shared budget), mapping
-                       (which bin a file goes in), memory (one file per project), watchconfig
-                       (the sidecar next to the project, its edits, and the ads/ migration),
-                       unwatch (keep or remove what a folder brought in once it is not watched)
-    dryrun.js          preview the action list for a real project or folder - writes nothing
-install.ps1 / .cmd     install (copy, or -Dev junction) + verify (and -Uninstall)
+  js/ui.js             everything on screen: status, the folder list and its editor, Needs you,
+                       preview, not imported, flagged items, conflicts
+  js/panel-host.js     the app: engine + host layer + loop + answers, folder edits, the supervisor
+                       (auto-start or Preview when a project is opened), unwatch, pause / Recreate
+  jsx/binsync.jsx      the Premiere side: index, apply, import-then-move, guards, batching
+  jsx/spike.jsx        the v1 platform probe, kept as a record (not loaded)
+  jsx/spike2.jsx       the v2 step-5 probes and their panel side (developer row: Run spikes /
+  js/spike2.js         Clean up spikes). Throwaway projects only
+  engine/              pure Node, no Premiere:
+    config.js          built-in defaults, merged with settings.json
+    paths.js           path rules (case, separators, "is under")
+    protocol.js        the wire format between Node and ExtendScript
+    scanner.js         reads a folder; sniff.js checks contents against the file name
+    planner.js         one folder's plan: imports, refreshes, re-points, removals, questions
+    mapping.js         which bin a file goes in; following bin renames
+    loop.js            every folder per cycle, one shared work budget, save when quiet
+    watcher.js         reacts to changes on disk
+    memory.js          one memory file per project
+    watchconfig.js     the .binsync.json file, its edits, and the ads/ migration
+    unwatch.js         keep or remove what a folder brought in once it is not watched
+    dryrun.js          preview the plan for a real project or folder - writes nothing
+install.ps1 / .cmd     install (copy, or -Dev junction), verify, -Uninstall
 make-package.ps1       build dist/bin-sync-<version>.zip for another PC
-test/                  unit + integration tests, no Premiere and no dependencies
-  helpers/fake-premiere.js   a mock Premiere, so the real .jsx can be executed in Node
+test/                  tests, no Premiere and no dependencies
+  helpers/fake-premiere.js   a mock Premiere, so the real .jsx runs in Node
   panel-contract.test.js     the three real panel files, run against that mock and a DOM stub
-bin-sync-PLAN.md       the plan of record: steps, decisions, proven facts, rules, incidents
+bin-sync-PLAN.md       the plan of record
 CONTEXT.md             the glossary
 docs/adr/              the decisions behind the tool's shape, one short file each
-SESSION.md             the runbook: preview, then the first real run
+SESSION.md             the runbook
 ```
 
 ## Tests and the dry run
 
 ```
-node --test test/*.test.js    # 231 tests: paths, protocol, scanner, sniff, planner, the bin
-                              #             mapping, memory, the sidecar and migration, unwatch, image sequences, the dry run,
-                              #             the loop's budget/trust/save/stop rules across several
-                              #             folders, escape parity with the real .jsx, the whole loop
-                              #             through a mock Premiere, and the three real panel files
-                              #             against that mock + a DOM stub
-node extension/engine/dryrun.js --project "D:\Edits\MyEdit.prproj"      # exact Preview of a project
-node extension/engine/dryrun.js --project "..." --index "...\index-<key>.tsv"   # against its real index
+node --test test/*.test.js
+node extension/engine/dryrun.js --project "D:\Edits\MyEdit.prproj"                 # the exact Preview
+node extension/engine/dryrun.js --project "..." --index "...\index-<key>.tsv"      # against its real contents
 node extension/engine/dryrun.js --root "D:\some\folder" --limit 30 --json
 ```
 
-`--index` takes the file the panel's **Export index** button (developer row) writes to
-`%LOCALAPPDATA%\PremiereBinSync\index-<key>.tsv`. With `--project` the dry run reads that project's
-sidecar and its memory, all read-only, and prints one section per watch folder plus the totals. For
-a project in `ads/` that has no sidecar yet, add `--legacy-root "<path to ads>"` to preview the one
-the migration would create.
+No dependencies and no Premiere. The tests run the real shipped files, so they cannot drift from the
+code: `helpers/fake-premiere.js` reproduces the quirks that shaped the design (`importFiles` ignores
+its target bin), which lets the real `binsync.jsx` run end to end in Node.
 
-Zero dependencies, no Premiere involved. The tests read the real shipped files and extract the
-functions they exercise, so they cannot drift from the code that runs. `helpers/fake-premiere.js` is
-a mock Premiere that reproduces the quirk that shaped the design (`importFiles` ignores its target
-bin), which lets the real `binsync.jsx` be driven end to end in Node.
-
-`dryrun.js` is the safety valve: it turns a real folder into the exact list of things the mirror
-would do - every bin it would create, every file it would import and where - without touching
-Premiere, writing state, or moving a byte. Run it against a big folder before trusting the panel
-with it.
+The dry run turns a real project into the exact list of what the mirror would do (every bin, every
+import and where it goes) without touching Premiere or writing anything. With `--project` it reads
+that project's `.binsync.json` and memory and prints one section per folder. `--index` takes the
+file the panel's **Export index** button (developer row) writes to
+`%LOCALAPPDATA%\PremiereBinSync\index-<key>.tsv`. For a project in `ads/` with no `.binsync.json`
+yet, add `--legacy-root "<path to ads>"` to preview the one the migration would create.
