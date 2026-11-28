@@ -1,0 +1,656 @@
+# Bin Sync panel redesign: plan
+
+This plan turns the Bin Sync panel from a tool built for its developer into one any Premiere editor
+understands at a glance. The engine underneath stays as it is. The work is done **test first**, in
+phases. Each phase ends with checks the implementing agent runs on its own work before it moves on.
+
+**Status:** not started. The design was settled in a design interview on 2026-11-28 and approved as a
+clickable mockup the same day.
+
+**Do not re-open a locked decision while implementing.** If one turns out to be impossible, stop and
+report it to the user.
+
+---
+
+## Progress (update this at the end of every phase)
+
+| Phase | Status | Tests (pass / new / seen failing first) | Commit | Notes |
+|---|---|---|---|---|
+| 0. Baseline and test harness | not started | 286 / 0 / 0 at the start | | |
+| 1. Status line and Not set up | not started | | | |
+| 2. Runs on its own, Pause remembered, big import asks | not started | | | |
+| 3. One Needs you list, asked in groups | not started | | | |
+| 4. Answers that fix things | not started | | | |
+| 5. Folder list and folder settings | not started | | | |
+| 6. Activity, settings file and hidden developer tools | not started | | | |
+| 7. Look, keyboard and screen readers | not started | | | |
+| 8. Docs and the Premiere acceptance run | not started | | | |
+
+---
+
+## 0. Read this first
+
+### Documents, and why each one matters
+
+| Read | Why |
+|---|---|
+| [`CONTEXT.md`](../CONTEXT.md) | The project's words. Test names, button labels and panel text use these terms and avoid the ones marked _Avoid_. These terms are new or changed for this redesign: **Needs you**, **Needs a look**, **Re-file**, **Big import**, **Paused**, **Not set up**, **Activity**. |
+| [`docs/adr/0001-cep-panel-not-uxp.md`](adr/0001-cep-panel-not-uxp.md) | Why this stays a CEP panel. A UXP port is out of scope. |
+| [`docs/adr/0002-identity-by-media-path.md`](adr/0002-identity-by-media-path.md) | Items are known by their media path. "Import it again" and "Leave it out" key on this. |
+| [`docs/adr/0003-only-items-under-a-watch-folder.md`](adr/0003-only-items-under-a-watch-folder.md) | The mirror only touches items under a watch folder. Nothing in this redesign widens that. |
+| [`docs/adr/0004-destructive-changes-ask.md`](adr/0004-destructive-changes-ask.md) | Removals, renames, bin deletions and re-files still ask. This redesign only changes **how** they are asked (grouped, in one list), never **whether**. |
+| [`docs/adr/0005-start-on-add-ask-on-big-import.md`](adr/0005-start-on-add-ask-on-big-import.md) | Why the first-time "Preview, then Start" step goes, and why big imports still ask. Phase 2 builds this. |
+| [`docs/adr/0006-panel-may-rename-a-mismatched-file.md`](adr/0006-panel-may-rename-a-mismatched-file.md) | The panel's first and only write into a watch folder. Phase 4 builds this, with its limits. |
+| [`docs/design/screens.md`](design/screens.md), and the live mockup (private to the owner: https://claude.ai/artifact/AM6P8yMz5B6MZgBqG8PVaj) | **The visual spec.** One section per screen: 1 Not set up, 2 Save your project to start, 3 Main, 4 Big import, 5 Needs you, 6 Folder settings, 7 Paused, 8 Activity. Copy wording, layout and colours from here. Where the file and the live mockup differ, the file wins. To see a screen, open [`docs/design/screens/<Name>.html`](design/screens/) in a browser: a plain copy of each screen as it first looks, with the click-only parts kept in the markup as `hidden`. |
+| [`docs/archive/bin-sync-PLAN.md`](archive/bin-sync-PLAN.md), section 0 and section 14 | How the v2 build was run, the verified Premiere facts and the past incidents. Read section 14 before any Premiere check. |
+| [`README.md`](../README.md), [`SESSION.md`](../SESSION.md) | User docs. Both describe the **old** panel (pill, Start, Preview first). Phase 8 rewrites them. Do not trust them for how the new panel behaves. |
+| `C:\Users\rexon\.claude\plans\since-this-extension-is-cozy-zebra-of-0b38745b-cbc5-45fd-aac1-3dd485b797fc.md` | The approved design plan this file expands, with the 16 decisions in the user's own order. |
+
+### Where the code is
+
+| What | Path |
+|---|---|
+| Panel markup and CSS | `extension/index.html` |
+| Drawing the panel (no logic, no `innerHTML`) | `extension/js/ui.js` (`createUi(handlers)` returns `{ render(view) }`) |
+| Wiring: project, folders, loop, answers | `extension/js/panel-host.js` |
+| CEP bridge and log file | `extension/js/panel.js` |
+| Engine (pure Node, unit-tested) | `extension/engine/` (`planner.js`, `loop.js`, `memory.js`, `watchconfig.js`, `config.js`, …) |
+| Panel tests (real panel files, mock Premiere, DOM stub) | `test/panel-contract.test.js` |
+| Mock Premiere and temp folders | `test/helpers/fake-premiere.js`, `test/helpers/fixture.js` |
+| Manifest | `extension/CSXS/manifest.xml` (`<Icons/>` is empty today) |
+
+What the panel does today, in one paragraph: `panel-host.js` finds the open project, reads its
+sidecar, and builds one `view` object (status, binding, plan, folders, unwatch questions). It hands
+that object to `ui.render(view)`, which draws 8 cards: the pill, the project line, the numbers, Needs
+you (`approvals`), Preview, Mismatched, Gave up (`flagged`) and Needs a look (`conflicts`). The
+buttons call back into `panel-host.js` through the `handlers` given to `createUi`. The redesign keeps
+this split: **`panel-host.js` decides, `ui.js` draws.**
+
+### Hard rules while implementing
+
+1. **One phase at a time.** Finish a phase's checks before starting the next. No code for a later
+   phase.
+2. **Red before green, one slice at a time.** Write one failing test, run it and **watch it fail
+   for the expected reason**, then write only enough code to pass it. Then the next test. Do not
+   write a phase's tests in bulk first. The test lists below give the order. Change the order if a
+   test teaches you something, and say so in the Notes column.
+3. **Existing tests that the new design contradicts are rewritten first, then the code.** Example:
+   the test "a project the mirror has never run on gets a Preview and waits for Start" becomes "a
+   project with watch folders starts by itself when opened". Rewrite it, watch it fail against the
+   old code, then change the code. Never delete a test without writing down which new test covers
+   its behaviour, or why that behaviour is gone (cite the ADR).
+4. **Expected values come from the spec, not the code.** The expected text comes from `screens.md` or
+   this plan, written as a literal. Never build it the same way `ui.js` does.
+5. **Test only at the agreed seams** (section 2). No tests of private functions.
+6. **Keep the rules the contract test enforces.** No `innerHTML` in `ui.js` (text from disk is
+   shown as text). Every id a script asks for exists in `index.html`. No button id is left unwired.
+   The script order is fixed: `panel.js`, `ui.js`, `panel-host.js`, `spike2.js`.
+7. **ExtendScript (`extension/jsx/`) is ES3 and ASCII only.** This redesign should not need to touch
+   it. If it does, stop and say why first.
+8. **Premiere checks happen in a throwaway project only**: `C:\Temp\binsync-bench\bench.prproj` or a
+   new one under `C:\Temp`. **Never `B2A4_26`.** Use **real** media: a file of filler bytes with a
+   media extension makes Premiere show a modal error box that blocks the panel (archived plan,
+   14.3).
+9. **Git: ask first, always.** Before any git action, run `git rev-parse --show-toplevel` and check
+   it is `C:/Users/rexon/premiere-bin-sync`. Never create a branch, commit, push or open a pull
+   request without the user's explicit yes. At the end of each phase, show the user one short list
+   (repo, branch, action) and wait. Suggested: one branch for the redesign, one commit per phase.
+10. **Talk to the user simply.** Plain words, short sentences, no jargon (the user's standing rule).
+
+### Running the tests
+
+```
+node --test --test-timeout=15000 test/*.test.js
+```
+
+Run it from the repo root. The baseline on 2026-11-28 is **286 pass, 0 fail**. The timeout matters:
+a failing panel test can leave a promise pending and keep node running. A panel test that starts the
+mirror must pause it before it ends, or the mirror keeps node alive.
+
+---
+
+## 1. Locked decisions (from the interview, with the reason for each)
+
+| # | Decision | Why |
+|---|---|---|
+| L1 | Audience: **public Premiere editors**. | It is going open source. Nobody reading the panel knows how it was built. |
+| L2 | **Stay CEP.** New UI only, no UXP port (ADR 0001). | UXP in Premiere is new and its UI kit is pinned to an old Spectrum release. A port is its own project. |
+| L3 | **Status first.** One plain sentence on top, then Needs you (only when not empty), then Folders, then "Activity ›". | Editors check sync tools at a glance, the way they check Dropbox: "is it fine?" first, details on demand. |
+| L4 | **On by default.** One Pause/Resume button in the header. A "⋯" menu holds Scan now, Preview changes, Activity and Open log file. The interval picker goes: checks run every 60 s, and the settings file can still change that. | Start/Stop plus an interval picker made users manage the tool. The watcher already reacts within a second (v2 step 8), so the interval is only a safety net. |
+| L5 | **A big import asks** (more than 200 files in a newly added folder): "Import 1,840 files from Shoot_Day2?" with [Import] and [Change settings first]. | ADR 0005. A wrong target on a big folder leaves many bins to clean up by hand. A small folder is cheap to fix. |
+| L6 | **Pause is remembered** per project, on this machine. Status says "Paused" with a Resume button. | A user who paused expects it to stay paused after Premiere restarts. |
+| L7 | **Deletions still ask, in groups.** Questions of the same kind from the same folder are asked together: "12 files were deleted from Footage", with [Remove all 12] [Keep all] [Review each…]. | ADR 0004 stays. Twelve separate questions for one deleted folder of footage is noise. |
+| L8 | **One Needs you list.** Mismatched files, gave-up work, Needs a look items and errors all go in it. Each item has a sentence and at least one button. | The old panel had 4 lists, and 2 of them had no buttons: the user saw a problem with nothing to do about it. |
+| L9 | **Mismatched file: [Rename it for me]** (renames that one file; refuses if the new name exists), [Show in Explorer], [Ignore]. | ADR 0006. The fix is always the same rename, and finding the file by hand was the hard part. |
+| L10 | **Removed in project** (file still on disk): [Import it again] [Leave it out], and the answer is remembered. **Moved in project**: no question, only an Activity line. | A moved item is the user's choice and already respected. A removed one is ambiguous, so the panel asks once. |
+| L11 | **Smart defaults.** A dropped folder just works: wrapper bin, subfolders as bins. A folder's settings view shows two settings in plain words ("Put its files in", "Subfolders") with a live example. Colour label, file types, skip folders and image sequences sit under "More options". | Most people never change anything. The 9-field editor scared the rest. |
+| L12 | **Re-file is asked in settings**, at the moment of the change: "This moves 42 items already in your project" with [Apply and move] [New files only] [Cancel]. It is no longer a later Needs you question. | The question belongs where the cause is. A question that shows up later, away from the change, reads as a bug. |
+| L13 | **Wording.** "Paused" only means someone pressed Pause. No folders: "Not set up", with a big drop zone and [Watch this project's folder]. An unsaved project: "Save your project to start". | The old pill said "paused" for an unsaved project, which clashes with a real Pause button. |
+| L14 | **Errors** turn the status amber or red with the reason ("Renders is offline. Nothing was removed."). A real error is also a Needs you item. There is no bare red "error" pill. | The pill said "error" with no reason and no next step. |
+| L15 | **Developer tools are hidden** behind a `dev` setting. The log becomes **Activity**: newest first, plain sentences, the last 200 lines, plus "Open log file" and "Copy details for a bug report". | Self-test, index export and the spike buttons are for whoever is working on the tool, not for editors. |
+| L16 | **Dark only**, matched to Premiere's default dark grey. | CEP's theme events are unreliable in Premiere (reported in 2025 and 2026). A theme that fails to follow is worse than a fixed one. |
+| L17 | **Solid basics for keyboard and screen readers.** Tab reaches everything, Enter and Space work, focus is visible, every field has a real `<label>`, and status changes are announced (`aria-live`). No custom shortcuts. | A public tool should be usable without a mouse. Custom shortcuts clash with Premiere's own. |
+
+Defaults taken without asking (the user saw these with the mockup and did not object):
+
+- Questions are grouped by **kind + watch folder**.
+- Activity keeps the **last 200 lines**. The log file keeps everything.
+- The panel gets an **icon** in the manifest.
+- Buttons are **28 px** tall, like Premiere's own panels.
+- Folder settings gets **"Pause this folder only"**, using the per-folder `enabled` setting that
+  exists today.
+
+### Settled after the plan was written (user, 2026-11-28: "go with your recommendations")
+
+| # | Point | Decision |
+|---|---|---|
+| Q1 | Which test seams to use. The TDD rules say to agree on these before writing any test. | **The three seams in section 2.** |
+| Q2 | "Pause this folder only" uses the word **Paused** for one folder, but `CONTEXT.md` said Paused is the whole mirror. | **The glossary is widened** (already done in `CONTEXT.md`): Paused is the mirror, or one watch folder, stopped because someone pressed Pause. A folder stopped because its bin was deleted is **not** Paused. Its row says "Its bin was deleted", and it is a Needs you item with Recreate / Stop watching. |
+| Q3 | README says `%LOCALAPPDATA%\PremiereBinSync\settings.json` holds machine-wide defaults, but **no code reads that file today**. `config.defaults()` only takes overrides from the test seam (`window.__binsyncConfig`, `panel-host.js:953`). L4 (scan timing) and L15 (the `dev` switch) both rely on this file. | **Phase 6 adds a small reader.** It reads the file if it is there, checks each value, ignores the ones it does not know and says so in Activity. A missing file means plain defaults. |
+| — | The mockup's HTML files are not Markdown and do not open on their own. | **[`docs/design/screens.md`](design/screens.md) is the reference**: every screen's text, buttons and layout, plus a link to the live mockup. **[`docs/design/screens/`](design/screens/) holds plain HTML copies** that open in any browser, for looking. |
+
+---
+
+## 2. Test seams (confirmed by the user: Q1)
+
+A seam is the public edge a test works through. Tests go only here.
+
+| Seam | What a test does | Why here |
+|---|---|---|
+| **S1. The booted panel**: the real `index.html` scripts, loaded the way Premiere loads them, with the mock Premiere, a temp folder on disk and a temp memory folder. The harness `boot()` is in `test/panel-contract.test.js`. | It reads what the user would read (the status text, Needs you entries, folder rows, Activity) and presses what the user would press (`onclick` on a button found **by its label**). It checks the result in the mock project, on disk, in the sidecar and in the memory file. | This is the product as a user meets it. It catches wiring mistakes that unit tests miss, and every one of those happened at least once during v2. Most tests in this plan live here. |
+| **S2. Engine modules through their exports**: `planner.plan()`, `memory.load/save`, `watchconfig`, `config.defaults()`, and two new small modules: `engine/inbox.js` and `engine/fixname.js`. | It calls the function with plain inputs and checks the plain output, or the files it wrote in a temp folder. | Grouping rules have many cases, and the rename has dangerous edge cases. Testing every case through the DOM stub would be slow and fragile. These cases get unit tests, plus **one** panel test each to prove the wiring. |
+| **S3. Static checks of the shipped files**: `index.html`, `manifest.xml`, and `ui.js` as text. | It reads the files and checks rules: every field has a label, the status area has `aria-live`, icon buttons have names, the manifest's icon files exist, there is no `innerHTML`. | Accessibility rules are properties of the markup. A static check is exact and cheap. |
+
+**Mocked only at the system edge:** Premiere (the existing mock), and three Windows calls the panel
+makes: opening Explorer, opening the log file, and the clipboard. These go through one
+`openExternal` / `copyText` helper in `panel-host.js` that uses `require("child_process")`. Tests
+pass a fake through the `require` that `boot()` already injects. Nothing inside the engine is mocked.
+
+**What these seams cannot prove:** how the panel looks, real focus order, and real CEP behaviour
+(clipboard, Explorer, drag and drop). Those are checked by eye in Premiere in phase 8.
+
+---
+
+## 3. Design reference
+
+- **Screens:** [`docs/design/screens.md`](design/screens.md). Section 3 (Main) is the everyday
+  view. Section 5 (Needs you) has every kind of question and its buttons. Section 6 (Folder
+  settings) has the settings view and the re-file hold.
+- **Colours and sizes** (copy into `index.html` as CSS variables):
+  background `#232323`, raised `#2b2b2b`, field `#1e1e1e`, borders `#353535` / `#4a4a4a`, text
+  `#e3e3e3`, dim text `#a6a6a6`, primary `#1f6fc5`, green `#4fbf7f`, amber `#e2a03f`, red `#ef6a5f`,
+  focus ring `#5aa6ff`, link `#8cc0ff`. Font: Segoe UI 12 px. Buttons 28 px tall (24 px for small
+  ones inside a list). Section labels: 11 px, uppercase, letter-spaced, dim.
+- **Status dot:** green = up to date, blue = working, amber = needs you / offline / paused, red =
+  an error.
+- **Views:** Main, Folder settings, Activity. Only one shows at a time. Back (←) returns to Main.
+  Views are shown and hidden, never rebuilt from HTML strings.
+
+---
+
+## Phase 0. Baseline and test harness
+
+**Goal:** a green baseline and a test harness that later phases can use. No product code changes.
+
+**Why first:** the new tests need to find buttons by label and read attributes, and the stub cannot
+do either yet. Changing the harness while product code also changes would hide what broke what.
+
+**Read:** `test/panel-contract.test.js` (`makeDom`, `makeCep`, `boot`, `waitFor`).
+
+**Do:**
+
+1. Run the suite. Write the count in the Progress table (expect 286).
+2. Move `makeDom`, `makeCep`, `boot`, `waitFor`, `readState`, `readMemory` and `bootWithSfx` from
+   `test/panel-contract.test.js` into `test/helpers/panel.js`, so new test files can use them.
+   `panel-contract.test.js` requires them from there.
+3. Add to the DOM stub only what later phases need: `setAttribute` / `getAttribute`, a `disabled`
+   field, and `querySelector`-free helpers in `test/helpers/panel.js`:
+   `findButton(node, label)` (depth-first, matches a button's text that starts with `label`),
+   `textOf(node)`, `isShown(node)` (no `hidden` on it or any parent).
+4. The seams (Q1) are already confirmed: no step here.
+
+**Verify (agent runs these):**
+
+- [ ] `node --test --test-timeout=15000 test/*.test.js` shows **286 pass, 0 fail**, the same tests
+      as before. No test was added, removed or renamed.
+- [ ] `git diff --stat` shows changes only under `test/` (plus this plan file).
+- [ ] No product file changed: `git diff --stat -- extension` prints nothing.
+
+---
+
+## Phase 1. Status line and Not set up
+
+**Goal:** the top of the panel says, in one sentence, what is going on. A project with no folders
+gets a guide instead of an empty list.
+
+**Why now:** every later phase changes what the status says ("Paused", "3 things need you"). The
+sentence needs to exist first. It also replaces the pill, whose "paused" clashes with phase 2's
+Pause button (L13).
+
+**Read:** `screens.md` sections 1, 2 and 3. `ui.js` `renderPill`, `renderProject`,
+`renderNumbers`. CONTEXT terms **Not set up**, **Offline folder**.
+
+**Red → green, in this order (S1 unless noted):**
+
+1. `a project with no watch folders says "Not set up" and offers "Choose a folder…" and "Watch this project's folder"`
+2. `an unsaved project says "Save your project to start" and its drop zone is switched off`
+   (rewrites "an unsaved project disables the folder section and says why").
+3. `a running mirror with nothing to do says "Up to date" with its file and folder counts`
+   (expected detail, from `screens.md` section 3: `214 files from 3 folders`. Use the fixture's real numbers.)
+4. `while a cycle is working the status says "Checking…"`
+5. `an offline folder turns the status amber, names the folder, and says nothing was removed`
+   (rewrites the "offline: <folder>" part of "a sidecar with two folders mirrors both…").
+6. `a loop error turns the status red with the reason`
+7. Rewrite every remaining `pill.textContent === "watching"` wait in the suite to wait on the
+   status sentence instead. One at a time: each is a small red → green.
+
+**Build:**
+
+- `index.html`: new header (title, a placeholder for Pause, the ⋯ button), a status section
+  (`status`, `statusLine`, `statusDetail`, with `aria-live="polite"`), and a not-set-up section
+  (`notSetUp`, drop zone, `btnChooseFolder`, `btnWatchProjectFolder`). Remove `pill`, `project` and
+  `numbers`. The timing numbers move to Activity in phase 6. Until then they are dropped from the
+  screen, not logged elsewhere.
+- `ui.js`: one `renderStatus(view)` that picks exactly one state: not set up, unsaved, paused (in
+  phase 2), working, needs you (in phase 3), error, offline, up to date. **The order of those checks
+  is the spec**: an error beats offline, and offline beats up to date.
+- Footer: project file name and "Activity ›" (the button is wired in phase 6; until then it opens
+  the log card that still exists).
+
+**Verify:**
+
+- [ ] Full suite green. New count = 286 + new tests. Each new test was seen failing first (write it
+      down in Progress).
+- [ ] The contract test passes: no missing ids, no unwired `btn` ids.
+- [ ] `grep -n "innerHTML" extension/js/ui.js` prints nothing.
+- [ ] `grep -n '"pill"\|"numbers"' extension/js test` prints nothing.
+- [ ] Read the diff. Every changed line serves this phase.
+- [ ] Ask the user about a commit (rule 9).
+
+---
+
+## Phase 2. Runs on its own, Pause is remembered, big import asks
+
+**Goal:** no Start button. Adding a folder starts the mirror, opening a project starts it, and
+Pause stops it until Resume, across restarts. A folder of more than 200 new files asks first.
+
+**Why:** ADR 0005, L4, L5, L6. The first-time Preview gate read as "nothing happened" and guarded
+nothing that ADR 0004 does not guard already.
+
+**Read:** ADR 0005. `panel-host.js` `checkBinding`, `loopBinding`, `actOnStartDecision`,
+`consentNow` (the `lastStartedAt` path), `startup`. `memory.js` `emptyMemory` and its repair code.
+`planner.js`, the import branch (around line 467). `screens.md` sections 3 (⋯ menu), 4 and 7.
+
+**Red → green, in this order:**
+
+1. S2 `memory`: `pause is saved in the project's memory and read back`
+   (new field `pausedAt`: a timestamp, or 0 for not paused).
+2. S2 `memory`: `a memory file written before pausedAt existed loads as not paused`.
+3. S1: `a project with watch folders starts by itself when opened, even if the mirror never ran on it`
+   (rewrites "a project the mirror has never run on gets a Preview and waits for Start…").
+4. S1: `adding a folder starts the mirror: its files arrive without pressing anything`
+   (rewrites "adding a folder before Start runs the Preview again…").
+5. S1: `Pause stops the mirror and the status says Paused, with the time it was paused`.
+6. S1: `a paused project stays paused when the panel opens again`. Boot twice on the same state dir.
+7. S1: `Resume starts it again, and files added while paused come in`.
+8. S1: `switching to another project follows that project's own pause` (rewrites "switching to a
+   never-seen project while running stops the mirror and previews instead").
+9. S2 `planner`: `a folder the mirror has never imported into, with more than 200 files to import, holds them as one bigImport question`.
+   The held action has `type: "bigImport"`, the folder id, the count and 3 example bin paths.
+   No import or ensureBin actions are planned for that folder.
+10. S2 `planner`: `exactly 200 files import without asking` (the edge).
+11. S2 `planner`: `files already in the project are adopted, not counted toward a big import`.
+12. S2 `planner`: `once bigImport is approved, the folder imports as usual` (the approval is
+    remembered with the existing answer mechanism, keyed by the folder id).
+13. S1: `a new folder of 201 files says "Import 201 files from <folder>?" and imports nothing until Import is pressed`.
+14. S1: `"Change settings first" opens that folder's settings and still imports nothing`
+    (until phase 5 the settings view is the old editor; the test only checks that the view
+    opened and nothing was imported).
+15. S1: `the ⋯ menu offers Scan now, Preview changes, Activity and Open log file, and Scan now runs a cycle`.
+
+**Build:**
+
+- `memory.js`: `pausedAt` in `emptyMemory` and in the repair code. Keep `lastStartedAt`: old files
+  have it. It no longer gates anything, but do not drop it from files.
+- `config.js`: `bigImportFiles: 200`.
+- `planner.js`: the `bigImport` hold (tests 9–12). This is the **only** planner change in the whole
+  plan. Reason: the hold must happen before bins are planned. Otherwise a big folder would still
+  create 14 empty bins before anyone answers.
+- `ui.js`: a `bigImport` entry in `REQUIRES` (wording from `screens.md` section 4), header Pause/Resume,
+  the ⋯ menu (a `<button aria-haspopup="menu" aria-expanded>` and a list of buttons; Escape and a
+  click outside close it).
+- `panel-host.js`: remove the first-time gate (`actOnStartDecision`'s Preview branch, the "First
+  time for this project" line). Add `onPause` / `onResume`, which save `pausedAt` through the same
+  memory write `consentNow` uses. Start the loop whenever the project is bound and not paused.
+- `index.html`: remove `btnStart`, `btnStop`, `interval`. Add `btnPause` and the menu buttons
+  (`btnScan`, `btnPreview`, `btnActivity`, `btnOpenLog`).
+- Safety scan interval: `config.safetyScanMs` only (the settings file arrives in phase 6).
+
+**Verify:**
+
+- [ ] Full suite green. Every rewritten test is listed in Notes with the test it replaced.
+- [ ] `grep -n 'btnStart\|btnStop\|"interval"\|First time for this project' extension test` prints nothing.
+- [ ] A memory file from before this phase still loads: test 2 is green.
+- [ ] `node extension/engine/dryrun.js` on the test fixture still runs. The dry run uses the
+      planner, so check that the `bigImport` hold shows up there in words, not as a raw type.
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 3. One Needs you list, asked in groups
+
+**Goal:** every question and every problem sits in one list. Each entry has a sentence and at least
+one button, and questions of the same kind from the same folder are asked together.
+
+**Why:** L7, L8. The old Gave up and Needs a look lists showed problems with nothing to press.
+
+**Read:** CONTEXT **Needs you**, **Gave up**, **Remove anyway**. ADR 0004. `screens.md` section 5.
+`ui.js` `REQUIRES`, `renderApprovals`, `renderFlagged`, `renderMismatched`, `renderConflicts`,
+`renderUnwatch`. `panel-host.js` `answer`, `retry`, `approvalKey`, `answerUnwatch`,
+`recreateFolder`, `stopAfterDelete`.
+
+**New module `extension/engine/inbox.js`** (pure, no DOM). It has one export,
+`build({ plan, unwatch, folders, memory, lastError }) → entries`. Each entry is
+`{ key, kind, folderId, title, detail, items: [...], answers: [{ label, decision }] }`. The words
+live here, not in `ui.js`, so they can be tested without the DOM. `ui.js` only draws entries.
+
+**Red → green, in this order:**
+
+1. S2 `inbox`: `one removal is one entry that names the file`.
+2. S2 `inbox`: `12 removals from Footage are one entry: "12 files were deleted from Footage"`
+   with the answers Remove all 12 / Keep all / Review each…
+3. S2 `inbox`: `removals from two folders are two entries`.
+4. S2 `inbox`: `a removal Premiere refused offers "Remove anyway (also takes it out of sequences)"`.
+5. S2 `inbox`: `a gave-up file is an entry with Try again and Copy details`.
+6. S2 `inbox`: `a mismatched file is an entry with Show in Explorer and Ignore`
+   (Rename it for me arrives in phase 4).
+7. S2 `inbox`: `a removed-in-project file is an entry`. `a moved-in-project item is not`.
+8. S2 `inbox`: `an unwatch question, a renamed file, a bin gone from disk, a grown image sequence, a big import and a folder whose bin was deleted are each one entry`.
+   Wording comes from `REQUIRES` today, rewritten in the style of `screens.md` section 5: what happened, then what the
+   answer does.
+9. S2 `inbox`: `a loop error is an entry with Try again and Copy details`.
+10. S2 `inbox`: `every entry of every kind has at least one answer` (a table of one example per kind).
+11. S1: `Remove all removes every item in the group in one go` (rewrites "the panel shows a
+    question, and the button in the list gets the removal done"). Keep its double-click check:
+    one click answers once, and every button in that entry turns off.
+12. S1: `Keep all keeps them, and they are not asked again on the next cycle`.
+13. S1: `Review each… lists the files; answering one leaves the others asked`.
+14. S1: `while anything needs you, the status says "N things need you"`, then
+    `"1 thing needs you"` (singular), then "Up to date" once it is empty.
+15. S1: `a folder whose bin was deleted is asked under Needs you with Recreate and Stop watching`
+    (rewrites "a mirror bin you delete in Premiere pauses its folder with Recreate / Stop
+    watching…"; its row says "Its bin was deleted", not "Paused" (Q2).
+
+**Build:**
+
+- `ui.js`: one `renderNeedsYou(entries)`. Remove the `approvals`, `flagged`, `mismatch` and
+  `conflicts` cards and their render functions. Remove the Preview card from the main view
+  (Preview changes in the ⋯ menu shows its result in Activity; see phase 6).
+- `panel-host.js`: build the view's `needsYou` with `inbox.build`. A group answer calls the
+  existing `answer(action, decision)` once per action in the group. **No new answer path.** The
+  removal machinery is proven in Premiere, so it is not rebuilt.
+- `index.html`: one `needsYou` section (hidden when empty), with a section label.
+
+**Verify:**
+
+- [ ] Full suite green. Every rewritten test is listed with the one it replaced.
+- [ ] `grep -n 'flaggedCard\|mismatchCard\|conflictsCard\|"approvals"' extension test` prints nothing.
+- [ ] Test 10 covers every `kind` that `inbox.build` can return. Check by reading `inbox.js`.
+- [ ] ADR 0004 still holds: no test or code path removes, re-points or deletes without an answer.
+      Check by reading `git diff` for `approved: true` and `decision` defaults.
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 4. Answers that fix things
+
+**Goal:** the buttons do the fix: Rename it for me, Import it again, Leave it out, Ignore, Show in
+Explorer, Copy details.
+
+**Why:** L9, L10, ADR 0006. A problem the user can only read about is still a problem.
+
+**Read:** ADR 0006, ADR 0002. CONTEXT **Mismatched file**, **Needs a look**. `engine/sniff.js`
+(where `suggestExtension` comes from). `memory.js` (how per-folder blocks and answers are stored).
+
+**New module `extension/engine/fixname.js`**, one export: `renameToMatch(absPath, newExtension, folderRoot)`.
+It returns `{ ok: true, newPath }` or `{ ok: false, reason }`.
+
+**Red → green, in this order:**
+
+1. S2 `fixname`: `renames logo.png to logo.jpg` (a real temp file).
+2. S2 `fixname`: `refuses when logo.jpg already exists, and both files are left as they were`.
+3. S2 `fixname`: `refuses a path outside the watch folder`.
+4. S2 `fixname`: `refuses when the file is gone`, with a reason the panel can show.
+5. S2 `fixname`: `refuses an extension that is not a known media type`.
+6. S1: `Rename it for me renames the file, and it is imported on the next check`.
+7. S1: `Rename it for me when the new name is taken says so in the entry and changes nothing`.
+8. S2 `memory`: `Ignore for a mismatched file is remembered against its path and size + time, and a changed file is asked again`.
+   This is the same rule ADR 0004 uses for answers.
+9. S1: `Ignore removes the entry, and reopening the panel does not bring it back`.
+10. S1: `Import it again brings back an item removed in Premiere`. It forgets the tracked record
+    for that path, so the next cycle sees an untracked file and imports it. That uses the existing
+    import path, with no planner change.
+11. S2 `memory` + S1: `Leave it out is remembered; the entry does not come back after reopening`.
+12. S1: `an item moved to another bin in Premiere adds one Activity line and no entry`.
+13. S1 (edge mocked): `Show in Explorer opens Explorer with the file selected`
+    (`explorer.exe /select,"<path>"`).
+14. S1 (edge mocked): `Copy details copies the file path, the error and the panel version`.
+
+**Build:**
+
+- `memory.js`: per folder, `ignored` and `leftOut`, each `{ rel: fingerprint }`, plus repair code
+  for old files.
+- `inbox.js`: skip entries whose rel and fingerprint match `ignored` / `leftOut`. Add Rename it for
+  me to mismatched entries (only when `suggestExtension` is known) and Import it again / Leave it
+  out to removed-in-project entries.
+- `panel-host.js`: the handlers, and one `openExternal(kind, path)` and one `copyText(text)` at the
+  system edge (section 2).
+
+**Verify:**
+
+- [ ] Full suite green.
+- [ ] `grep -rn "renameSync\|unlinkSync\|writeFileSync" extension/engine extension/js` shows only
+      `fixname.js`'s one rename plus the writes that existed before (sidecar, memory, log). Compare
+      with `git stash` or `git show HEAD:<file>`. ADR 0006 says nothing else in a watch folder is
+      ever written.
+- [ ] `fixname.js` never overwrites: test 2 is green, and the code checks that the new name does not
+      exist immediately before it renames.
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 5. Folder list and folder settings
+
+**Goal:** the folder list shows each folder as one readable row. Clicking a row opens a settings
+view with two plain settings and a live example. A change that would move items is held right
+there.
+
+**Why:** L11, L12. The old inline 9-field editor saved on every keystroke, and its re-file question
+showed up later in another list.
+
+**Read:** `screens.md` sections 3 (rows) and 6. CONTEXT **Target**, **Wrapper bin**, **Subfolder
+mode**, **Re-file**, **Unwatch**. `ui.js` `editorFor`, `renderFolders`. `panel-host.js`
+`editFolder`, `editSidecar`, `removeFolder`. `watchconfig.updateFolder`. In `planner.js`, how the
+`refile` question is made from the revision. CONTEXT **Paused** (widened by Q2).
+
+**Red → green, in this order (all S1):**
+
+1. `each folder row shows its name, where its files go and how many files, with a dot for its state`
+   (expected text from `screens.md`: `Into bin "Footage" · 168 files`).
+2. `clicking a row opens its settings; Back returns to the folder list`.
+3. `the example under the settings uses a real file from that folder and changes as the settings change`
+   (nest → `Footage ▸ Day1 ▸ A001.mov`, flatten → `Footage ▸ A001.mov`, ignore → skipped).
+4. `changing a setting of a folder with no items in the project saves at once and asks nothing`.
+5. `changing Subfolders on a folder with items holds the change: "This moves N items already in your project", and the sidecar is unchanged`
+   (N comes from the planner's `refile` count for the changed settings, run as a preview).
+6. `Apply and move saves the setting and moves the items` (rewrites "switching nest to flatten
+   asks 'Re-file 1 item?'…": the yes half).
+7. `New files only saves the setting and leaves the items where they are` (the no half).
+8. `Cancel puts the old values back and saves nothing`.
+9. `a re-file is never asked under Needs you any more`.
+10. `More options holds colour label, file types, skip folders and image sequences, and each one saves`
+    (rewrites "the folder list shows each watch folder, and a row opens an editor that writes to the sidecar").
+11. `"A bin that's already there…" lists the project's bins to choose from`.
+12. `Pause this folder only stops just that folder; its row says Paused and the others keep going`
+    (Q2: Paused here means someone pressed this folder's Pause).
+13. `Stop watching… asks the unwatch question` (the existing unwatch tests keep passing, started
+    from the new button).
+14. `a folder that overlaps another is refused with a sentence, and the sidecar is left as it was`
+    (existing test, new place).
+
+**Build:**
+
+- `ui.js`: `renderFolderRows`, `renderFolderSettings(entry, held)`. The settings view keeps the
+  candidate settings in the view and does **not** save on every change. Saves happen through one
+  `onSaveFolder(id, changes, refileDecision)`.
+- `panel-host.js`: `previewRefile(id, changes)` runs `planFolder` with the changed settings and
+  reads the refile count. Apply and move / New files only save through `editSidecar`, then answer
+  that revision's refile approve / deny with the existing answer mechanism.
+- `index.html`: a `folderSettings` view section. Remove the inline editor markup.
+
+**Verify:**
+
+- [ ] Full suite green, including every existing step 6 and step 9 folder test (rewritten where
+      listed).
+- [ ] Every `<select>` and `<input>` in the settings view has a `<label for>` (checked statically in
+      phase 7; check it by eye now).
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 6. Activity, settings file and hidden developer tools
+
+**Goal:** the log becomes Activity, newest first, in plain sentences. The developer buttons are
+gone unless a `dev` setting turns them on.
+
+**Why:** L15. The raw log and the developer row were the most confusing parts of the old panel for
+anyone who did not build it.
+
+**Read:** `screens.md` section 8. `panel.js` (log file writing). `panel-host.js` `log`, the dev buttons
+in `startup`. `config.js`. README "The files it keeps". Q3 (add the reader).
+
+**Red → green, in this order:**
+
+1. S2 `config`: `settings.json values override the defaults`,
+   `an unknown or bad value is ignored and reported`, `a missing file means plain defaults`.
+2. S1: `the developer buttons are hidden unless dev is on`.
+3. S1: `with dev on, the developer buttons work as before` (the existing self-test and export
+   index tests, booted with `dev: true`).
+4. S1: `Activity lists what happened, newest first`.
+5. S1: `Activity keeps the last 200 lines; the log file keeps every line`
+   (rewrites "every log line also lands in the day's panel log file…").
+6. S1: `no Activity line shows an internal word`. The words come from an independent list:
+   `ensureBin`, `changePath`, `removeBin`, `refile`, `extendSequence`, `bigImport`, `nodeId`,
+   `undefined`, `[object`. Rewrite the lines that fail, one at a time, in plain words, and update
+   the log-wording assertions that depended on them.
+7. S1: `Preview changes adds one Activity line saying what the mirror would do, and changes nothing`.
+8. S1 (edge mocked): `Open log file opens today's log`.
+9. S1 (edge mocked): `Copy details for a bug report copies the panel version, Premiere's version and the last 50 lines`.
+
+**Build:**
+
+- `ui.js`: `renderActivity(lines)`, a view section with Back, a list of lines and the two buttons.
+  The log helper keeps writing every line to the log file exactly as today.
+- `index.html`: an `activity` view. The developer `<details>` gets `hidden` unless `dev` is on.
+  The old `log` card and `btnClear` go away.
+- `config.js`: a `readSettings(stateDir)` that `panel-host.js` passes into `config.defaults()`
+  at startup. The test seam's values still win over the file, so tests never read a real
+  settings file.
+
+**Verify:**
+
+- [ ] Full suite green.
+- [ ] With `dev` off, none of `btnSelfTest`, `btnIndexHost`, `btnInUseHost`, `btnForget`,
+      `btnExportIndex`, `btnSpikes`, `btnSpikeClean` is shown (test 2), and the contract test
+      still finds them wired.
+- [ ] The log file format is unchanged: diff a log written by the phase 5 code against one from
+      this phase for the same test run. Only the line wording that test 6 changed may differ.
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 7. Look, keyboard and screen readers
+
+**Goal:** the panel looks like `screens.md` and works without a mouse.
+
+**Why:** L16, L17. Phases 1–6 built the parts. This phase makes them one consistent, reachable
+whole. It comes after the content is settled so the CSS is written once.
+
+**Read:** `screens.md`, all sections. Section 3 above.
+
+**Red → green, in this order:**
+
+1. S3: `every select and text field in index.html, and every one ui.js makes, has a label tied to it`.
+2. S3: `the status area announces changes` (`aria-live="polite"` on `status`).
+3. S3: `icon-only buttons (⋯, Back) have an aria-label`.
+4. S1: `the ⋯ menu says whether it is open (aria-expanded flips) and Escape closes it`.
+5. S1: `every clickable thing ui.js makes is a <button> or a link` (walk the rendered tree: any
+   node with `onclick` has tag `button` or `a`). The folder rows become buttons.
+6. S1: `Review each… says whether its list is open (aria-expanded)`.
+7. S3: `the manifest names a panel icon, and the icon files exist`
+   (`extension/icons/`: normal, rollover and dark-normal PNGs, 23×23 and 46×46).
+
+**Build:** CSS variables and styles from section 3. Focus ring on `:focus-visible`. Remove the old
+fixed colours. The panel icon is a simple folder-with-arrows glyph, drawn as a PNG.
+
+**Verify:**
+
+- [ ] Full suite green.
+- [ ] A visual check: open `extension/index.html` in a browser. It loads without Premiere and shows
+      the not-ready state. Check that colours, spacing and fonts match `screens.md` section 3. If
+      the agent can take screenshots, put one next to the live mockup and list the differences.
+- [ ] No colour value outside section 3's list: `grep -on "#[0-9a-fA-F]\{3,6\}" extension/index.html`.
+- [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
+
+---
+
+## Phase 8. Docs and the Premiere acceptance run
+
+**Goal:** the docs describe the new panel, and the panel is proven in Premiere.
+
+**Why:** the mock is a model of Premiere, not Premiere (`test/host-driver.test.js` header). CEP
+details like the clipboard, Explorer, drag and drop and focus only show up for real.
+
+**Docs:**
+
+- `README.md`: "Using it" (no Start, no Preview first), "Each folder's settings", "What it never
+  does" (add the one exception from ADR 0006), "The files it keeps" (the settings file is now real, Q3: list the keys it accepts), and a screenshot of
+  the main view.
+- `SESSION.md`: replace the pill states and "Preview first" with the status sentences and Needs you.
+- `CONTEXT.md`: check that every term the panel now shows is defined. Q2's wording is already in.
+- Version bump in `extension/CSXS/manifest.xml`, then `make-package.ps1` for a new zip in `dist/`.
+
+**Premiere checks** (throwaway project only, real media, rule 8). If the agent can drive Premiere
+itself, it does. Otherwise it writes these steps for the user and reads the evidence from the log
+file afterwards. A check passes only when its log line or project state has actually been seen.
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | Open a new, saved, empty project. Open the panel. | "Not set up", the drop zone, both buttons. |
+| P2 | Drop a folder of ~10 real clips. | It starts on its own. "Up to date · 10 files from 1 folder". |
+| P3 | Add a folder of 201+ real files (copies of one real JPEG are fine). | "Import 201 files from …?". Nothing is imported until Import. |
+| P4 | Pause. Close Premiere. Reopen the project. | "Paused", and nothing new is added. Resume brings in a file added meanwhile. |
+| P5 | Delete 3 clips on disk. Wait for the grace window. | One entry: "3 files were deleted from …". Remove all 3 removes them. |
+| P6 | Put a JPEG named `.png` in a folder. | Entry "… is really a JPEG". Rename it for me → renamed on disk and imported. Repeat with the `.jpg` name taken → refused, both files intact. |
+| P7 | Delete a mirrored clip in Premiere. | "You removed … from the project". Leave it out → gone, and still gone after reopening. |
+| P8 | Change Subfolders on a filled folder. | "This moves N items…". Cancel leaves everything as it was. Apply and move moves them. |
+| P9 | Unplug or rename a watched folder. | Amber status naming it, "Nothing was removed". It comes back by itself. |
+| P10 | Show in Explorer, Copy details, Open log file. | Explorer opens on the file. The clipboard holds the details. The log opens. |
+| P11 | Tab through the whole panel. | Every control is reached in reading order, with a visible focus ring. Enter and Space work. |
+| P12 | Panel docked narrow (~280 px) and wide (~600 px). | Nothing is cut off, and buttons wrap. |
+
+**Verify:**
+
+- [ ] Full suite green. The final count is in the Progress table.
+- [ ] P1–P12 all passed, with evidence written under the table (log lines or what was seen).
+- [ ] README, SESSION and CONTEXT match what P1–P12 showed.
+- [ ] Ask the user about the final commit, the zip and whether to move this plan to
+      `docs/archive/`.
+
+---
+
+## Out of scope
+
+UXP port, macOS, light theme, custom keyboard shortcuts, and any engine change beyond the
+`bigImport` hold (phase 2), `pausedAt` / `ignored` / `leftOut` in memory, `fixname.js`,
+`inbox.js`, and the settings file reader (phase 6).

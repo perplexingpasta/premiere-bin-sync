@@ -86,8 +86,8 @@ _Avoid_: dry run (that is the command-line version of the same thing)
 Additive work the mirror does unattended: creating bins, importing, refreshing changed media.
 
 **Needs you**:
-Destructive or surprising work held as a question until someone answers yes: removals, renames, bin deletions, re-filing.
-_Avoid_: approvals, pending
+The one list of everything waiting on a person: destructive or surprising work held as a question until someone answers yes (removals, renames, bin deletions), plus mismatched files, gave-up work, Needs a look items and errors. Every entry offers at least one answer. Questions of the same kind from the same watch folder are asked together.
+_Avoid_: approvals, pending, inbox
 
 **Remove anyway**:
 The stronger question asked after Premiere refused a removal because the item is used in a sequence. Saying yes removes the item and Premiere takes its clips out of every sequence that used it.
@@ -97,11 +97,25 @@ Work that failed too often and is retried only when asked.
 _Avoid_: flagged, failed
 
 **Needs a look**:
-A conflict between the project and the disk that the mirror will not resolve on its own, explained in one sentence.
+A conflict between the project and the disk that the mirror will not resolve on its own, explained in one sentence and asked under Needs you. Today the only one is a file still on disk whose item was removed in Premiere. An item moved to another bin in Premiere is not one: it stays where it was put, and is only noted in the activity.
 _Avoid_: conflict list
 
 **Re-file**:
-Moving tracked items to the bins a changed setting now gives them. Always asked, never automatic.
+Moving tracked items to the bins a changed setting now gives them. Always asked, never automatic, and asked at the moment the setting is changed.
+
+**Big import**:
+A newly added watch folder holding more than 200 files. Its first import waits for a yes; smaller folders start on their own.
+
+**Paused**:
+The mirror, or one watch folder, stopped because someone pressed Pause. Remembered for that project on that machine until someone presses Resume. Never used for any other reason the mirror or a folder is not running: a folder whose mirror bin was deleted in Premiere is not Paused, it is asked about under Needs you.
+
+**Not set up**:
+An open project with no watch folders, or not yet saved, so there is nothing to mirror.
+_Avoid_: paused, idle
+
+**Activity**:
+The plain-sentence record of what the mirror did, newest first. The full log file behind it is for bug reports.
+_Avoid_: log (that is the file)
 
 **Unwatch**:
 Removing a watch folder from a project, with a question about whether its items and mirror bins go too.

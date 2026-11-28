@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bin Sync — activity</title>
+<!-- A plain copy of the approved mockup screen "Activity" (2026-11-28), drawn as it first looks.
+     Parts that appear after a click are in the markup with `hidden` (see data-shown-when).
+     Text and layout reference: docs/design/screens.md. Example data only. -->
+<style>
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif}
+a{color:#8cc0ff}a:hover{color:#b5d6ff}
+.btn{height:28px;padding:0 10px;border-radius:4px;border:1px solid #4a4a4a;background:#2f2f2f;color:#e3e3e3;font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;box-sizing:border-box;white-space:nowrap}
+.btn:hover{background:#3a3a3a;color:#e3e3e3}
+.q{background:none;border-color:transparent;color:#bdbdbd}
+.ico{width:28px;padding:0}
+:focus-visible{outline:2px solid #5aa6ff;outline-offset:1px}
+body{background:#161616;padding:16px}
+</style>
+</head>
+<body><div style="width: 380px; height: 600px; box-sizing: border-box; background: #232323; color: #e3e3e3; font-size: 12px; line-height: 1.45; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #353535">
+    <a class="btn ico q" href="Main.html" aria-label="Back to folders"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 3L5 8l5 5"></path></svg></a>
+    <span style="font-weight: 600; flex-grow: 1">Activity</span>
+  </header>
+
+  <ol style="list-style: none; margin: 0; padding: 4px 0; flex-grow: 1; overflow-y: auto">
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #4fbf7f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Added 3 files to Footage ▸ Day2</span><span style="display: block; color: #a6a6a6; font-size: 11px">2 min ago</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #e2a03f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Renders went offline. Nothing was removed.</span><span style="display: block; color: #a6a6a6; font-size: 11px">9 min ago</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #6a6a6a"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">You moved A003_C002.mov to bin &quot;Selects&quot;. It stays there.</span><span style="display: block; color: #a6a6a6; font-size: 11px">14 min ago</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #4fbf7f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Removed 12 items from the project (you said yes)</span><span style="display: block; color: #a6a6a6; font-size: 11px">20 min ago</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #ef6a5f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Couldn't import drone_04.mov after 3 tries</span><span style="display: block; color: #a6a6a6; font-size: 11px">31 min ago</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #4fbf7f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Followed your rename: SFX → Sound FX</span><span style="display: block; color: #a6a6a6; font-size: 11px">today 10:05</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #4fbf7f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Refreshed 2 clips whose files changed</span><span style="display: block; color: #a6a6a6; font-size: 11px">today 09:58</span></span>
+      </li>
+    
+      <li style="display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #2e2e2e">
+        <span style="width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #4fbf7f"></span>
+        <span style="flex-grow: 1; min-width: 0"><span style="display: block">Started watching Footage (168 files)</span><span style="display: block; color: #a6a6a6; font-size: 11px">today 09:40</span></span>
+      </li>
+    
+  </ol>
+
+  <footer style="display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-top: 1px solid #353535">
+    <button class="btn">Open log file</button>
+    <button class="btn">Copy details for a bug report</button>
+  </footer>
+</div></body>
+</html>

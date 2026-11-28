@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bin Sync — not set up</title>
+<!-- A plain copy of the approved mockup screen "NotSetUp" (2026-11-28), drawn as it first looks.
+     Parts that appear after a click are in the markup with `hidden` (see data-shown-when).
+     Text and layout reference: docs/design/screens.md. Example data only. -->
+<style>
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif}
+a{color:#8cc0ff}a:hover{color:#b5d6ff}
+.btn{height:28px;padding:0 12px;border-radius:4px;border:1px solid #4a4a4a;background:#2f2f2f;color:#e3e3e3;font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;box-sizing:border-box;white-space:nowrap}
+.btn:hover{background:#3a3a3a;color:#e3e3e3}
+.pri{background:#1f6fc5;border-color:#1f6fc5;color:#fff}
+.pri:hover{background:#2a7ad2;color:#fff}
+.ico{width:28px;padding:0}
+:focus-visible{outline:2px solid #5aa6ff;outline-offset:1px}
+body{background:#161616;padding:16px}
+</style>
+</head>
+<body><div style="width: 380px; height: 600px; box-sizing: border-box; background: #232323; color: #e3e3e3; font-size: 12px; line-height: 1.45; display: flex; flex-direction: column">
+  <header style="display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #353535">
+    <span style="font-weight: 600; flex-grow: 1">Bin Sync</span>
+    <button class="btn ico" aria-label="More" aria-haspopup="menu"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" fill="currentColor"></circle><circle cx="8" cy="8" r="1.3" fill="currentColor"></circle><circle cx="12.5" cy="8" r="1.3" fill="currentColor"></circle></svg></button>
+  </header>
+
+  <section aria-live="polite" style="padding: 14px 12px 12px; border-bottom: 1px solid #353535">
+    <div style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600">
+      <span style="width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8a8a8a; box-sizing: border-box"></span>Not set up
+    </div>
+    <div style="color: #a6a6a6; margin-top: 2px">This project isn't watching any folders yet.</div>
+  </section>
+
+  <div style="margin: 16px 12px 0; padding: 28px 16px; border: 1.5px dashed #555555; border-radius: 6px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center">
+    <svg width="34" height="34" viewBox="0 0 16 16" fill="none" stroke="#8a8a8a" stroke-width="1" aria-hidden="true"><path d="M1.5 4h4.5l1.5 1.5h7v7.5h-13z"></path><path d="M8 7.5v4M6 9.5l2 2 2-2"></path></svg>
+    <div style="font-size: 14px; font-weight: 600">Drop a folder here</div>
+    <div style="color: #a6a6a6; max-width: 270px">Anything you put in that folder shows up in your project by itself, in bins that match its subfolders.</div>
+    <div style="display: flex; flex-direction: column; gap: 8px; width: 230px; margin-top: 6px">
+      <a class="btn pri" href="Main.html">Choose a folder…</a>
+      <a class="btn" href="Main.html">Watch this project's folder</a>
+    </div>
+  </div>
+
+  <ul style="margin: 18px 12px 0; padding: 0 0 0 16px; color: #a6a6a6; display: flex; flex-direction: column; gap: 6px">
+    <li>New and changed files are added automatically.</li>
+    <li>Removing or renaming anything in your project always asks you first.</li>
+    <li>It works while this panel is open in Premiere.</li>
+  </ul>
+
+  <div style="flex-grow: 1"></div>
+  <footer style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-top: 1px solid #353535; color: #a6a6a6">
+    <span>Project: Ad26_Spring.prproj</span>
+    <a href="Activity.html">Activity ›</a>
+  </footer>
+</div></body>
+</html>
