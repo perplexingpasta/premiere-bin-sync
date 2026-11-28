@@ -419,7 +419,8 @@ Tasks:
 - [x] In Premiere on this PC: `install.ps1` (copy mode), restart Premiere, open the panel. The log
       shows `Bridge ready` and `Escape self-test: 9 vectors agree`, with no `engine folder is not
       reachable`.
-- [ ] Then `install.ps1 -Dev` restores the junction and the panel still starts.
+- [x] Then `install.ps1 -Dev` restores the junction and the panel still starts. 2026-11-28 11:00:
+      the AppData entry is a junction to `extension\`, "Escape self-test: 9 vectors agree".
 - [ ] Friend's PC (user-run, when available): unzip, `install.cmd`, restart Premiere, the panel
       opens and the self-test passes. Record the result in the step's commit or in `SESSION.md`.
 
