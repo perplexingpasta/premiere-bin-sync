@@ -32,7 +32,7 @@ _Avoid_: root bin
 How a watch folder's subfolders become bins: `nest` (one bin each, nesting kept), `flatten` (all into the target), or `ignore` (not read).
 
 **Legacy ads folder**:
-`brands/cupidsgram/ads`, the one folder v1 watched; a project saved inside it gets a sidecar for it automatically.
+The one folder v1 watched (`brands/<brand>/ads`). The engine can still give a project saved inside it a sidecar (the migration), but the shipped panel has no legacy folder set, so it never does.
 
 ### What the mirror knows
 

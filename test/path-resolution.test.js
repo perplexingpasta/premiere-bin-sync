@@ -16,8 +16,10 @@ var path = require("path");
 var PANEL = path.join(__dirname, "..", "extension", "js", "panel.js");
 var SOURCE = fs.readFileSync(PANEL, "utf8");
 
-/* The URL getSystemPath('extension') actually returned on this machine, from a live session. */
-var REAL_URL = "file:///C:/Users/rexon/AppData/Roaming/Adobe/CEP/extensions/com.rishabh.binsync";
+/* The shape of URL getSystemPath('extension') returned in a live session (user name replaced). */
+var REAL_URL = "file:///C:/Users/editor/AppData/Roaming/Adobe/CEP/extensions/com.rishabh.binsync";
+/* The same kind of URL, pointing at this repo's extension folder, so the file checks run on any PC. */
+var EXT_URL = "file:///" + path.join(__dirname, "..", "extension").split(path.sep).join("/").replace(/^\//, "");
 
 function extract(name) {
     var at = SOURCE.indexOf("function " + name);
@@ -49,7 +51,7 @@ function check(label, condition, detail) {
 var toFsPath = new Function(extract("toFsPath") + "\nreturn toFsPath;")();
 
 console.log("toFsPath");
-check("windows file URL", toFsPath(REAL_URL) === "C:/Users/rexon/AppData/Roaming/Adobe/CEP/extensions/com.rishabh.binsync", toFsPath(REAL_URL));
+check("windows file URL", toFsPath(REAL_URL) === "C:/Users/editor/AppData/Roaming/Adobe/CEP/extensions/com.rishabh.binsync", toFsPath(REAL_URL));
 check("file://C:/ form", toFsPath("file://C:/a/b") === "C:/a/b", toFsPath("file://C:/a/b"));
 check("UNC form", toFsPath("file://server/share/x") === "//server/share/x", toFsPath("file://server/share/x"));
 check("plain path untouched", toFsPath("C:/plain/x") === "C:/plain/x", toFsPath("C:/plain/x"));
@@ -64,7 +66,7 @@ var stubs = {
     fs: fs,
     log: function (line, kind) { logs.push({ line: line, kind: kind }); },
     evalScript: function (src) { evalCalls++; evalPayload = src; },
-    systemPath: function () { return REAL_URL; }
+    systemPath: function () { return EXT_URL; }
 };
 
 var runner = new Function(
@@ -81,12 +83,12 @@ check("logged the resolved path", logs.some(function (l) { return l.line.indexOf
 
 /* ---- the file the fallback points at really is on disk ---- */
 console.log("the pointed-at file");
-var resolved = toFsPath(REAL_URL).replace(/[\\\/]+$/, "") + "/jsx/binsync.jsx";
+var resolved = toFsPath(EXT_URL).replace(/[\\\/]+$/, "") + "/jsx/binsync.jsx";
 check("exists on disk", fs.existsSync(resolved), resolved);
 check("ascii-only source (ExtendScript-era safety)",
       fs.readFileSync(resolved).every(function (b) { return b < 128; }));
 check("the spike's own script is still on disk as the record of the platform spike",
-      fs.existsSync(toFsPath(REAL_URL).replace(/[\\\/]+$/, "") + "/jsx/spike.jsx"));
+      fs.existsSync(toFsPath(EXT_URL).replace(/[\\\/]+$/, "") + "/jsx/spike.jsx"));
 
 console.log("");
 if (failures === 0) {

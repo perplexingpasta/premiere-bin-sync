@@ -1,7 +1,7 @@
 # Bin Sync v2 — any folder, many folders, any PC
 
 The plan of record for turning **Bin Sync** (a Premiere Pro CEP panel that mirrors a folder on disk
-into project bins) from a single hard-coded folder (`brands/cupidsgram/ads/`) into a
+into project bins) from a single hard-coded folder (`brands/<brand>/ads/`) into a
 Watchtower-style tool: any number of watch folders per project, each with its own settings,
 installable on a second Windows PC with no dependency on this one.
 
@@ -60,8 +60,8 @@ decision while implementing**: if one turns out to be impossible, stop and repor
 
 | What | Path |
 |---|---|
-| Tool repo folder | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace\tools\premiere-bin-sync` (below: `TOOL\`) |
-| Git repository root | `C:\Users\rexon\Creative Strategy\creative-strategy-workspace` |
+| Tool repo folder | `C:\Users\<username>\<workspace>\tools\premiere-bin-sync` (below: `TOOL\`) |
+| Git repository root | `C:\Users\<username>\<workspace>` |
 | Installed panel | `%APPDATA%\Adobe\CEP\extensions\com.rishabh.binsync`: a **copy** (`install.cmd`) or, for development, a **junction** to `TOOL\extension` (`install.ps1 -Dev`) |
 | Mirror memory | `%LOCALAPPDATA%\PremiereBinSync\projects\<key>.json`, one per project (since step 3; the v1 `state.json` is retired) |
 | Facts and rules from v1 | Section 14 of this plan (verified facts, API findings, incidents, host contract, sync rules): read it before starting. Terms: `TOOL\CONTEXT.md`. Decisions: `TOOL\docs\adr\`. |
@@ -113,7 +113,7 @@ and sends them to `extension/jsx/binsync.jsx` (ES3 ExtendScript) through `evalSc
 
 | Name | Setup |
 |---|---|
-| **Throwaway project, inside `ads/`** (steps 1–3) | `brands\cupidsgram\ads\_binsync-test\binsync-test.prproj`: a new empty project saved there. Delete its `_binsync-test` folder afterwards. The mirror will also pick up all of `ads/` in this project, which is expected: it is a copy of the live situation with nothing to lose. |
+| **Throwaway project, inside `ads/`** (steps 1–3) | `brands\<brand>\ads\_binsync-test\binsync-test.prproj`: a new empty project saved there. Delete its `_binsync-test` folder afterwards. The mirror will also pick up all of `ads/` in this project, which is expected: it is a copy of the live situation with nothing to lose. |
 | **Throwaway project, anywhere** (step 4 on) | `C:\Temp\binsync-bench\bench.prproj`, plus the fixture folder `C:\Temp\binsync-fixture\` described in step 4. |
 | **Spike project** (step 5) | Ran in the step 4 fixture project `C:\Temp\binsync-fixture\fixture.prproj` (throwaway, mirror stopped by the panel reload); every probe stays inside `__binsync_spike`. |
 
@@ -416,8 +416,8 @@ Tasks:
       `(Get-Item ...).LinkType` is empty), it contains `engine\protocol.js`, and running
       `node -e "require('<target>/engine/planner.js')"` succeeds.
 - [x] `make-package.ps1` produces a zip. Expand it into a temp folder and confirm it contains no
-      `test\`, no `.git`, no `state.json` and no path containing `rexon`
-      (`Select-String -Path <expanded>\* -Pattern rexon -Recurse` → no hits, once step 4 has removed
+      `test\`, no `.git`, no `state.json` and no path containing `<username>`
+      (`Select-String -Path <expanded>\* -Pattern <username> -Recurse` → no hits, once step 4 has removed
       the hard-coded root; until then the only allowed hit is `config.js`).
 - [x] In Premiere on this PC: `install.ps1` (copy mode), restart Premiere, open the panel. The log
       shows `Bridge ready` and `Escape self-test: 9 vectors agree`, with no `engine folder is not
@@ -442,7 +442,7 @@ Tasks:
    On first load, retire `state.json` to `state.v1-retired.json`. Delete `ensureProject`.
 3. Migration (D20), in `watchconfig.js`:
    `migrateIfNeeded(projectPath, legacyRoot)` creates the sidecar **only** when there is none,
-   the project path is under `legacyRoot` (`brands/cupidsgram/ads`), and the project is saved.
+   the project path is under `legacyRoot` (`brands/<brand>/ads`), and the project is saved.
    Contents: one folder, `path` = `ads/` (relative or absolute per D8: the `.prproj` lives *inside*
    `ads/`, so the folder is an ancestor of the project. Store it **absolute**, because a relative
    `../..` path to an ancestor is fragile), `target: root`, `looseFilesBin: "ads"`,
@@ -559,7 +559,7 @@ Tasks:
 
 ### Verification
 - [x] All tests pass.
-- [x] `Get-ChildItem extension -Recurse -File | Select-String -Pattern "cupidsgram"` → exactly one
+- [x] `Get-ChildItem extension -Recurse -File | Select-String -Pattern "<brand>"` → exactly one
       hit (`LEGACY_ADS_ROOT`). `tool-path.test.js` asserts the same.
 - [x] Dry run on a hand-made fixture on disk, `C:\Temp\binsync-fixture\` (create it: `SFX\Hits\a.wav`,
       `SFX\b.wav`, `Footage\Day1\c.mp4`, `Footage\Day1\Sub\d.mp4`), with a sidecar for two folders

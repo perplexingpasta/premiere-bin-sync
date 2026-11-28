@@ -1,23 +1,53 @@
 # Premiere Bin Sync
 
-A CEP panel for Premiere Pro that mirrors folders on disk into project bins. Drop a file into a
-watched folder and it appears in the right bin within a few seconds, without importing it by hand.
-Anything that would remove or move what you already have is a question in the panel, never automatic.
+[![tests](https://github.com/perplexingpasta/premiere-bin-sync/actions/workflows/tests.yml/badge.svg)](https://github.com/perplexingpasta/premiere-bin-sync/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/perplexingpasta/premiere-bin-sync)](https://github.com/perplexingpasta/premiere-bin-sync/releases/latest)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![platform: Windows](https://img.shields.io/badge/platform-Windows-lightgrey)
+![Premiere Pro 2022+](https://img.shields.io/badge/Premiere%20Pro-2022%2B-9999FF)
 
-**Status: v2.** Any number of watch folders per project, each with its own settings, kept in a small
-file next to the project. Built and checked in Premiere 26.5.1 step by step, and the final
-acceptance passed on 2026-11-28; only the install on a second PC is still to be checked. 286 tests
-pass (`node --test test/*.test.js`).
+**Keep Premiere Pro bins in sync with folders on disk.** Drop a file into a watched folder and it
+appears in the right bin within a few seconds, without importing it by hand. Anything that would
+remove or move what you already have is a question in the panel, never automatic.
 
-[SESSION.md](SESSION.md) is the runbook: what a session looks like, what the numbers mean, and what
-to do when something looks wrong. The finished v2 plan is archived in
-[docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md): the decisions, the step-by-step
-verification record, the proven facts and the incident log (section 14). [CONTEXT.md](CONTEXT.md) defines the
-words, and `docs/adr/` records the decisions behind the tool's shape.
+Premiere Bin Sync is a free, open-source panel (a CEP extension) for Adobe Premiere Pro.
+
+## Why
+
+Editors who get media from a shared drive, a render farm, a downloader or a teammate spend a lot of
+time importing files and sorting them into bins by hand. Bin Sync does that part for you:
+
+- **Any number of watch folders per project**, each with its own settings.
+- **Subfolders become bins** (nested, flattened, or ignored, your choice).
+- **Image sequences** come in as one clip, once the render has finished.
+- **Colour labels** per folder, and an **Import Date** on every item.
+- **Safe by design:** it never deletes, moves or re-links anything without asking you first.
+- **Bad files are caught** before Premiere sees them (a WebP named `.jpg`, an empty file, an error
+  page saved as `.mp4`).
+- **The setup travels with the project** in a small `<Project>.binsync.json` file next to it.
+
+## Requirements
+
+- **Windows** 10 or 11 (the installer is a PowerShell script; macOS is not supported yet).
+- **Adobe Premiere Pro 2022 (22.0) or later.** Built and tested on Premiere Pro 26.5.1.
+- [Node.js](https://nodejs.org/) 22 or later, **only** if you want to run the tests. The panel
+  itself needs nothing extra.
 
 ## Install
 
+### From a release (recommended)
+
+1. Close Premiere Pro.
+2. Download `bin-sync-<version>.zip` from the
+   [latest release](https://github.com/perplexingpasta/premiere-bin-sync/releases/latest).
+3. Unzip it anywhere and double-click `install.cmd`.
+4. Start Premiere Pro and open `Window > Extensions > Bin Sync`.
+
+### From source
+
 ```
+git clone https://github.com/perplexingpasta/premiere-bin-sync.git
+cd premiere-bin-sync
 install.cmd
 ```
 
@@ -117,10 +147,6 @@ in the project would move, you get one question: **Re-file N items?** Yes moves 
 | `%LOCALAPPDATA%\PremiereBinSync\settings.json` | Optional machine-wide defaults (media types, timings). Missing = built-in defaults. No folder path ever lives here. |
 | `%LOCALAPPDATA%\PremiereBinSync\logs\panel-YYYY-MM-DD.log` | The panel's log, one file per day. |
 
-A project saved inside `brands/cupidsgram/ads/` with no `.binsync.json` gets one the first time the
-panel sees it, set up as v1 was: all of `ads/`, subfolders as top-level bins, loose files in a bin
-called `ads`.
-
 ## Layout
 
 ```
@@ -180,3 +206,23 @@ that project's `.binsync.json` and memory and prints one section per folder. `--
 file the panel's **Export index** button (developer row) writes to
 `%LOCALAPPDATA%\PremiereBinSync\index-<key>.tsv`. For a project in `ads/` with no `.binsync.json`
 yet, add `--legacy-root "<path to ads>"` to preview the one the migration would create.
+
+## More documentation
+
+- [SESSION.md](SESSION.md): the runbook. What a session looks like, what the numbers mean, and what
+  to do when something looks wrong.
+- [CONTEXT.md](CONTEXT.md): the words this project uses, defined.
+- [docs/adr/](docs/adr/): the decisions behind the tool's shape, one short file each.
+- [docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md): the finished v2 plan, with the
+  step-by-step verification record and the incident log (section 14).
+
+## Contributing
+
+Bug reports and pull requests are welcome. Please
+[open an issue](https://github.com/perplexingpasta/premiere-bin-sync/issues) first for anything
+large, so we can agree on the approach. Before sending a change, run `node --test test/*.test.js`;
+the same tests run on every pull request.
+
+## License
+
+[MIT](LICENSE). Premiere Pro is a trademark of Adobe. This project is not made or endorsed by Adobe.

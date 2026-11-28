@@ -11,17 +11,17 @@ var paths = require("../extension/engine/paths");
 var protocol = require("../extension/engine/protocol");
 
 test("isUnder: containment with a separator guard", function () {
-    var root = "C:\\Users\\rexon\\Creative Strategy\\creative-strategy-workspace\\brands\\cupidsgram\\ads";
+    var root = "C:\\Users\\editor\\My Projects\\client-work\\brands\\acme\\ads";
     assert.equal(paths.isUnder(root, root + "\\b-rolls\\clip.mp4"), true);
     assert.equal(paths.isUnder(root, root), true);
-    assert.equal(paths.isUnder(root, "C:\\Users\\rexon\\ads-old\\clip.mp4"), false);
+    assert.equal(paths.isUnder(root, "C:\\Users\\editor\\ads-old\\clip.mp4"), false);
     assert.equal(paths.isUnder(root, "D:\\elsewhere\\clip.mp4"), false);
     assert.equal(paths.isUnder(root, ""), false);
     assert.equal(paths.isUnder("", root), false);
 });
 
 test("isUnder: case and separator insensitive, trailing slash tolerated", function () {
-    assert.equal(paths.isUnder("C:/Users/Rexon/Ads/", "c:\\users\\rexon\\ads\\x.mp4"), true);
+    assert.equal(paths.isUnder("C:/Users/Editor/Ads/", "c:\\users\\editor\\ads\\x.mp4"), true);
     assert.equal(paths.isUnder("C:/ads", "c:/ADS-deep/x.mp4"), false);
 });
 
@@ -49,7 +49,7 @@ test("protocol: escape/unescape round-trips every shape a real path has", functi
     var vectors = [
         "",
         "plain.mp4",
-        "C:\\Users\\rexon\\Creative Strategy\\creative-strategy-workspace\\brands\\cupidsgram\\ads\\b-rolls\\clip.mp4",
+        "C:\\Users\\editor\\My Projects\\client-work\\brands\\acme\\ads\\b-rolls\\clip.mp4",
         "sarah lexis - ugc girl in bedroom/1.png",
         "projects/B2A4C1 - personalized DIY angle emily ai ugc/clips",
         "a\tb.mp4",                       /* literal tab in a value */

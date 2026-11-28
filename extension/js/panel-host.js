@@ -7,8 +7,8 @@
  *     every cycle by the loop, not once at startup.
  *   - whose memory is in use: the open project's own file (memory.js). Opening another project
  *     loads that project's memory; nothing is ever wiped because a different project was opened.
- *   - the one-time migration: a project saved inside the old ads/ folder with no sidecar gets one
- *     describing exactly the v1 setup. LEGACY_ADS_ROOT below is the only place that path lives.
+ *   - the one-time migration: off in the shipped panel (no legacy folder is set). The engine keeps
+ *     it, and the test seam below can still point it at a folder.
  *   - which of the loop's actions run by themselves and which become a question (config.autoApply)
  *   - what a question means when the answer is "yes" / "no" / "remove it anyway"
  *
@@ -35,10 +35,6 @@
     var path = nodeRequire("path");
     var fs = nodeRequire("fs");
 
-    /* The folder v1 mirrored. Used for one thing only: giving a project saved inside it a sidecar
-       the first time it is seen (D20). Nothing else in the extension knows this path. */
-    var LEGACY_ADS_ROOT = path.join("C:\\", "Users", "rexon", "Creative Strategy", "creative-strategy-workspace", "brands", "cupidsgram", "ads");
-
     var extDir = null;
     try {
         extDir = String(bridge.toFsPath(cep.getSystemPath("extension")) || "").replace(/[\\\/]+$/, "");
@@ -59,7 +55,7 @@
     var modules = null;
     var host = null;
     var config = null;
-    var legacyRoot = LEGACY_ADS_ROOT;
+    var legacyRoot = null;
     var memory = null;              /* the open project's memory file, in full */
     var contexts = {};              /* folder id -> { resolved, block: memory.folders[id], config } */
     var loop = null;
@@ -953,7 +949,7 @@
 
         /* `window.__binsyncConfig` is a testing seam: the panel's integration test points the memory
            at a temp directory and stands a temp tree in for ads/. Premiere never sets it, so in the
-           panel this is exactly config.defaults() and LEGACY_ADS_ROOT. */
+           panel this is exactly config.defaults() and no legacy folder. */
         var seam = window.__binsyncConfig || null;
         var overrides = {};
         if (seam) {

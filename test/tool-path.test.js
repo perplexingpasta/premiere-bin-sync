@@ -49,7 +49,7 @@ test("the panel finds its engine inside the extension folder, with no walking up
     assert.ok(host.indexOf("../../engine") < 0, "host.js does not reach outside the extension");
 });
 
-test("no watch-folder path lives in the extension's code, except the one the ads/ migration needs", function () {
+test("no watch-folder path lives in the extension's code", function () {
     var hits = [];
     (function walk(dir) {
         fs.readdirSync(dir, { withFileTypes: true }).forEach(function (entry) {
@@ -57,14 +57,13 @@ test("no watch-folder path lives in the extension's code, except the one the ads
             if (entry.isDirectory()) { walk(full); return; }
             if (!/\.(js|jsx|html|xml)$/.test(entry.name)) { return; }
             fs.readFileSync(full, "utf8").split(/\r?\n/).forEach(function (line, i) {
-                if (/cupidsgram/i.test(line)) { hits.push(path.relative(EXTENSION, full) + ":" + (i + 1)); }
+                if (/LEGACY_ADS_ROOT|"Users", "/.test(line)) { hits.push(path.relative(EXTENSION, full) + ":" + (i + 1)); }
             });
         });
     })(EXTENSION);
-    assert.equal(hits.length, 1, "exactly one: " + hits.join(", "));
-    assert.match(hits[0], /panel-host\.js/);
+    assert.equal(hits.length, 0, "none: " + hits.join(", "));
     var source = fs.readFileSync(path.join(EXTENSION, "js", "panel-host.js"), "utf8");
-    assert.match(source, /LEGACY_ADS_ROOT = .*cupidsgram/);
+    assert.match(source, /var legacyRoot = null;/, "the shipped panel has no legacy folder");
     var config = require(path.join(EXTENSION, "engine", "config.js"));
     assert.equal(config.DEFAULT_WATCHED_ROOT, undefined);
     assert.equal(config.defaults().watchedRoot, undefined);
