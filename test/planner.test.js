@@ -33,6 +33,7 @@ function run(o) {
         state: o.state || stateModule.emptyFolder(),
         config: cfg(),
         folder: o.folder || folders.resolved(ROOT),
+        fileExists: o.fileExists,
         now: Date.now()
     });
 }
@@ -481,6 +482,89 @@ test("an ambiguous rename is no rename: it falls back to import + remove", funct
 
     assert.equal(result.stats.renames, 0, "two candidates with the same size+mtime is not evidence");
     assert.ok(result.actions.some(function (a) { return a.type === "import"; }));
+});
+
+/* ---------- a file moved on disk whose old item is offline and was never tracked ----------
+   Found on B2A4_26 (2026-11-28): files moved into a subfolder after the first run. The project's
+   items still point at the old place (offline), the mirror's memory had no record of them, so the
+   size+mtime rename match never saw them and every one was planned as a second import. */
+
+function offlineItem(nodeId, rel) {
+    return { nodeId: nodeId, name: path.basename(rel), binPath: "refs", mediaPath: path.join(ROOT, rel) };
+}
+
+test("a moved file whose old item is offline is a re-point question, not a second import", function () {
+    var result = run({
+        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] }
+    });
+
+    assert.deepEqual(types(result), ["changePath"], "no import, and no bin made for the new folder");
+    var action = result.actions[0];
+    assert.equal(action.needsApproval, true, "a re-point is never automatic");
+    assert.equal(action.matchedBy, "name");
+    assert.equal(action.nodeId, "n1");
+    assert.equal(action.fromRel, "refs/girl 1.mp4");
+    assert.equal(action.oldMediaPath, path.join(ROOT, "refs/girl 1.mp4"));
+    assert.equal(action.mediaPath, path.join(ROOT, "refs/extra/girl 1.mp4"));
+    assert.equal(action.update.binPath, "refs", "the item stays in the bin it is in");
+    assert.equal(result.stats.renames, 1);
+    assert.equal(result.stats.imports, 0);
+});
+
+test("the name match ignores case, as Windows does", function () {
+    var result = run({
+        snapshot: snap({ "refs/extra/Girl 1.MP4": f(10, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] }
+    });
+    assert.deepEqual(types(result), ["changePath"]);
+});
+
+test("no name match while the old file is still on disk: that is a copy, not a move", function () {
+    var result = run({
+        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] },
+        fileExists: function () { return true; }
+    });
+    assert.equal(result.stats.renames, 0);
+    assert.equal(result.stats.imports, 1);
+});
+
+test("no name match when two offline items share the name, or two new files do", function () {
+    var twoOld = run({
+        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4"), offlineItem("n2", "old/girl 1.mp4")], bins: ["refs"] }
+    });
+    assert.equal(twoOld.stats.renames, 0, "which of the two? not evidence");
+    assert.equal(twoOld.stats.imports, 1);
+
+    var twoNew = run({
+        snapshot: snap({ "refs/a/girl 1.mp4": f(10, OLD), "refs/b/girl 1.mp4": f(20, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] }
+    });
+    assert.equal(twoNew.stats.renames, 0);
+    assert.equal(twoNew.stats.imports, 2);
+});
+
+test("an offline item outside the watch folder is never matched", function () {
+    var outside = { nodeId: "n1", name: "girl 1.mp4", binPath: "refs", mediaPath: "D:\\elsewhere\\girl 1.mp4" };
+    var result = run({
+        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
+        project: { items: [outside], bins: ["refs"] }
+    });
+    assert.equal(result.stats.renames, 0);
+    assert.equal(result.stats.imports, 1);
+});
+
+test("saying no to the name match imports the file as a new item", function () {
+    var state = stateModule.emptyFolder();
+    stateModule.setApproval(state, "refs/extra/girl 1.mp4", "deny", planner.sizeTimeKey(10, OLD), "test");
+    var result = run({
+        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
+        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] },
+        state: state
+    });
+    assert.deepEqual(types(result), ["ensureBin", "import"]);
 });
 
 /* ---------- backoff: failing work must not hammer the host every three seconds ---------- */

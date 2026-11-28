@@ -685,6 +685,43 @@ test("the panel shows a question, and the button in the list gets the removal do
     }
 });
 
+test("a file moved on disk whose old item is offline: asked as Moved, and yes re-points the item", async function () {
+    /* B2A4_26's case: the item was imported before the mirror ever ran, then its file was moved. */
+    var app = boot({
+        files: { "refs/extra/girl 1.mp4": 50, "b-rolls/clip.mp4": 50 },
+        items: [{ rel: "refs/girl 1.mp4", binPath: "refs" }]
+    });
+    try {
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        app.byId.btnStart.onclick();
+        await waitFor("the question to appear", function () {
+            app.byId.btnScan.onclick();
+            return app.byId.approvals.text().indexOf("Moved:") >= 0;
+        });
+        var rendered = app.byId.approvals.text();
+        assert.ok(rendered.indexOf("Moved: refs/girl 1.mp4  ->  refs/extra/girl 1.mp4") >= 0, rendered);
+        assert.ok(/is offline/.test(rendered), "says why in plain words: " + rendered);
+        function copies() {
+            return app.context.allClips().filter(function (c) { return c.name === "girl 1.mp4"; }).length;
+        }
+        assert.equal(copies(), 1, "not imported a second time");
+
+        var item = app.byId.approvals.children[0];
+        item.children[item.children.length - 1].children[0].onclick();
+
+        await waitFor("the item to point at the new place", function () {
+            var moved = app.context.itemAt("refs", "girl 1.mp4");
+            return !!moved && moved.mediaPath === path.join(app.root, "refs", "extra", "girl 1.mp4");
+        });
+        app.byId.btnScan.onclick();
+        await new Promise(function (r) { setTimeout(r, 50); });
+        assert.equal(copies(), 1, "and still no second copy");
+    } finally {
+        app.byId.btnStop.onclick();     /* app.stop() clears files only; a running mirror keeps the process alive */
+        app.stop();
+    }
+});
+
 /* ---------- step 6: the folder list, auto-start, unwatch ---------- */
 
 function findAll(node, predicate, out) {

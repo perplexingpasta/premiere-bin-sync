@@ -7,7 +7,7 @@ Anything that would remove or move what you already have is a question in the pa
 **Status: v2.** Any number of watch folders per project, each with its own settings, kept in a small
 file next to the project. Built and checked in Premiere 26.5.1 step by step (see the progress table
 in [bin-sync-PLAN.md](bin-sync-PLAN.md)); the final acceptance run (plan section 12) is still to do.
-277 tests pass (`node --test test/*.test.js`).
+284 tests pass (`node --test test/*.test.js`).
 
 [SESSION.md](SESSION.md) is the runbook: what a session looks like, what the numbers mean, and what
 to do when something looks wrong. [bin-sync-PLAN.md](bin-sync-PLAN.md) is the plan of record: the
@@ -96,7 +96,7 @@ in the project would move, you get one question: **Re-file N items?** Yes moves 
 
 ### What it never does
 
-- Remove, move or re-point anything without asking: a file deleted on disk, a file renamed on disk, an
+- Remove, move or re-point anything without asking: a file deleted on disk, a file renamed or moved on disk, an
   empty bin whose folder is gone, a re-file. All of these are questions.
 - Delete a bin you made yourself.
 - Touch anything that is not under a watch folder. Captions, presets and sequences have no file on

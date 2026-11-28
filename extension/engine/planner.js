@@ -39,6 +39,7 @@
  */
 "use strict";
 
+var fs = require("fs");
 var path = require("path");
 var paths = require("./paths");
 var mapping = require("./mapping");
@@ -214,6 +215,7 @@ function plan(input) {
     var settings = folder.folder || {};
     var aliases = state.binAliases || null;
     var now = input.now || Date.now();
+    var fileExists = input.fileExists || fs.existsSync;
 
     var failures = state.failures || {};
     var retryRequested = state.retryRequested || {};
@@ -351,6 +353,40 @@ function plan(input) {
         renameTo[from] = rel;
     });
 
+    /* A move the memory never saw: the project has an item under this folder whose file is gone
+       from disk (offline in Premiere) and that the mirror has no record of, so the size+mtime match
+       above cannot see it. A new file with the same name is then almost certainly that file, moved.
+       Only a unique match on both sides counts, and it is still only a question. */
+    var appearedByName = {};
+    Object.keys(appeared).forEach(function (rel) {
+        var name = paths.normalizeForCompare(path.basename(rel));
+        (appearedByName[name] = appearedByName[name] || []).push(rel);
+    });
+    var orphansByName = {};
+    project.items.forEach(function (item) {
+        if (!item || !item.mediaPath || !paths.isUnder(folder.root, item.mediaPath)) { return; }
+        var rel = paths.relativeTo(folder.root, item.mediaPath);
+        if (!rel || snapshot.files[rel] || state.files[rel]) { return; }
+        var name = paths.normalizeForCompare(path.basename(rel));
+        if (!appearedByName[name]) { return; }                  /* the disk is read only for a candidate */
+        if (fileExists(item.mediaPath)) { return; }             /* still on disk: a copy, not a move */
+        (orphansByName[name] = orphansByName[name] || []).push({ rel: rel, item: item });
+    });
+    Object.keys(appearedByName).forEach(function (name) {
+        var news = appearedByName[name];
+        var olds = orphansByName[name] || [];
+        if (news.length !== 1 || olds.length !== 1) { return; }
+        var rel = news[0];
+        var from = olds[0].rel;
+        if (renameFrom[rel] || renameTo[from]) { return; }
+        var answered = approvals[rel];
+        if (answered && answered.decision === "deny" &&
+            answered.fingerprint === sizeTimeKey(appeared[rel].size, appeared[rel].mtimeMs)) { return; }
+        vanished[from] = { item: olds[0].item, byName: true };
+        renameFrom[rel] = from;
+        renameTo[from] = rel;
+    });
+
     /* ---------- 2. disk -> project ---------- */
     relPaths.forEach(function (rel) {
         stats.filesOnDisk++;
@@ -396,6 +432,7 @@ function plan(input) {
                     type: "changePath",
                     rel: rel,
                     fromRel: renameFrom[rel],
+                    matchedBy: source.byName ? "name" : "size-time",
                     nodeId: source.item.nodeId,          /* display only - identity travels by path */
                     oldMediaPath: oldMediaPath,
                     mediaPath: mediaPath,

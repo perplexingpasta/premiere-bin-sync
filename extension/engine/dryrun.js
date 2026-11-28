@@ -112,7 +112,8 @@ function describeAction(action) {
         case "move":
             return "move              " + action.rel + "  ->  " + action.binPath;
         case "changePath":
-            return "re-point          " + action.rel + "  ->  " + action.mediaPath;
+            return "re-point          " + action.fromRel + "  ->  " + action.rel +
+                (action.matchedBy === "name" ? "   (moved: old item offline, same name)" : "");
         case "remove":
             return "remove (file gone)" + " " + action.rel;
         case "removeBin":

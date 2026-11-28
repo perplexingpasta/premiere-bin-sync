@@ -55,8 +55,16 @@
             force: { label: "Remove anyway (also takes it out of sequences)", decision: "force" }
         },
         changePath: {
-            what: function (action) { return "Renamed: " + action.fromRel + "  ->  " + action.rel; },
-            why: function () {
+            what: function (action) {
+                return (action.matchedBy === "name" ? "Moved: " : "Renamed: ") + action.fromRel + "  ->  " + action.rel;
+            },
+            why: function (action) {
+                if (action.matchedBy === "name") {
+                    return "The project's item for " + action.fromRel + " is offline: that file is gone from disk, and " +
+                        "this is the only new file with its name, so it was most likely moved. Re-pointing brings the " +
+                        "item back online and keeps every clip on every timeline linked. Saying no imports this file " +
+                        "as a second item instead and leaves the old one offline.";
+                }
                 return "Same size and the same timestamp, so this is almost certainly a rename. Re-pointing the " +
                     "existing project item keeps every clip on every timeline linked. Saying no imports the new " +
                     "file as a second item instead and leaves the old one offline.";

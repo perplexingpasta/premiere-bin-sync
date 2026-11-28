@@ -65,6 +65,7 @@ All of these wait under **Needs you**. Nothing is lost whichever way you answer.
 |---|---|---|---|
 | Deleted a file on disk (it waits until the file has been missing for 5 checks **and** 60 s) | remove it from the project? | removed, unless it is on a timeline: then **Remove anyway** (also takes it out of sequences) | the item stays, and it is not asked again |
 | Renamed a file on disk (same size and timestamp) | point the item at the new file? | re-pointed, timeline uses kept | the new file comes in as a new item |
+| Moved a file on disk whose item is now offline (same name, old file gone) | point the item at the new place? | re-pointed and back online, timeline uses kept; it stays in its bin | the new file comes in as a new item |
 | Deleted a folder whose bin the mirror made | delete the bin? | deleted, if empty | the bin stays |
 | Changed a folder's **Put it in** or **Subfolders** | re-file N items? | items move to the new place | items stay; new files still follow the new setting |
 | Added frames to an image sequence already in | re-read the longer range? | the same clip, re-read | left as it is |
@@ -104,13 +105,10 @@ labels, Import Date, Events lines, image sequences, reacting to changes on disk,
 following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, and broken
 files listed instead of imported.
 
-**Not yet watched in Premiere:** a file renamed on disk, a file deleted on disk (the question after
+**Not yet watched in Premiere:** a file renamed or moved on disk, a file deleted on disk (the question after
 5 checks and 60 s), a file replaced in place, a deleted folder's bin, and Stop saving at once. All of
 them are questions or harmless, and each is covered by tests. The plan's final acceptance (section
 12) runs the deleted-file case.
-
-**Known gap:** a file moved on disk whose old item has gone offline in the project is imported again
-instead of matched to the old item.
 
 ## Rollback
 
