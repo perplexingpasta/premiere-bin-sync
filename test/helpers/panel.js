@@ -1,0 +1,307 @@
+/*
+ * panel.js - the booted panel for tests: the real panel files, loaded the way Premiere loads them,
+ * with the mock Premiere, a DOM stub, a temp folder on disk and a temp memory folder (seam S1 of
+ * docs/ui-redesign-PLAN.md).
+ *
+ * Moved here from panel-contract.test.js so other test files can boot the panel too.
+ */
+"use strict";
+
+var fs = require("fs");
+var path = require("path");
+
+var fake = require("./fake-premiere");
+var fixture = require("./fixture");
+var memory = require("../../extension/engine/memory");
+var watchconfig = require("../../extension/engine/watchconfig");
+
+var EXTENSION = path.join(__dirname, "..", "..", "extension");
+var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
+
+/* Every id the panel files reach for, from index.html. */
+var IDS = [
+    "log", "pill", "project", "numbers", "approvals", "needsCount", "preview", "autoSummary",
+    "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
+    "conflictsCard", "conflicts", "conflictsCount",
+    "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
+    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean",
+    "foldersCard", "folders", "folderNote", "btnAddFolder", "btnWatchProjectFolder", "dropHint"
+];
+
+function makeDom() {
+    function node(tag) {
+        var attributes = {};
+        var element = {
+            tagName: tag, className: "", textContent: "", hidden: false, disabled: false, value: "",
+            children: [], firstChild: null, parentNode: null, onclick: null, onchange: null, style: {},
+            scrollTop: 0, scrollHeight: 0,
+            appendChild: function (child) {
+                element.children.push(child);
+                element.firstChild = element.children[0] || null;
+                child.parentNode = element;
+                return child;
+            },
+            removeChild: function (child) {
+                var at = element.children.indexOf(child);
+                if (at >= 0) { element.children.splice(at, 1); }
+                element.firstChild = element.children[0] || null;
+                child.parentNode = null;
+                return child;
+            },
+            setAttribute: function (name, value) { attributes[name] = String(value); },
+            getAttribute: function (name) {
+                return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
+            },
+            /* What the panel actually reads back: the text of everything inside. */
+            text: function () {
+                if (!element.children.length) { return element.textContent; }
+                return element.children.map(function (child) {
+                    return child.text ? child.text() : child.textContent;
+                }).join(" ") + " " + element.textContent;
+            }
+        };
+        return element;
+    }
+
+    var byId = {};
+    IDS.forEach(function (id) { byId[id] = node("div"); });
+    byId.interval.value = "3000";
+
+    return {
+        byId: byId,
+        document: {
+            createElement: node,
+            getElementById: function (id) { return byId[id] || null; }
+        }
+    };
+}
+
+/*
+ * The panel talks to Premiere through cep.evalScript. Two kinds of script arrive: the .jsx source
+ * itself (load it, like the host does) and expressions to evaluate (run them against the mock).
+ */
+function makeCep(context, extensionDir) {
+    var cep = {
+        loadedJsx: 0,
+        getSystemPath: function (what) {
+            return what === "extension" ? "file:///" + extensionDir.split(path.sep).join("/") : null;
+        },
+        getHostEnvironment: function () { return { appName: "PPRO", appVersion: "26.5.1" }; },
+        evalScript: function (script, callback) {
+            var text = String(script);
+            /* An expression to evaluate starts with $._BSN_ (or is the readiness probe); anything
+               else the panel hands over is the extension's own source, which the host executes. */
+            var isExpression = text.indexOf("NOTREADY") >= 0 || /^\s*\(?\s*\$\._BSN_/.test(text);
+            if (!isExpression) {
+                context.loadJsx(text);
+                cep.loadedJsx++;
+                callback(undefined);
+                return;
+            }
+            if (text.indexOf("NOTREADY") >= 0 || text.indexOf("$._BSN_.ping") >= 0) {
+                callback(context.invoke("$._BSN_.ping()"));
+                return;
+            }
+            callback(context.invoke(text));
+        }
+    };
+    return cep;
+}
+
+function boot(options) {
+    var opts = options || {};
+    var root = fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
+    var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
+    /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
+       a project anywhere at the temp tree. */
+    if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
+    /* Anything else on disk before the panel opens (a memory file, a second folder). */
+    var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
+    if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
+    /* Items already in the project before the panel opens, given by their path under the root:
+       the adoption cases. */
+    var items = (opts.items || []).map(function (spec) {
+        return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
+    });
+    var context = fake.create({ projectPath: projectPath, items: items });
+    /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
+       plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
+    var extensionDir = opts.extensionDir || EXTENSION;
+    var dom = makeDom();
+    /* The folder picker (spike S8's shape): the test says which folder the user "chooses". */
+    var picker = { next: null, calls: 0 };
+    var timers = [];
+    var listeners = {};
+
+    var windowStub = {
+        __adobe_cep__: makeCep(context, extensionDir),
+        /* The temp tree stands in for ads/ (so a project saved inside it is migrated, exactly like a
+           real one in ads/), and the memory goes to a temp directory: a test must never read or
+           write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync. */
+        __binsyncConfig: {
+            legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
+            stateDir: stateDir,
+            settleMs: 0,
+            /* The grace window has its own tests in planner.test.js; here it is shortened so the
+               panel's question-and-answer wiring can be exercised without waiting a minute. */
+            removalGrace: { scans: 1, ms: 0 },
+            /* Likewise the quiet window of an image sequence (sequences.test.js covers it). */
+            sequenceQuietMs: 0,
+            loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 }
+        },
+        cep: {
+            fs: {
+                showOpenDialogEx: function (multi, chooseDir, title, initial) {
+                    picker.calls++;
+                    picker.lastInitial = initial;
+                    return { err: 0, data: picker.next ? [picker.next.split(path.sep).join("/")] : [] };
+                }
+            }
+        },
+        addEventListener: function (name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
+        dispatch: function (name, event) {
+            (listeners[name] || []).forEach(function (fn) { fn(event); });
+        }
+    };
+
+    /* The system edge (plan section 2): `fakes: { child_process: ... }` hands the panel a stand-in
+       for that one module name; every other name is Node's real module. */
+    var fakes = opts.fakes || {};
+    var panelRequire = function (name) {
+        return Object.prototype.hasOwnProperty.call(fakes, name) ? fakes[name] : require(name);
+    };
+
+    var sourceOf = function (file) { return fs.readFileSync(path.join(extensionDir, file), "utf8"); };
+    var load = function (file) {
+        var factory = new Function("window", "document", "require", "setTimeout", "clearTimeout", "console",
+                                   sourceOf(file) + "\n//# sourceURL=" + file);
+        factory(windowStub, dom.document, panelRequire,
+                function (fn, ms) { var id = { fn: fn, ms: ms }; timers.push(id); return id; },
+                function (id) { var at = timers.indexOf(id); if (at >= 0) { timers.splice(at, 1); } },
+                console);
+    };
+
+    FILES.forEach(load);
+    windowStub.dispatch("DOMContentLoaded");      /* the event Premiere fires when the panel opens */
+
+    return {
+        root: root, context: context, dom: dom, window: windowStub, timers: timers,
+        byId: dom.byId,
+        stateDir: stateDir,
+        projectPath: projectPath,
+        picker: picker,
+        /* The supervisor's poll, fired by hand (the panel's timers never fire on their own here). */
+        supervise: function () {
+            var due = timers.filter(function (t) { return t.ms === 2000; });
+            due.forEach(function (t) { timers.splice(timers.indexOf(t), 1); t.fn(); });
+            return due.length;
+        },
+        stop: function () {
+            fixture.remove(root);
+            try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
+        }
+    };
+}
+
+/* The memory of one project as it is on disk (not as the panel holds it). */
+function readMemory(app, projectPath) {
+    var file = memory.memoryPath(app.stateDir, projectPath || app.projectPath);
+    if (!fs.existsSync(file)) { return null; }
+    try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return null; }
+}
+
+/* The block of the project's first watch folder (the only one, in every test but the two-folder one). */
+function readState(app, projectPath) {
+    var recorded = readMemory(app, projectPath);
+    if (!recorded || !recorded.folders) { return null; }
+    var ids = Object.keys(recorded.folders);
+    return ids.length ? recorded.folders[ids[0]] : null;
+}
+
+/* The panel resolves through promises; wait for a condition instead of a fixed number of ticks. */
+async function waitFor(description, condition, timeoutMs) {
+    var deadline = Date.now() + (timeoutMs || 4000);
+    while (Date.now() < deadline) {
+        var value = await condition();
+        if (value) { return value; }
+        await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    }
+    throw new Error("timed out waiting for: " + description);
+}
+
+/* What the top of the panel says right now. The one place a test reads it, so the redesign changes
+   only this when the pill becomes a status sentence (plan phase 1). */
+function statusOf(env) {
+    return env.byId.pill.textContent;
+}
+
+/* Wait until what the top of the panel says matches `predicate(text)`. */
+function waitForStatus(env, predicate, description) {
+    return waitFor(description || "the status to change", function () { return predicate(statusOf(env)); });
+}
+
+/* All the text inside a node, with runs of whitespace made one space. */
+function textOf(node) {
+    var raw = node.text ? node.text() : node.textContent;
+    return String(raw).replace(/\s+/g, " ").trim();
+}
+
+/* The first button, depth-first, whose text starts with `label`. */
+function findButton(node, label) {
+    if (!node) { return null; }
+    if (String(node.tagName).toLowerCase() === "button" && textOf(node).indexOf(label) === 0) { return node; }
+    var children = node.children || [];
+    for (var i = 0; i < children.length; i++) {
+        var found = findButton(children[i], label);
+        if (found) { return found; }
+    }
+    return null;
+}
+
+/* Shown means no `hidden` on the node or on any node that holds it. */
+function isShown(node) {
+    for (var at = node; at; at = at.parentNode) {
+        if (at.hidden) { return false; }
+    }
+    return true;
+}
+
+/* A project outside ads/ whose sidecar watches <root>/SFX as a wrapper bin "SFX". */
+function bootWithSfx(extra) {
+    var folders = require("./folders");
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-s6-"));
+    var opts = {
+        files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10 },
+        projectPath: path.join(elsewhere, "Edit.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "SFX"),
+                { target: { kind: "wrapper", binName: (extra && extra.binName) || "SFX" }, looseFilesBin: null }, "f-sfx001"));
+            return doc;
+        }
+    };
+    Object.keys(extra || {}).forEach(function (k) { if (k !== "binName") { opts[k] = extra[k]; } });
+    var app = boot(opts);
+    var stop = app.stop;
+    app.stop = function () { stop(); try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ } };
+    app.elsewhere = elsewhere;
+    return app;
+}
+
+module.exports = {
+    EXTENSION: EXTENSION,
+    FILES: FILES,
+    makeDom: makeDom,
+    makeCep: makeCep,
+    boot: boot,
+    bootWithSfx: bootWithSfx,
+    readMemory: readMemory,
+    readState: readState,
+    waitFor: waitFor,
+    statusOf: statusOf,
+    waitForStatus: waitForStatus,
+    textOf: textOf,
+    findButton: findButton,
+    isShown: isShown
+};

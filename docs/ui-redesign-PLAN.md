@@ -4,7 +4,7 @@ This plan turns the Bin Sync panel from a tool built for its developer into one 
 understands at a glance. The engine underneath stays as it is. The work is done **test first**, in
 phases. Each phase ends with checks the implementing agent runs on its own work before it moves on.
 
-**Status:** not started. The design was settled in a design interview on 2026-11-28 and approved as a
+**Status:** in progress (phase 0 done on 2026-11-28). The design was settled in a design interview on 2026-11-28 and approved as a
 clickable mockup the same day.
 
 **Do not re-open a locked decision while implementing.** If one turns out to be impossible, stop and
@@ -16,7 +16,7 @@ report it to the user.
 
 | Phase | Status | Tests (pass / new / seen failing first) | Commit | Notes |
 |---|---|---|---|---|
-| 0. Baseline and test harness | not started | 286 / 0 / 0 at the start | | |
+| 0. Baseline and test harness | done (not committed yet) | 286 / 0 / 0 | | Helpers now in `test/helpers/panel.js` (also exports `EXTENSION`, `FILES`, `statusOf`). **(a)** The 5 pill *assertions* (not waits) now call `statusOf(app)`, which `waitForStatus` also uses. Phase 1 changes `statusOf` only. **(b)** The DOM stub does **not** read `index.html`: every `byId` node is a `div` with no text, so `findButton` cannot find a markup button (Pause, ⋯, menu items) by its label. Phase 1 must fix that, either by making the stub read tag and text from `index.html`, or by having `ui.js` set the label. **(c)** Stub nodes now have `parentNode` (for `isShown`), `disabled: false`, and `setAttribute`/`getAttribute`. **(d)** The `fakes` option was tried by hand (a counting `fs` reached the panel). Nothing uses it yet. **(e)** Working files are CRLF (`core.autocrlf=true`). Keep them that way. |
 | 1. Status line and Not set up | not started | | | |
 | 2. Runs on its own, Pause remembered, big import asks | not started | | | |
 | 3. One Needs you list, asked in groups | not started | | | |

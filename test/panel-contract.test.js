@@ -15,184 +15,15 @@ var assert = require("node:assert/strict");
 var fs = require("fs");
 var path = require("path");
 
-var fake = require("./helpers/fake-premiere");
 var fixture = require("./helpers/fixture");
 var memory = require("../extension/engine/memory");
 var watchconfig = require("../extension/engine/watchconfig");
 
-var EXTENSION = path.join(__dirname, "..", "extension");
-var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
-
-/* Every id the panel files reach for, from index.html. */
-var IDS = [
-    "log", "pill", "project", "numbers", "approvals", "needsCount", "preview", "autoSummary",
-    "flaggedCard", "flagged", "flaggedCount", "mismatchCard", "mismatch", "mismatchCount",
-    "conflictsCard", "conflicts", "conflictsCount",
-    "btnStart", "btnStop", "btnScan", "btnPreview", "interval", "btnClear",
-    "btnSelfTest", "btnIndexHost", "btnInUseHost", "btnForget", "btnExportIndex", "btnSpikes", "btnSpikeClean",
-    "foldersCard", "folders", "folderNote", "btnAddFolder", "btnWatchProjectFolder", "dropHint"
-];
-
-function makeDom() {
-    function node(tag) {
-        var element = {
-            tagName: tag, className: "", textContent: "", hidden: false, value: "",
-            children: [], firstChild: null, onclick: null, onchange: null, style: {},
-            scrollTop: 0, scrollHeight: 0,
-            appendChild: function (child) {
-                element.children.push(child);
-                element.firstChild = element.children[0] || null;
-                return child;
-            },
-            removeChild: function (child) {
-                var at = element.children.indexOf(child);
-                if (at >= 0) { element.children.splice(at, 1); }
-                element.firstChild = element.children[0] || null;
-                return child;
-            },
-            /* What the panel actually reads back: the text of everything inside. */
-            text: function () {
-                if (!element.children.length) { return element.textContent; }
-                return element.children.map(function (child) {
-                    return child.text ? child.text() : child.textContent;
-                }).join(" ") + " " + element.textContent;
-            }
-        };
-        return element;
-    }
-
-    var byId = {};
-    IDS.forEach(function (id) { byId[id] = node("div"); });
-    byId.interval.value = "3000";
-
-    return {
-        byId: byId,
-        document: {
-            createElement: node,
-            getElementById: function (id) { return byId[id] || null; }
-        }
-    };
-}
-
-/*
- * The panel talks to Premiere through cep.evalScript. Two kinds of script arrive: the .jsx source
- * itself (load it, like the host does) and expressions to evaluate (run them against the mock).
- */
-function makeCep(context, extensionDir) {
-    var cep = {
-        loadedJsx: 0,
-        getSystemPath: function (what) {
-            return what === "extension" ? "file:///" + extensionDir.split(path.sep).join("/") : null;
-        },
-        getHostEnvironment: function () { return { appName: "PPRO", appVersion: "26.5.1" }; },
-        evalScript: function (script, callback) {
-            var text = String(script);
-            /* An expression to evaluate starts with $._BSN_ (or is the readiness probe); anything
-               else the panel hands over is the extension's own source, which the host executes. */
-            var isExpression = text.indexOf("NOTREADY") >= 0 || /^\s*\(?\s*\$\._BSN_/.test(text);
-            if (!isExpression) {
-                context.loadJsx(text);
-                cep.loadedJsx++;
-                callback(undefined);
-                return;
-            }
-            if (text.indexOf("NOTREADY") >= 0 || text.indexOf("$._BSN_.ping") >= 0) {
-                callback(context.invoke("$._BSN_.ping()"));
-                return;
-            }
-            callback(context.invoke(text));
-        }
-    };
-    return cep;
-}
-
-function boot(options) {
-    var opts = options || {};
-    var root = fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
-    var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
-    /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
-       a project anywhere at the temp tree. */
-    if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
-    /* Anything else on disk before the panel opens (a memory file, a second folder). */
-    var stateDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
-    if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
-    /* Items already in the project before the panel opens, given by their path under the root:
-       the adoption cases. */
-    var items = (opts.items || []).map(function (spec) {
-        return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
-    });
-    var context = fake.create({ projectPath: projectPath, items: items });
-    /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
-       plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
-    var extensionDir = opts.extensionDir || EXTENSION;
-    var dom = makeDom();
-    /* The folder picker (spike S8's shape): the test says which folder the user "chooses". */
-    var picker = { next: null, calls: 0 };
-    var timers = [];
-    var listeners = {};
-
-    var windowStub = {
-        __adobe_cep__: makeCep(context, extensionDir),
-        /* The temp tree stands in for ads/ (so a project saved inside it is migrated, exactly like a
-           real one in ads/), and the memory goes to a temp directory: a test must never read or
-           write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync. */
-        __binsyncConfig: {
-            legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
-            stateDir: stateDir,
-            settleMs: 0,
-            /* The grace window has its own tests in planner.test.js; here it is shortened so the
-               panel's question-and-answer wiring can be exercised without waiting a minute. */
-            removalGrace: { scans: 1, ms: 0 },
-            /* Likewise the quiet window of an image sequence (sequences.test.js covers it). */
-            sequenceQuietMs: 0,
-            loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 }
-        },
-        cep: {
-            fs: {
-                showOpenDialogEx: function (multi, chooseDir, title, initial) {
-                    picker.calls++;
-                    picker.lastInitial = initial;
-                    return { err: 0, data: picker.next ? [picker.next.split(path.sep).join("/")] : [] };
-                }
-            }
-        },
-        addEventListener: function (name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
-        dispatch: function (name, event) {
-            (listeners[name] || []).forEach(function (fn) { fn(event); });
-        }
-    };
-
-    var sourceOf = function (file) { return fs.readFileSync(path.join(extensionDir, file), "utf8"); };
-    var load = function (file) {
-        var factory = new Function("window", "document", "require", "setTimeout", "clearTimeout", "console",
-                                   sourceOf(file) + "\n//# sourceURL=" + file);
-        factory(windowStub, dom.document, require,
-                function (fn, ms) { var id = { fn: fn, ms: ms }; timers.push(id); return id; },
-                function (id) { var at = timers.indexOf(id); if (at >= 0) { timers.splice(at, 1); } },
-                console);
-    };
-
-    FILES.forEach(load);
-    windowStub.dispatch("DOMContentLoaded");      /* the event Premiere fires when the panel opens */
-
-    return {
-        root: root, context: context, dom: dom, window: windowStub, timers: timers,
-        byId: dom.byId,
-        stateDir: stateDir,
-        projectPath: projectPath,
-        picker: picker,
-        /* The supervisor's poll, fired by hand (the panel's timers never fire on their own here). */
-        supervise: function () {
-            var due = timers.filter(function (t) { return t.ms === 2000; });
-            due.forEach(function (t) { timers.splice(timers.indexOf(t), 1); t.fn(); });
-            return due.length;
-        },
-        stop: function () {
-            fixture.remove(root);
-            try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
-        }
-    };
-}
+var panel = require("./helpers/panel");
+var EXTENSION = panel.EXTENSION, FILES = panel.FILES;
+var boot = panel.boot, bootWithSfx = panel.bootWithSfx, waitFor = panel.waitFor;
+var readState = panel.readState, readMemory = panel.readMemory;
+var statusOf = panel.statusOf, waitForStatus = panel.waitForStatus;
 
 test("index.html and the panel scripts agree about what exists", function () {
     var html = fs.readFileSync(path.join(EXTENSION, "index.html"), "utf8");
@@ -320,21 +151,6 @@ test("a file whose name lies is reported with the fix, not retried", async funct
         app.stop();
     }
 });
-
-/* The memory of one project as it is on disk (not as the panel holds it). */
-function readMemory(app, projectPath) {
-    var file = memory.memoryPath(app.stateDir, projectPath || app.projectPath);
-    if (!fs.existsSync(file)) { return null; }
-    try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { return null; }
-}
-
-/* The block of the project's first watch folder (the only one, in every test but the two-folder one). */
-function readState(app, projectPath) {
-    var recorded = readMemory(app, projectPath);
-    if (!recorded || !recorded.folders) { return null; }
-    var ids = Object.keys(recorded.folders);
-    return ids.length ? recorded.folders[ids[0]] : null;
-}
 
 function lastPreviewLine(app) {
     var lines = app.byId.log.text().split("Preview (nothing applied):");
@@ -592,17 +408,6 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
     }
 });
 
-/* The panel resolves through promises; wait for a condition instead of a fixed number of ticks. */
-async function waitFor(description, condition, timeoutMs) {
-    var deadline = Date.now() + (timeoutMs || 4000);
-    while (Date.now() < deadline) {
-        var value = await condition();
-        if (value) { return value; }
-        await new Promise(function (resolve) { setTimeout(resolve, 20); });
-    }
-    throw new Error("timed out waiting for: " + description);
-}
-
 test("the panel boots from a plain copy of the extension folder and starts a mirroring cycle", async function () {
     var copyParent = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-installed-"));
     var installed = path.join(copyParent, "com.rishabh.binsync");
@@ -615,7 +420,7 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
 
         assert.equal(app.window.__binsyncUi !== undefined, true, "ui.js loaded");
         assert.ok(app.window.__adobe_cep__.loadedJsx >= 1, "the panel loaded the host layer itself");
-        assert.equal(app.byId.pill.textContent, "stopped", "it starts out stopped");
+        assert.equal(statusOf(app), "stopped", "it starts out stopped");
         assert.ok(app.byId.project.textContent.indexOf("watching " + app.root.split(path.sep).join("/")) >= 0,
             "the watch folder is reported: " + app.byId.project.textContent);
 
@@ -626,11 +431,11 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
         });
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "imported and placed in the right bin");
         assert.ok(app.context.itemAt("statics", "poster.png"));
-        assert.equal(app.byId.pill.textContent, "watching");
+        assert.equal(statusOf(app), "watching");
         assert.ok(/applied [1-9]/.test(app.byId.numbers.textContent), "the panel shows its work: " + app.byId.numbers.textContent);
 
         app.byId.btnStop.onclick();
-        assert.equal(app.byId.pill.textContent, "stopped");
+        assert.equal(statusOf(app), "stopped");
     } finally {
         app.stop();
         fs.rmSync(copyParent, { recursive: true, force: true });
@@ -750,29 +555,6 @@ function fieldIn(node, name) {
 function sidecarOf(app) {
     var file = watchconfig.sidecarPath(app.projectPath);
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
-}
-
-/* A project outside ads/ whose sidecar watches <root>/SFX as a wrapper bin "SFX". */
-function bootWithSfx(extra) {
-    var folders = require("./helpers/folders");
-    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-s6-"));
-    var opts = {
-        files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10 },
-        projectPath: path.join(elsewhere, "Edit.prproj"),
-        legacyRoot: path.join(elsewhere, "not-ads"),
-        sidecar: function (root) {
-            var doc = watchconfig.emptyDoc();
-            doc.folders.push(folders.entry(path.join(root, "SFX"),
-                { target: { kind: "wrapper", binName: (extra && extra.binName) || "SFX" }, looseFilesBin: null }, "f-sfx001"));
-            return doc;
-        }
-    };
-    Object.keys(extra || {}).forEach(function (k) { if (k !== "binName") { opts[k] = extra[k]; } });
-    var app = boot(opts);
-    var stop = app.stop;
-    app.stop = function () { stop(); try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ } };
-    app.elsewhere = elsewhere;
-    return app;
 }
 
 test("the folder list shows each watch folder, and a row opens an editor that writes to the sidecar", async function () {
@@ -909,7 +691,7 @@ test("a project the mirror has run on before starts by itself after the supervis
         }
     });
     try {
-        await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+        await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         assert.ok(/Mirror started/.test(app.byId.log.text()));
         assert.ok(!/First time for this project/.test(app.byId.log.text()), "no Preview prompt");
@@ -925,7 +707,7 @@ test("a project the mirror has never run on gets a Preview and waits for Start; 
         await waitFor("the automatic Preview", function () { return /Preview \(nothing applied\)/.test(app.byId.log.text()); });
         assert.ok(/First time for this project: check the Preview, then Start/.test(app.byId.log.text()), app.byId.log.text());
         await new Promise(function (resolve) { setTimeout(resolve, 150); });
-        assert.notEqual(app.byId.pill.textContent, "watching", "the loop is not running");
+        assert.notEqual(statusOf(app), "watching", "the loop is not running");
         assert.equal(app.context.allClips().length, 0, "nothing was imported");
         assert.equal(readMemory(app), null, "nothing remembered yet");
 
@@ -974,7 +756,7 @@ test("switching to a never-seen project while running stops the mirror and previ
         });
         await new Promise(function (resolve) { setTimeout(resolve, 400); });
         assert.equal(app.context.allClips().length, 0, "nothing imported into the new project without Start");
-        assert.notEqual(app.byId.pill.textContent, "watching");
+        assert.notEqual(statusOf(app), "watching");
     } finally {
         app.stop();
     }
@@ -1093,7 +875,7 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
         }
     });
     try {
-        await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+        await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
         await waitFor("the sequence clip", function () { return app.context.itemAt("Shots", "frame_001.png"); });
         var clip = app.context.itemAt("Shots", "frame_001.png");
         assert.equal(app.context.allClips().length, 1, "five frames, one clip");
@@ -1133,7 +915,7 @@ async function runningSfx() {
     /* A running mirror keeps real timers and a watcher alive: always Stop before cleaning up. */
     var cleanup = app.stop;
     app.stop = function () { if (!app.byId.btnStop.disabled) { app.byId.btnStop.onclick(); } cleanup(); };
-    await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+    await waitForStatus(app, function (s) { return s === "watching"; }, "the mirror to start by itself");
     await waitFor("both files imported and recorded", function () {
         var recorded = readState(app);
         return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;
