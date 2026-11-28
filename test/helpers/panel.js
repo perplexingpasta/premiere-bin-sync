@@ -129,7 +129,6 @@ function makeDom(extensionDir) {
 
     var byId = parseBody(fs.readFileSync(path.join(extensionDir || EXTENSION, "index.html"), "utf8"), node);
     /* A 3 s safety check keeps the tests quick. */
-    if (byId.interval) { byId.interval.value = "3000"; }
 
     return {
         byId: byId,
@@ -206,6 +205,8 @@ function boot(options) {
             legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
             stateDir: stateDir,
             settleMs: 0,
+            /* The full safety check, every 3 s here instead of every minute. */
+            safetyScanMs: 3000,
             /* The grace window has its own tests in planner.test.js; here it is shortened so the
                panel's question-and-answer wiring can be exercised without waiting a minute. */
             removalGrace: { scans: 1, ms: 0 },
@@ -235,14 +236,26 @@ function boot(options) {
         return Object.prototype.hasOwnProperty.call(fakes, name) ? fakes[name] : require(name);
     };
 
+    /* The clock the panel scripts see. `clock: { now: ms }` fixes it; a test moves it by changing
+       `now`. The engine keeps the real clock. Set it later than any real file time: the planner gets
+       the panel's "now", and a file changed after "now" waits to settle, so it is never imported. */
+    var clock = opts.clock || null;
+    var panelDate = Date;
+    if (clock) {
+        panelDate = function () {
+            return arguments.length ? new (Function.prototype.bind.apply(Date, [null].concat([].slice.call(arguments))))() : new Date(clock.now);
+        };
+        panelDate.now = function () { return clock.now; };
+    }
+
     var sourceOf = function (file) { return fs.readFileSync(path.join(extensionDir, file), "utf8"); };
     var load = function (file) {
-        var factory = new Function("window", "document", "require", "setTimeout", "clearTimeout", "console",
+        var factory = new Function("window", "document", "require", "setTimeout", "clearTimeout", "console", "Date",
                                    sourceOf(file) + "\n//# sourceURL=" + file);
         factory(windowStub, dom.document, panelRequire,
                 function (fn, ms) { var id = { fn: fn, ms: ms }; timers.push(id); return id; },
                 function (id) { var at = timers.indexOf(id); if (at >= 0) { timers.splice(at, 1); } },
-                console);
+                console, panelDate);
     };
 
     FILES.forEach(load);
@@ -261,6 +274,9 @@ function boot(options) {
             return due.length;
         },
         stop: function () {
+            /* The mirror starts by itself (ADR 0005), and a running mirror keeps node alive. */
+            var pause = dom.byId.btnPause;
+            if (pause && pause.onclick && textOf(pause) === "Pause") { pause.onclick(); }
             fixture.remove(root);
             try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
         }
@@ -291,6 +307,11 @@ async function waitFor(description, condition, timeoutMs) {
         await new Promise(function (resolve) { setTimeout(resolve, 20); });
     }
     throw new Error("timed out waiting for: " + description);
+}
+
+/* The panel is ready once the escape self-test passed and it knows the project: Scan now switches on. */
+function whenReady(env, description) {
+    return waitFor(description || "the panel to become ready", function () { return env.byId.btnScan.disabled === false; });
 }
 
 /* What the top of the panel says right now: its one status sentence. */
@@ -352,7 +373,33 @@ function bootWithSfx(extra) {
     return app;
 }
 
+/* A project watching SFX (2 files) and Music (1 file). It starts by itself (ADR 0005). Always stopped before cleanup: a running mirror keeps node alive. */
+function bootRunning(extra) {
+    var folders = require("./folders");
+    var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-status-"));
+    var opts = {
+        files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10, "Music/m.wav": 10 },
+        projectPath: path.join(elsewhere, "Edit.prproj"),
+        legacyRoot: path.join(elsewhere, "not-ads"),
+        sidecar: function (root) {
+            var doc = watchconfig.emptyDoc();
+            doc.folders.push(folders.entry(path.join(root, "SFX"), { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null }, "f-sfx001"));
+            doc.folders.push(folders.entry(path.join(root, "Music"), { target: { kind: "wrapper", binName: "Music" }, looseFilesBin: null }, "f-mus001"));
+            return doc;
+        }
+    };
+    Object.keys(extra || {}).forEach(function (k) { opts[k] = extra[k]; });
+    var app = boot(opts);
+    var stop = app.stop;
+    app.stop = function () {
+        stop();
+        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
+    };
+    return app;
+}
+
 module.exports = {
+    bootRunning: bootRunning,
     EXTENSION: EXTENSION,
     FILES: FILES,
     makeDom: makeDom,
@@ -362,6 +409,7 @@ module.exports = {
     readMemory: readMemory,
     readState: readState,
     waitFor: waitFor,
+    whenReady: whenReady,
     statusOf: statusOf,
     waitForStatus: waitForStatus,
     textOf: textOf,

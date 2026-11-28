@@ -484,3 +484,33 @@ test("memory: a block from before step 9 gains deletedBins on load", function ()
         cleanup(dir);
     }
 });
+
+/* ---------- pause (redesign phase 2) ---------- */
+
+test("memory: pause is saved in the project's memory and read back", function () {
+    var dir = tmpDir();
+    try {
+        var m = memory.load(dir, PROJECT_A).memory;
+        assert.equal(m.pausedAt, 0, "a new project is not paused");
+        m.pausedAt = 1764320520000;
+        memory.save(dir, m);
+        assert.equal(memory.load(dir, PROJECT_A).memory.pausedAt, 1764320520000);
+        assert.equal(memory.load(dir, PROJECT_B).memory.pausedAt, 0, "pause belongs to one project");
+    } finally { cleanup(dir); }
+});
+
+test("memory: a memory file written before pausedAt existed loads as not paused", function () {
+    var dir = tmpDir();
+    try {
+        var old = memory.load(dir, PROJECT_A).memory;
+        delete old.pausedAt;
+        old.lastStartedAt = 1764000000000;
+        memory.save(dir, old);
+        var raw = JSON.parse(fs.readFileSync(memory.memoryPath(dir, PROJECT_A), "utf8"));
+        assert.equal("pausedAt" in raw, false, "the file on disk has no pausedAt");
+
+        var loaded = memory.load(dir, PROJECT_A).memory;
+        assert.equal(loaded.pausedAt, 0);
+        assert.equal(loaded.lastStartedAt, 1764000000000, "lastStartedAt is kept");
+    } finally { cleanup(dir); }
+});

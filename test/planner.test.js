@@ -1082,3 +1082,76 @@ test("a nested mirror bin deleted with its items: also stops the folder", functi
     assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath; }), ["SFX/Hits"]);
     assert.equal(result.actions.length, 0);
 });
+
+/* ---------- a big import asks first (redesign phase 2, L5, ADR 0005) ---------- */
+
+/* n settled files spread over CamA, CamB and Audio: what a freshly copied shoot looks like. */
+function shoot(n) {
+    var files = {};
+    var dirs = ["CamA", "CamB", "Audio"];
+    for (var i = 0; i < n; i++) {
+        files[dirs[i % 3] + "/clip" + String(1000 + i) + ".mov"] = f(10, OLD);
+    }
+    return files;
+}
+var SHOOT = folders.resolved(ROOT, { target: { kind: "wrapper", binName: "Shoot_Day2" }, looseFilesBin: null }, "f-shoot1");
+
+test("a folder the mirror has never imported into, with more than 200 files to import, holds them as one bigImport question", function () {
+    var result = run({ snapshot: snap(shoot(201)), folder: SHOOT });
+
+    var held = result.actions.filter(function (a) { return a.type === "bigImport"; });
+    assert.equal(held.length, 1, "one question for the whole folder");
+    assert.equal(held[0].folderId, "f-shoot1");
+    assert.equal(held[0].count, 201);
+    assert.equal(held[0].needsApproval, true);
+    /* screens.md section 4 shows three placements, one per subfolder: "Shoot_Day2 ▸ CamA ▸ A014_C003.mov". */
+    assert.deepEqual(held[0].examples, [
+        { binPath: "Shoot_Day2/Audio", name: "clip1002.mov" },
+        { binPath: "Shoot_Day2/CamA", name: "clip1000.mov" },
+        { binPath: "Shoot_Day2/CamB", name: "clip1001.mov" }
+    ]);
+    assert.equal(held[0].subfolderBins, 3, "with its 3 subfolders kept as bins inside it");
+    assert.deepEqual(types(result).filter(function (t) { return t === "import" || t === "ensureBin"; }), [],
+                     "no bins and no imports before the answer");
+});
+
+test("exactly 200 files import without asking", function () {
+    var result = run({ snapshot: snap(shoot(200)), folder: SHOOT });
+    assert.equal(types(result).indexOf("bigImport"), -1, "no question");
+    assert.equal(types(result).filter(function (t) { return t === "import"; }).length, 200);
+    assert.equal(configModule.defaults().bigImportFiles, 200, "the limit is a setting, 200 by default");
+});
+
+test("files already in the project are adopted, not counted toward a big import", function () {
+    var files = shoot(250);
+    var inProject = Object.keys(files).sort().slice(0, 60).map(function (rel) {
+        return { nodeId: "n-" + rel, binPath: "Selects", mediaPath: path.join(ROOT, rel) };
+    });
+    var small = run({ snapshot: snap(files), folder: SHOOT, project: { items: inProject, bins: ["Selects"] } });
+    assert.equal(types(small).indexOf("bigImport"), -1, "190 new files: no question");
+    assert.equal(small.stats.adopts, 60);
+    assert.equal(small.stats.imports, 190);
+
+    var bigger = shoot(271);
+    var held = run({ snapshot: snap(bigger), folder: SHOOT, project: { items: inProject, bins: ["Selects"] } });
+    var question = held.actions.filter(function (a) { return a.type === "bigImport"; })[0];
+    assert.ok(question, "211 new files: asked");
+    assert.equal(question.count, 211, "the 60 already in the project are not counted");
+    assert.equal(held.stats.adopts, 60, "they are still adopted where they are");
+    assert.deepEqual(held.observations, [],
+        "written down only after the answer, so the folder still counts as never imported into");
+});
+
+test("once bigImport is approved, the folder imports as usual", function () {
+    var state = stateModule.emptyFolder();
+    stateModule.setApproval(state, "bigImport", "approve", "", "bigImport");
+    var result = run({ snapshot: snap(shoot(201)), folder: SHOOT, state: state });
+    assert.equal(types(result).indexOf("bigImport"), -1, "not asked again");
+    assert.equal(types(result).filter(function (t) { return t === "import"; }).length, 201);
+    assert.ok(types(result).indexOf("ensureBin") >= 0, "its bins are made");
+
+    var denied = stateModule.emptyFolder();
+    stateModule.setApproval(denied, "bigImport", "deny", "", "bigImport");
+    assert.ok(types(run({ snapshot: snap(shoot(201)), folder: SHOOT, state: denied })).indexOf("bigImport") >= 0,
+              "anything but a yes keeps it held");
+});

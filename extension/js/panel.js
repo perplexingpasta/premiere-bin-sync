@@ -205,6 +205,8 @@
         evalScript: evalScript,
         log: log,
         setLogDir: setLogDir,
+        /* Today's log file, for "Open log file". */
+        logFile: function () { return require("path").join(logDir || "", "panel-" + fileStamp(new Date()).day + ".log"); },
         q: q,
         toFsPath: toFsPath,
         systemPath: systemPath,

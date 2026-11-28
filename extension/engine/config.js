@@ -48,6 +48,9 @@ function defaults(overrides) {
         watchDebounceMs: 750,
         watchFallbackPollMs: 5000,
 
+        /* A newly added folder with more new files than this asks once before importing (L5, ADR 0005). */
+        bigImportFiles: 200,
+
         /* A file must look identical in two consecutive scans (or already be this old on the very
            first sighting) before the mirror will touch it - so half-written downloads are invisible.
            While anything is still settling (or work is left over from the budget, or an image

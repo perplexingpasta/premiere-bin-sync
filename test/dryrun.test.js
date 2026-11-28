@@ -113,3 +113,17 @@ test("dryrun --project: several folders get a section each, and the totals add u
         assert.match(text, /f-stat01/);
     } finally { cleanup(t); }
 });
+
+test("dryrun --root: a big import is shown as a question in words, not as a raw type", function () {
+    var files = {};
+    for (var i = 0; i < 201; i++) { files["Day1/clip" + String(1000 + i) + ".mov"] = 10; }
+    var root = fixture.makeTree(files);
+    fixture.ageTree(root, 60);
+    try {
+        var out = run(["--root", root, "--limit", "5"]);
+        assert.ok(/question: import 201 files from this folder \(asked before any bin is made\)/.test(out), out);
+        assert.ok(!/bigImport \{/.test(out), "no raw action: " + out);
+    } finally {
+        fixture.remove(root);
+    }
+});

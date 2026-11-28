@@ -25,6 +25,11 @@
 
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   header h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+  header { position: relative; }
+  .menu { position: absolute; right: 0; top: 100%; z-index: 1; display: flex; flex-direction: column;
+          background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+  .menu button { border: none; text-align: left; }
+  .examples { background: #1b1b1b; border-radius: 3px; padding: 4px 6px; margin-bottom: 5px; }
   /* The status at the top (full styling in redesign phase 7). */
   .statusHead { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
   .dot { width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--dim); }
@@ -101,14 +106,24 @@
 
 <header>
   <h1>Bin Sync</h1>
-  <!-- Pause / Resume and the ⋯ menu go here (redesign phase 2). -->
+  <div class="row">
+    <button id="btnPause" disabled hidden>Pause</button>
+    <button id="btnMore" aria-label="More" aria-haspopup="menu" aria-expanded="false" disabled>&#8943;</button>
+  </div>
+  <div id="moreMenu" class="menu" role="menu" hidden>
+    <button id="btnScan" role="menuitem">Scan now</button>
+    <button id="btnPreview" role="menuitem">Preview changes</button>
+    <button id="btnActivity" role="menuitem">Activity</button>
+    <button id="btnOpenLog" role="menuitem">Open log file</button>
+  </div>
 </header>
 
 <section id="status" aria-live="polite">
   <div class="statusHead"><span id="statusDot" class="dot"></span><span id="statusLine">Starting…</span></div>
-  <div id="statusDetail" class="dim"></div>
+  <!-- The age of the last change ticks every minute: kept out of what is read aloud. -->
+  <div id="statusDetail" class="dim"><span id="statusText"></span><span id="statusAgo" aria-live="off"></span></div>
   <div id="statusNote" class="note warn" hidden></div>
-  <div id="statusHint" class="dim" hidden>Press Ctrl + S in Premiere. This panel updates by itself.</div>
+  <div id="statusHint" class="dim" hidden></div>
 </section>
 
 <section id="notSetUp" hidden>
@@ -124,20 +139,6 @@
     <li>Removing or renaming anything in your project always asks you first.</li>
     <li>It works while this panel is open in Premiere.</li>
   </ul>
-</section>
-
-<section class="card">
-  <div class="row">
-    <button id="btnStart" class="primary">Start mirror</button>
-    <button id="btnStop" disabled>Stop</button>
-    <button id="btnScan" disabled>Scan now</button>
-    <button id="btnPreview" disabled>Preview only</button>
-    <select id="interval" title="Changes are picked up within about a second. On top of that, a full safety check runs this often.">
-      <option value="30000">safety scan 30s</option>
-      <option value="60000" selected>safety scan 60s</option>
-      <option value="300000">safety scan 5 min</option>
-    </select>
-  </div>
 </section>
 
 <section class="card" id="foldersCard">
@@ -204,9 +205,9 @@
   </div>
 </details>
 
-<script src="js/panel.js?v=6"></script>
-<script src="js/ui.js?v=7"></script>
-<script src="js/panel-host.js?v=10"></script>
+<script src="js/panel.js?v=7"></script>
+<script src="js/ui.js?v=8"></script>
+<script src="js/panel-host.js?v=11"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>

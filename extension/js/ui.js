@@ -100,8 +100,39 @@
             },
             yes: { label: "Re-file them", decision: "approve" },
             no: { label: "Leave them where they are", decision: "deny" }
+        },
+        /* screens.md section 4. The second line for other settings: user, 2026-11-28. */
+        bigImport: {
+            what: function (action, folder) {
+                return "Import " + thousands(action.count) + " files from " + (folder.name || "this folder") + "?";
+            },
+            why: function (action, folder) { return whereTheyGo(folder.settings || {}, action.subfolderBins || 0); },
+            examples: function (action) {
+                return (action.examples || []).map(function (e) {
+                    return (e.binPath ? e.binPath.split("/").join(" ▸ ") + " ▸ " : "") + e.name;
+                });
+            },
+            yes: { label: "Import", decision: "approve", primary: true },
+            no: { label: "Change settings first", openSettings: true }
         }
     };
+
+    /* 1840 -> "1,840" */
+    function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+
+    /* Where a big import will land, in the words of screens.md section 4. */
+    function whereTheyGo(settings, subfolderBins) {
+        var target = settings.target || { kind: "root" };
+        var mode = settings.subfolders || "nest";
+        var place = target.kind === "wrapper" ? "into a new bin \"" + target.binName + "\""
+                  : target.kind === "bin" ? "into the bin \"" + target.binPath + "\""
+                  : "at the top of the project";
+        if (mode === "flatten") { return "They'll all go " + place + "."; }
+        if (mode === "ignore") { return "They'll go " + place + ". Its subfolders are skipped."; }
+        var kept = subfolderBins === 1 ? "its 1 subfolder kept as a bin" : "its " + subfolderBins + " subfolders kept as bins";
+        if (!subfolderBins) { return "They'll go " + place + "."; }
+        return "They'll go " + place + ", with " + kept + (target.kind === "root" ? "" : " inside it") + ".";
+    }
 
     function createUi(handlers) {
         var els = {
@@ -118,47 +149,67 @@
             conflictsCard: document.getElementById("conflictsCard"),
             conflicts: document.getElementById("conflicts"),
             conflictsCount: document.getElementById("conflictsCount"),
-            start: document.getElementById("btnStart"),
-            stop: document.getElementById("btnStop"),
+            more: document.getElementById("btnMore"),
+            menu: document.getElementById("moreMenu"),
             scan: document.getElementById("btnScan"),
             previewBtn: document.getElementById("btnPreview"),
-            interval: document.getElementById("interval"),
+            activity: document.getElementById("btnActivity"),
+            openLog: document.getElementById("btnOpenLog"),
             clear: document.getElementById("btnClear"),
             folders: document.getElementById("folders"),
             folderNote: document.getElementById("folderNote"),
             addFolder: document.getElementById("btnAddFolder"),
             watchProject: document.getElementById("btnWatchProjectFolder"),
             chooseFolder: document.getElementById("btnChooseFolder"),
+            pause: document.getElementById("btnPause"),
             statusDot: document.getElementById("statusDot"),
             statusLine: document.getElementById("statusLine"),
-            statusDetail: document.getElementById("statusDetail"),
+            statusText: document.getElementById("statusText"),
+            statusAgo: document.getElementById("statusAgo"),
             notSetUp: document.getElementById("notSetUp"),
             foldersCard: document.getElementById("foldersCard")
         };
 
         var openFolderId = null;            /* the folder whose editor is open */
+        var lastView = {};                  /* what the panel was last drawn from */
         var foldersSignature = null;        /* what the folder list was last drawn from */
 
         var logEl = document.getElementById("log");
         if (els.clear && logEl) {
             els.clear.onclick = function () { clear(logEl); };
         }
-        if (els.start) { els.start.onclick = function () { handlers.onStart(); }; }
-        if (els.stop) { els.stop.onclick = function () { handlers.onStop(); }; }
-        if (els.scan) { els.scan.onclick = function () { handlers.onScanNow(); }; }
-        if (els.previewBtn) { els.previewBtn.onclick = function () { handlers.onPreview(); }; }
-        if (els.interval) {
-            els.interval.onchange = function () { handlers.onInterval(parseInt(els.interval.value, 10)); };
+        /* The ⋯ menu (screens.md section 3). Escape, a click outside, or a choice closes it. */
+        function setMenu(open) {
+            if (!els.more || !els.menu) { return; }
+            els.menu.hidden = !open;
+            els.more.setAttribute("aria-expanded", open ? "true" : "false");
         }
+        function menuItem(node, act) {
+            if (node) { node.onclick = function () { setMenu(false); act(); }; }
+        }
+        if (els.more) { els.more.onclick = function () { setMenu(els.menu.hidden); }; }
+        if (window.addEventListener) {
+            window.addEventListener("keydown", function (e) { if (e && e.key === "Escape") { setMenu(false); } });
+            window.addEventListener("click", function (e) {
+                for (var at = e && e.target; at; at = at.parentNode) { if (at === els.more || at === els.menu) { return; } }
+                setMenu(false);
+            });
+        }
+        menuItem(els.scan, function () { handlers.onScanNow(); });
+        menuItem(els.previewBtn, function () { handlers.onPreview(); });
+        menuItem(els.openLog, function () { handlers.onOpenLog(); });
         if (els.addFolder) { els.addFolder.onclick = function () { handlers.onAddFolder(); }; }
         if (els.watchProject) { els.watchProject.onclick = function () { handlers.onWatchProjectFolder(); }; }
         if (els.chooseFolder) { els.chooseFolder.onclick = function () { handlers.onAddFolder(); }; }
+        var paused = false;
+        if (els.pause) { els.pause.onclick = function () { if (paused) { handlers.onResume(); } else { handlers.onPause(); } }; }
         /* Until the Activity view exists (plan phase 6), Activity › shows and hides the log. */
         var footerActivity = document.getElementById("btnFooterActivity");
         var logCard = document.getElementById("logCard");
         if (footerActivity && logCard) {
             footerActivity.onclick = function () { logCard.hidden = !logCard.hidden; };
         }
+        menuItem(els.activity, function () { if (logCard) { logCard.hidden = !logCard.hidden; } });
 
         /* ---------- watch folders ---------- */
 
@@ -291,6 +342,12 @@
             return box;
         }
 
+        /* "Change settings first" (screens.md section 4): open that folder's settings. */
+        function openFolder(id) {
+            openFolderId = id;
+            renderFolders(lastView);
+        }
+
         function renderFolders(view) {
             var folders = view.folders || { enabled: false, list: [], note: "" };
             if (els.folderNote) {
@@ -384,14 +441,24 @@
             if (!view.ready) { return { dot: "", line: "Starting…", detail: "" }; }
             if (binding.projectPath === "") {
                 return { dot: "", line: "Save your project to start", unsaved: true, notSetUp: true,
+                     hint: "Press Ctrl + S in Premiere. This panel updates by itself.",
                          detail: "Bin Sync keeps its settings in a small file next to your project, so the project " +
                                  "needs to be saved once." };
             }
             if (saved && folders.enabled && !(folders.list || []).length) {
                 return { dot: "amber", line: "Not set up", detail: "This project isn't watching any folders yet.", notSetUp: true };
             }
+            if (view.pausedAt) {
+                return { dot: "amber", line: "Paused", hint: "Paused since " + clockTime(view.pausedAt),
+                         detail: "Nothing new is added while paused. It stays paused for this project until you press " +
+                                 "Resume, even after closing Premiere." };
+            }
             /* Until Start and Stop go (plan phase 2, where Paused takes over). */
-            if (!view.running) { return { dot: "", line: "Stopped", detail: "Press Start to mirror this project." }; }
+            /* Not running yet: about to start, or nothing here it may mirror (until phase 3 asks about it). */
+            if (!view.running) {
+                if (binding.ok === false && binding.reason) { return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason) }; }
+                return { dot: "", line: "Starting…", detail: "" };
+            }
             var status = view.status || {};
             var mirrored = (folders.list || []).filter(function (f) { return f.status === "watching" || f.status === "offline"; });
             var files = 0;
@@ -412,11 +479,11 @@
             if (!status.plan) { return { dot: "", line: "Starting…", detail: "" }; }
             var offline = mirrored.filter(function (f) { return f.status === "offline"; });
             if (offline.length) {
-                return { dot: "amber", line: "Up to date", detail: counts, notes: offline.map(function (f) {
+                return { dot: "amber", line: "Up to date", detail: counts, showAgo: true, notes: offline.map(function (f) {
                     return f.name + " is offline. It will carry on when the drive is back. Nothing is removed meanwhile.";
                 }) };
             }
-            return { dot: "green", line: "Up to date", detail: counts };
+            return { dot: "green", line: "Up to date", detail: counts, showAgo: true };
         }
 
         /* "the project is gone" -> "The project is gone." */
@@ -446,9 +513,10 @@
             var binding = view.binding || {};
             if (!changed("status", JSON.stringify([s, view.ready, binding.projectPath]))) { return; }
             if (els.statusLine) { els.statusLine.textContent = s.line; }
-            if (els.statusDetail) { els.statusDetail.textContent = s.detail; }
+            if (els.statusText) { els.statusText.textContent = s.detail; }
             if (els.statusDot) { els.statusDot.className = "dot" + (s.dot ? " " + s.dot : ""); }
-            show("statusHint", !!s.unsaved);
+            var hint = document.getElementById("statusHint");
+            if (hint) { hint.textContent = s.hint || ""; hint.hidden = !s.hint; }
             var note = document.getElementById("statusNote");
             if (note) {
                 clear(note);
@@ -466,6 +534,31 @@
             if (footer && view.ready) {
                 footer.textContent = "Project: " + (binding.projectPath ? lastSegment(binding.projectPath) : "Untitled");
             }
+        }
+
+        /* "· last change 2 min ago" (screens.md section 3), in its own span: it changes every minute,
+           and that must not redraw or re-announce the status. */
+        function renderAgo(view) {
+            var s = statusFor(view);
+            var text = s.showAgo && view.lastChangeAt ? " · last change " + ago(view.lastChangeAt) : "";
+            if (els.statusAgo && changed("ago", text)) { els.statusAgo.textContent = text; }
+        }
+
+        /* Under a minute: "just now". Then "5 min ago", "today 10:42", "27 Nov 10:42" (user, 2026-11-28). */
+        function ago(at) {
+            var ms = Date.now() - at;
+            if (ms < 60000) { return "just now"; }
+            if (ms < 3600000) { return Math.floor(ms / 60000) + " min ago"; }
+            return clockTime(at);
+        }
+
+        var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        function clockTime(at) {
+            var d = new Date(at);
+            var now = new Date(Date.now());
+            var hm = (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+            var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+            return (sameDay ? "today" : d.getDate() + " " + MONTHS[d.getMonth()]) + " " + hm;
         }
 
         function renderApprovals(view) {
@@ -493,8 +586,14 @@
                     return;
                 }
 
-                row.appendChild(el("div", "what wrap", spec.what(action)));
-                row.appendChild(el("div", "why", spec.why(action)));
+                var folder = ((view.folders || {}).list || []).filter(function (f) { return f.id === action.folderId; })[0] || {};
+                row.appendChild(el("div", "what wrap", spec.what(action, folder)));
+                row.appendChild(el("div", "why", spec.why(action, folder)));
+                if (spec.examples) {
+                    var box = el("div", "examples mono");
+                    spec.examples(action).forEach(function (text) { box.appendChild(el("div", "", text)); });
+                    row.appendChild(box);
+                }
 
                 if (view.failureFor && view.failureFor(action)) {
                     row.appendChild(el("div", "why",
@@ -514,8 +613,10 @@
                         handlers.onApproval(action, decision);
                     };
                 }
-                acts.appendChild(button(spec.yes.label, "small", answerWith(spec.yes.decision)));
-                acts.appendChild(button(spec.no.label, "small", answerWith(spec.no.decision)));
+                acts.appendChild(button(spec.yes.label, spec.yes.primary ? "small primary" : "small", answerWith(spec.yes.decision)));
+                acts.appendChild(button(spec.no.label, "small", spec.no.openSettings
+                    ? function () { openFolder(action.folderId); }
+                    : answerWith(spec.no.decision)));
                 if (spec.force && view.failureFor && view.failureFor(action)) {
                     acts.appendChild(button(spec.force.label, "small", answerWith(spec.force.decision)));
                 }
@@ -631,12 +732,19 @@
         function renderButtons(view) {
             var status = view.status || {};
             var ready = !!view.ready;
-            if (els.start) { els.start.disabled = !ready || !!status.running; }
-            if (els.stop) { els.stop.disabled = !ready || !status.running; }
+            if (els.more) { els.more.disabled = !ready; }
             if (els.scan) { els.scan.disabled = !ready; }
             if (els.previewBtn) { els.previewBtn.disabled = !ready; }
-            if (els.interval) { els.interval.disabled = !ready; }
             var foldersOn = ready && !!(view.folders && view.folders.enabled);
+            /* Nothing to pause in a project that is unsaved or not set up (screens.md section 1). */
+            paused = !!view.pausedAt;
+            var mirrorable = !!(view.binding && view.binding.projectPath) && !!(view.folders && (view.folders.list || []).length);
+            if (els.pause) {
+                els.pause.hidden = !mirrorable;
+                els.pause.disabled = !ready;
+                els.pause.textContent = paused ? "Resume" : "Pause";
+                els.pause.className = paused ? "primary" : "";
+            }
             if (els.addFolder) { els.addFolder.disabled = !foldersOn; }
             if (els.watchProject) { els.watchProject.disabled = !foldersOn; }
             if (els.chooseFolder) { els.chooseFolder.disabled = !foldersOn; }
@@ -644,7 +752,9 @@
 
         function render(view) {
             var safe = view || {};
+            lastView = safe;
             renderStatus(safe);
+            renderAgo(safe);
             renderFolders(safe);
             renderApprovals(safe);
             renderPreview(safe);

@@ -767,6 +767,40 @@ function plan(input) {
         });
     });
 
+    /* ---------- 4. a big import asks first (L5, ADR 0005) ---------- */
+    /* A folder the mirror has never put anything in, with more new files than bigImportFiles: one
+       question before any bin is made, because a wrong setting on a big folder leaves many bins to
+       clean up by hand. Files already in the project still count as adopted, but they are written
+       down only after the yes: otherwise the next check would see a folder it has imported into and
+       go ahead without asking. */
+    function isImport(a) { return a.type === "import" || a.type === "importSequence"; }
+    var adding = actions.filter(isImport);
+    var bigAnswer = approvals.bigImport;
+    if (!Object.keys(state.files).length && adding.length > config.bigImportFiles &&
+        !(bigAnswer && bigAnswer.decision === "approve")) {
+        var firstIn = {};
+        adding.map(function (a) { return a.rel || ""; }).sort().forEach(function (rel) {
+            var bin = adding.filter(function (a) { return a.rel === rel; })[0].binPath;
+            if (!(bin in firstIn)) { firstIn[bin] = rel.split("/").pop(); }
+        });
+        var bins = Object.keys(firstIn).sort();
+        var topBin = mapping.binPathFor(settings, "loose-file", aliases);
+        actions = actions.filter(function (a) { return !isImport(a); });
+        neededBins = {};
+        observations.length = 0;
+        stats.imports = 0;
+        actions.push({
+            type: "bigImport",
+            count: adding.length,
+            examples: bins.slice(0, 3).map(function (bin) { return { binPath: bin, name: firstIn[bin] }; }),
+            subfolderBins: bins.filter(function (bin) { return bin !== topBin; }).length,
+            fingerprint: "",
+            needsApproval: true,
+            approved: false,
+            update: {}
+        });
+    }
+
     /* ---------- order ---------- */
     var ensureBins = Object.keys(neededBins).sort(function (a, b) {
         var da = paths.binDepth(a), db = paths.binDepth(b);

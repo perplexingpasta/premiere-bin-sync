@@ -79,6 +79,7 @@ function emptyMemory(projectPath) {
         version: VERSION,
         projectPath: paths.normalizeForCompare(projectPath || ""),
         lastStartedAt: 0,
+        pausedAt: 0,                /* when someone pressed Pause; 0 = not paused */
         updatedAt: Date.now(),
         folders: {},
         pending: { unwatch: {}, refile: {} },
@@ -195,6 +196,7 @@ function load(stateDir, projectPath, options) {
     if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
     if (!isObject(parsed.counters)) { parsed.counters = emptyCounters(); }
     if (typeof parsed.lastStartedAt !== "number") { parsed.lastStartedAt = 0; }
+    if (typeof parsed.pausedAt !== "number") { parsed.pausedAt = 0; }
 
     return { memory: parsed, notes: notes, file: file };
 }

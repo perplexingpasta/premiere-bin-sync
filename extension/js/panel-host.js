@@ -67,6 +67,7 @@
     var notesLogged = {};
     var previewPlan = null;
     var safetyScanMs = 60000;
+    var lastChangeAt = 0;           /* when a check last changed the project, in this session */
 
     /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
     var folderView = { enabled: false, list: [], note: "" };
@@ -179,6 +180,8 @@
         ui.render({
             ready: ready && escapeVerified,
             running: !!(loop && loop.isRunning()),
+            pausedAt: memory ? memory.pausedAt || 0 : 0,
+            lastChangeAt: lastChangeAt,
             status: status,
             binding: binding,
             folders: foldersForUi(status),
@@ -354,49 +357,44 @@
             if (decisionKey !== lastDecisionKey) {
                 lastDecisionKey = decisionKey;
                 startDecision = null;
+                /* ADR 0005: a project with something to mirror starts by itself, the first time too.
+                   The sidecar's autoStart is ignored: Pause is how to keep it from running (user, 2026-11-28). */
                 if (binding.ok && memory) {
-                    var seen = memory.lastStartedAt > 0;
-                    var auto = !(picked.doc && picked.doc.autoStart === false);
-                    startDecision = !seen ? "preview" : (auto ? "auto" : "manual");
-                    if (startDecision === "auto") { consented = true; }
+                    startDecision = "auto";
+                    consented = true;
                 }
             }
             return binding;
         });
     }
 
-    /* What the loop sees: the binding, held back while this project has not been started. */
+    /* What the loop sees: the binding, held back until this project has been started, and while it
+       is paused (nothing changes while paused, not even from Scan now or an answer). */
     function loopBinding() {
         return checkBinding().then(function (b) {
+            if (b.ok && memory && memory.pausedAt) {
+                return { ok: false, project: b.project, projectPath: b.projectPath, folders: [], reason: "paused" };
+            }
             if (!b.ok || consented) { return b; }
-            var seen = memory && memory.lastStartedAt > 0;
-            return {
-                ok: false, project: b.project, projectPath: b.projectPath, folders: [],
-                reason: seen ? "waiting for Start (this project's watch-folder file says not to start by itself)"
-                             : "first time for this project - check the Preview, then press Start"
-            };
+            return { ok: false, project: b.project, projectPath: b.projectPath, folders: [],
+                     reason: "not started for this project yet" };
         });
     }
 
-    /* The supervisor's half of D15: start a project seen before, preview one that is new. */
+    /* The supervisor's half of D15: a project with something to mirror starts by itself. */
     function actOnStartDecision() {
         var decision = startDecision;
         startDecision = null;
-        if (!decision) { return; }
-        var running = !!(loop && loop.isRunning());
-        if (decision === "auto") {
-            if (!running) {
-                log("This project has been mirrored before - starting by itself.", "good");
-                createTheLoop().start();
-            }
-        } else {
-            if (running) { loop.stop(); }
-            if (decision === "preview") {
-                log("First time for this project: check the Preview, then Start.", "warn");
-                previewOnly();
-            } else {
-                log("This project's watch-folder file says not to start by itself - press Start to mirror it.", "");
-            }
+        if (decision !== "auto") { return; }
+        /* L6: a project paused here stays paused, across restarts, until Resume. */
+        if (memory && memory.pausedAt) {
+            if (loop && loop.isRunning()) { loop.stop(); }
+            renderNow();
+            return;
+        }
+        if (!(loop && loop.isRunning())) {
+            log("Mirroring this project's watch folders.", "good");
+            createTheLoop().start();
         }
         renderNow();
     }
@@ -410,16 +408,41 @@
             .then(function () { setTimeout(supervise, SUPERVISE_MS); });
     }
 
-    /* Start and Scan now are the user's say-so for the project that is open right now. */
-    function consentNow(recordStart) {
+    /* Scan now is the user's say-so for the project that is open right now. */
+    function consentNow() {
         return checkBinding().then(function () {
             consented = true;
             startDecision = null;
-            if (recordStart && binding.ok && memory) {
-                memory.lastStartedAt = Date.now();
-                saveMemory("Start");
-            }
         });
+    }
+
+    /* The system edge (plan section 2): open a file with its usual program. Tests hand the panel a
+       fake child_process, so nothing opens for real. */
+    function openExternal(file) {
+        try {
+            nodeRequire("child_process").spawn("explorer.exe", [file], { detached: true, stdio: "ignore" }).unref();
+        } catch (e) {
+            log("Could not open " + file + ": " + e.message, "warn");
+        }
+    }
+
+    /* L6: Pause is remembered for this project on this machine, in its memory file. */
+    function pause() {
+        if (!memory) { return; }
+        memory.pausedAt = Date.now();
+        saveMemory("Pause");
+        if (loop) { loop.stop(); }
+        log("Paused", "");
+        renderNow();
+    }
+
+    function resume() {
+        if (!memory) { return; }
+        memory.pausedAt = 0;
+        saveMemory("Resume");
+        log("Resumed", "good");
+        if (binding.ok) { consented = true; createTheLoop().start(); }
+        renderNow();
     }
 
     /* ---------- the loop ---------- */
@@ -561,10 +584,11 @@
             config: config,
             safetyScanMs: safetyScanMs,
             log: log,
-            onStatus: function () {
+            onStatus: function (status) {
                 /* A live cycle supersedes a read-only preview: otherwise the panel would keep showing
                    the preview's numbers, and the preview's plan, while the loop is actually working. */
                 previewPlan = null;
+                if (status && status.outcome && status.outcome.applied > 0) { lastChangeAt = Date.now(); }
                 renderNow();
             },
             steps: {
@@ -589,6 +613,7 @@
         if (action.type === "removeBin") { return "bin:" + action.binPath; }
         if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
         if (action.type === "refile") { return "refile"; }
+        if (action.type === "bigImport") { return "bigImport"; }
         return action.rel;
     }
 
@@ -963,27 +988,19 @@
         config = modules.config.defaults(overrides);
         if (bridge.setLogDir) { bridge.setLogDir(path.join(config.stateDir, "logs")); }
 
-        var intervalEl = document.getElementById("interval");
-        safetyScanMs = intervalEl ? (parseInt(intervalEl.value, 10) || config.safetyScanMs) : config.safetyScanMs;
+        /* L4: no interval picker. The settings file can change this (plan phase 6). */
+        safetyScanMs = config.safetyScanMs;
 
         ui = window.__binsyncUi.createUi({
-            onStart: function () {
-                consentNow(true).then(function () { createTheLoop().start(); renderNow(); })
-                    .catch(function (error) { log("Start failed: " + error.message, "bad"); });
-            },
-            onStop: function () { if (loop) { loop.stop(); } renderNow(); },
+            onPause: pause,
+            onResume: resume,
             onScanNow: function () {
                 log("Scanning now ...", "");
-                consentNow(false).then(function () { return createTheLoop().tick(); })
+                consentNow().then(function () { return createTheLoop().tick(); })
                     .then(renderNow, function (error) { log("Scan failed: " + error.message, "bad"); renderNow(); });
             },
             onPreview: previewOnly,
-            onInterval: function (ms) {
-                safetyScanMs = ms;
-                if (loop) { loop.setSafetyScanMs(ms); }
-                log("Full safety check every " + (ms >= 60000 ? Math.round(ms / 60000) + " min" : Math.round(ms / 1000) + "s") +
-                    " (changes are still picked up within about a second).", "");
-            },
+            onOpenLog: function () { openExternal(bridge.logFile()); },
             onApproval: answer,
             onRetry: retry,
             onAddFolder: pickFolder,

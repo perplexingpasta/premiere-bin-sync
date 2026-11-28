@@ -13,6 +13,7 @@ var path = require("path");
 
 var watchconfig = require("../extension/engine/watchconfig");
 var panel = require("./helpers/panel");
+var bootRunning = panel.bootRunning;
 var boot = panel.boot, waitFor = panel.waitFor, textOf = panel.textOf, findButton = panel.findButton, isShown = panel.isShown;
 
 function line(app) { return textOf(app.byId.statusLine); }
@@ -75,47 +76,39 @@ test("an unsaved project says \"Save your project to start\" and its drop zone i
     }
 });
 
-/* A project the mirror has run on before (so it starts by itself), watching SFX (2 files) and
-   Music (1 file). Always stopped before cleanup: a running mirror keeps node alive. */
-function bootRunning(extra) {
-    var folders = require("./helpers/folders");
-    var memory = require("../extension/engine/memory");
-    var elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-status-"));
-    var opts = {
-        files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10, "Music/m.wav": 10 },
-        projectPath: path.join(elsewhere, "Edit.prproj"),
-        legacyRoot: path.join(elsewhere, "not-ads"),
-        sidecar: function (root) {
-            var doc = watchconfig.emptyDoc();
-            doc.folders.push(folders.entry(path.join(root, "SFX"), { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null }, "f-sfx001"));
-            doc.folders.push(folders.entry(path.join(root, "Music"), { target: { kind: "wrapper", binName: "Music" }, looseFilesBin: null }, "f-mus001"));
-            return doc;
-        },
-        before: function (env) {
-            var m = memory.emptyMemory(env.projectPath);
-            m.lastStartedAt = Date.now() - 86400000;
-            memory.save(env.stateDir, m);
-        }
-    };
-    Object.keys(extra || {}).forEach(function (k) { opts[k] = extra[k]; });
-    var app = boot(opts);
-    var stop = app.stop;
-    app.stop = function () {
-        if (!app.byId.btnStop.disabled) { app.byId.btnStop.onclick(); }
-        stop();
-        try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
-    };
-    return app;
-}
-
 test("a running mirror with nothing to do says \"Up to date\" with its file and folder counts", async function () {
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
         await waitFor("the status line", function () { return line(app) === "Up to date"; });
-        assert.equal(detail(app), "3 files from 2 folders");
+        /* screens.md section 3: "214 files from 3 folders · last change 2 min ago". The files came in
+           a moment ago, and under a minute it says "just now" (user, 2026-11-28). */
+        assert.equal(detail(app), "3 files from 2 folders · last change just now");
         assert.equal(app.byId.statusDot.className, "dot green");
         assert.equal(textOf(app.byId.footerProject), "Project: Edit.prproj");
+    } finally {
+        app.stop();
+    }
+});
+
+/* The times past "just now" (user, 2026-11-28): "5 min ago", then "today 10:42", then "27 Nov 10:42". */
+test("the last change grows older: 5 min ago, then today 09:00, then 28 Nov 09:00", async function () {
+    var clock = { now: new Date(2030, 10, 28, 9, 0, 0).getTime() };
+    var app = bootRunning({ clock: clock });
+    function check() { app.byId.btnScan.onclick(); }
+    try {
+        await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
+        await waitFor("just now", function () { return detail(app) === "3 files from 2 folders · last change just now"; });
+
+        clock.now += 5 * 60000;
+        await waitFor("5 min ago", function () { check(); return detail(app) === "3 files from 2 folders · last change 5 min ago"; });
+
+        clock.now = new Date(2030, 10, 28, 10, 30, 0).getTime();
+        await waitFor("today", function () { check(); return detail(app) === "3 files from 2 folders · last change today 09:00"; });
+
+        clock.now = new Date(2030, 10, 29, 8, 0, 0).getTime();
+        await waitFor("yesterday's date", function () { check(); return detail(app) === "3 files from 2 folders · last change 28 Nov 09:00"; });
+        assert.equal(line(app), "Up to date");
     } finally {
         app.stop();
     }
@@ -208,7 +201,7 @@ test("an offline folder turns the status amber, names the folder, and says nothi
             "Music is offline. It will carry on when the drive is back. Nothing is removed meanwhile.");
         assert.equal(app.byId.statusDot.className, "dot amber");
         assert.equal(line(app), "Up to date");
-        assert.equal(detail(app), "3 files from 2 folders", "its files are kept, and still counted");
+        assert.equal(detail(app), "3 files from 2 folders · last change just now", "its files are kept, and still counted");
         assert.equal(app.context.allClips().length, 3, "nothing was removed");
 
         fs.renameSync(path.join(app.root, "Music-away"), path.join(app.root, "Music"));
