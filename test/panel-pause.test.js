@@ -40,11 +40,29 @@ test("Pause stops the mirror and the status says Paused, with the time it was pa
         assert.equal(textOf(app.byId.statusHint), "Paused since today 10:42");
         assert.equal(app.byId.statusDot.className, "dot amber");
         assert.equal(textOf(app.byId.btnPause), "Resume", "Resume replaces Pause");
-        assert.equal(readMemory(app).pausedAt, clock.now, "the pause is saved for this project");
+        /* Written once the project is saved (Pause saves it first). */
+        await waitFor("the pause to be saved for this project", function () { return readMemory(app).pausedAt === clock.now; });
 
         newFile(app, "SFX/new.wav");
         await quietly(1500);           /* longer than the watcher's 750 ms wait for quiet */
         assert.equal(app.context.allClips().length, 3, "nothing new is added while paused");
+    } finally {
+        app.stop();
+    }
+});
+
+/* Found in Premiere: Pause logged "not saved", because the project already counted as paused when the
+   save on stop looked at it. The user asked (2026-11-28) for Pause to save the project first. */
+test("Pause saves the project first when the mirror changed it", async function () {
+    var app = bootRunning();
+    try {
+        await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
+        assert.equal(app.context.project.saved || 0, 0, "not saved yet: the save waits for quiet");
+
+        app.byId.btnPause.onclick();
+        await waitFor("the project to be saved", function () { return (app.context.project.saved || 0) === 1; });
+        assert.equal(line(app), "Paused");
+        assert.ok(!/are not saved/.test(app.byId.log.text()), "no \"not saved\" warning");
     } finally {
         app.stop();
     }

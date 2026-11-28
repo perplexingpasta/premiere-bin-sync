@@ -318,10 +318,11 @@ function createLoop(options) {
             });
     }
 
-    /* stop() is synchronous and the panel must not freeze, so the flush is fire-and-forget. */
+    /* stop() returns at once, so the panel does not freeze; the flush runs after it, and its promise
+       is handed back for a caller that has to wait (Pause). */
     function safeFlush() {
         try {
-            flushSave();
+            return flushSave();
         } catch (error) {
             log("Could not save the project on Stop: " + (error && error.message ? error.message : String(error)) +
                 " - press Ctrl+S before closing.", "warn");
@@ -754,16 +755,18 @@ function createLoop(options) {
         arm(0, "start");
     }
 
+    /* Returns when the save on stop (if any) is done, so a caller can wait for it. */
     function stop() {
-        if (!running) { return; }
+        if (!running) { return Promise.resolve(); }
         running = false;
         followUp = false;
         if (timer) { clearTimer(timer); timer = null; }
         syncWatchers();
         log("Mirror stopped.", "");
         /* A tick may still be in flight, and it can still mark the project dirty: let it settle. */
-        (lastTick || Promise.resolve()).then(safeFlush, safeFlush);
+        var flushed = (lastTick || Promise.resolve()).then(safeFlush, safeFlush);
         publish();
+        return flushed;
     }
 
     /* One manual cycle, whether or not the timer is running. Used by "Scan now" and by tests. */

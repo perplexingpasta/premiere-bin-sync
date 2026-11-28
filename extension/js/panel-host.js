@@ -68,6 +68,7 @@
     var previewPlan = null;
     var safetyScanMs = 60000;
     var lastChangeAt = 0;           /* when a check last changed the project, in this session */
+    var pausingAt = 0;              /* Pause pressed, its save of the project not done yet */
 
     /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
     var folderView = { enabled: false, list: [], note: "" };
@@ -180,7 +181,7 @@
         ui.render({
             ready: ready && escapeVerified,
             running: !!(loop && loop.isRunning()),
-            pausedAt: memory ? memory.pausedAt || 0 : 0,
+            pausedAt: pausingAt || (memory ? memory.pausedAt || 0 : 0),
             lastChangeAt: lastChangeAt,
             status: status,
             binding: binding,
@@ -387,7 +388,7 @@
         startDecision = null;
         if (decision !== "auto") { return; }
         /* L6: a project paused here stays paused, across restarts, until Resume. */
-        if (memory && memory.pausedAt) {
+        if (pausingAt || (memory && memory.pausedAt)) {
             if (loop && loop.isRunning()) { loop.stop(); }
             renderNow();
             return;
@@ -427,17 +428,27 @@
     }
 
     /* L6: Pause is remembered for this project on this machine, in its memory file. */
+    /* The project is saved first (the user, 2026-11-28): the loop's save on stop only saves a project
+       it may still mirror, so the pause is written down after that save is done. */
     function pause() {
         if (!memory) { return; }
-        memory.pausedAt = Date.now();
-        saveMemory("Pause");
-        if (loop) { loop.stop(); }
+        var at = Date.now();
+        var paused = memory;
+        pausingAt = at;
         log("Paused", "");
         renderNow();
+        return Promise.resolve(loop ? loop.stop() : null).then(function () {
+            if (pausingAt !== at) { return; }           /* Resume was pressed meanwhile */
+            pausingAt = 0;
+            paused.pausedAt = at;
+            if (paused === memory) { saveMemory("Pause"); }
+            renderNow();
+        });
     }
 
     function resume() {
         if (!memory) { return; }
+        pausingAt = 0;
         memory.pausedAt = 0;
         saveMemory("Resume");
         log("Resumed", "good");
@@ -777,6 +788,10 @@
             return modules.watchconfig.addFolder(doc, projectDir, abs);
         }, function (result) {
             return "Watching " + modules.paths.toSlashes(abs) + " -> bin " + result.folder.target.binName;
+        }).then(function (result) {
+            /* A running mirror looks at the new folder now, not at the next full check. */
+            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+            return result;
         });
     }
 

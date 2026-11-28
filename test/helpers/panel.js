@@ -205,8 +205,9 @@ function boot(options) {
             legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
             stateDir: stateDir,
             settleMs: 0,
-            /* The full safety check, every 3 s here instead of every minute. */
-            safetyScanMs: 3000,
+            /* The full safety check, every 3 s here instead of every minute (a test can make it as
+               slow as the real one, to show something happens without waiting for it). */
+            safetyScanMs: opts.safetyScanMs || 3000,
             /* The grace window has its own tests in planner.test.js; here it is shortened so the
                panel's question-and-answer wiring can be exercised without waiting a minute. */
             removalGrace: { scans: 1, ms: 0 },
