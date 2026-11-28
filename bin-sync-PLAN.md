@@ -785,8 +785,14 @@ what was actually watched):
 2. [x] Fresh copy-install on this PC (`install.cmd`, not `-Dev`), restart Premiere, and the panel's
        self-test passes. 2026-11-28 07:52: loaded from the AppData copy (a real folder, not a
        link), "Escape self-test: 9 vectors agree".
-3. [ ] **B2A4_26 regression:** Preview shows no duplicate imports, `bins to create: 0` (unless new
-       folders exist in `ads/`), and the mirror behaves exactly as before v2.
+3. [x] **B2A4_26 regression:** Preview shows no duplicate imports, `bins to create: 0` (unless new
+       folders exist in `ads/`), and the mirror behaves exactly as before v2. 2026-11-28 08:28:
+       Preview 360 on disk = 94 imports + 256 already there + 10 waiting (the files moved into
+       `pixar refs/extra`, asked as Moved instead of imported twice), 6 bins (all for folders made
+       since the first run), 0 removals - identical to the dry run. Start 08:31: 94 imported in
+       five batches in 21 s, saved after quiet at 08:34. The 10 Moved questions answered Yes
+       08:34-08:35: memory shows each re-pointed to its `extra/` path with its original item id
+       and still in `references/pixar refs`; 360 tracked. First re-point run inside Premiere.
 4. [ ] **New project, any folder:** a project saved in `D:\` or `C:\Temp\` with two watch folders
        elsewhere on disk mirrors correctly, proving nothing depends on `ads/`.
 5. [ ] **Friend's PC:** the zip from `make-package.ps1` → install → one watch folder mirrors one

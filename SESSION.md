@@ -102,10 +102,10 @@ imports into the right bins, adoption of items you already had, ignored files, r
 duplicates, several folders at once, an offline folder, the folder list and its editor, auto-start
 and Preview, **Stop watching** with Remove (including the in-use guard and Remove anyway), colour
 labels, Import Date, Events lines, image sequences, reacting to changes on disk, the quiet save,
-following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, and broken
-files listed instead of imported.
+following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, broken
+files listed instead of imported, and a file moved on disk re-pointed in place.
 
-**Not yet watched in Premiere:** a file renamed or moved on disk, a file deleted on disk (the question after
+**Not yet watched in Premiere:** a file renamed on disk, a file deleted on disk (the question after
 5 checks and 60 s), a file replaced in place, a deleted folder's bin, and Stop saving at once. All of
 them are questions or harmless, and each is covered by tests. The plan's final acceptance (section
 12) runs the deleted-file case.
