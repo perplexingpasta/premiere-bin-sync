@@ -564,3 +564,74 @@ test("step 7: a grown sequence is re-read in place when you say yes, keeping its
         fixture.remove(root);
     }
 });
+
+/* ---------- step 9: re-file and bins renamed in the project, through the real .jsx ---------- */
+
+/* Like step7Runner, but the folder's settings can change between ticks and the whole plan result
+   reaches the memory (renames followed, revision settled), as the panel hands it over. */
+function step9Runner(context, config, folder) {
+    var loopModule = require("../extension/engine/loop");
+    var host = hostModule.createHost(context.invoke);
+    var state = stateModule.emptyFolder();
+    var previous = null;
+    return {
+        state: state,
+        folder: folder,
+        tick: async function () {
+            var snapshot = await scanner.scan(folder.root, { config: config });
+            var result = planner.plan({ snapshot: snapshot, previous: previous, project: await host.index(), state: state,
+                                        config: config, folder: folder, now: Date.now() });
+            var auto = loopModule.partitionActions(result, config).auto;
+            var results = await host.apply(auto, config.batchSize);
+            stateModule.applyPlanResult(state, { actions: auto, observations: result.observations, sequences: result.sequences,
+                                                 binRenames: result.binRenames, appliedRevision: result.appliedRevision },
+                                        results, snapshot);
+            previous = snapshot;
+            return result;
+        }
+    };
+}
+
+test("step 9 end to end: nest -> flatten, yes moves the items through the real move verb; a renamed bin is followed", async function () {
+    var root = fixture.makeTree({ "a.wav": 10, "Hits/b.wav": 10, "Hits/Big/c.wav": 10 });
+    fixture.ageTree(root, 60);
+    var config = configModule.defaults({ settleMs: 0 });
+    var context = fake.create({ projectPath: require("path").join(root, "bench.prproj") });
+    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "SFX" }, looseFilesBin: null });
+    var runner = step9Runner(context, config, folder);
+    try {
+        await runner.tick();
+        assert.ok(context.itemAt("SFX/Hits/Big", "c.wav"));
+
+        folder.folder.subfolders = "flatten";
+        folder.folder.revision = 2;
+        var asked = await runner.tick();
+        var question = asked.actions.filter(function (a) { return a.type === "refile"; })[0];
+        assert.equal(question.count, 2);
+        assert.ok(context.itemAt("SFX/Hits", "b.wav"), "nothing moved before the yes");
+
+        runner.state.approvals.refile = { decision: "approve", fingerprint: question.fingerprint };
+        await runner.tick();
+        assert.ok(context.itemAt("SFX", "b.wav") && context.itemAt("SFX", "c.wav"), "moved by the host");
+        assert.equal(runner.state.files["Hits/Big/c.wav"].binPath, "SFX");
+        await runner.tick();
+        assert.equal(runner.state.appliedRevision, 2, "settled once nothing is left to move");
+        assert.equal(runner.state.approvals.refile, undefined);
+
+        context.binAt("SFX").name = "Sound FX";
+        var dPath = require("path").join(root, "Hits", "d.wav");
+        require("fs").writeFileSync(dPath, "x");
+        var old = new Date(Date.now() - 60000);
+        require("fs").utimesSync(dPath, old, old);              /* settled; the others keep their dates */
+        var after = await runner.tick();
+        assert.deepEqual(after.binRenames, [{ from: "SFX", to: "Sound FX" }]);
+        assert.ok(context.itemAt("Sound FX", "d.wav"), "the new file lands in the renamed bin");
+        assert.equal(after.actions.filter(function (a) { return a.type === "ensureBin"; }).length, 0);
+        assert.deepEqual(context.allBins().filter(function (b) { return /^SFX/.test(b); }), [], "SFX is not rebuilt");
+        assert.deepEqual(runner.state.binAliases, { "SFX": "Sound FX" });
+        var quiet = await runner.tick();
+        assert.deepEqual(quiet.actions.filter(function (a) { return a.type !== "removeBin"; }), [], "settled");
+    } finally {
+        fixture.remove(root);
+    }
+});

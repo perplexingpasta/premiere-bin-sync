@@ -436,3 +436,51 @@ test("memory: a label is a change to the project, but a failed one is never held
     assert.equal(bad.failed, 1);
     assert.equal(block.failures["a.wav"], undefined);
 });
+
+/* ---------- step 9 ---------- */
+
+test("memory: a followed bin rename is written down before the cycle's own results", function () {
+    var block = memory.emptyFolder();
+    block.files["a.wav"] = { size: 1, mtimeMs: 1, binPath: "SFX" };
+    block.binsCreated = ["SFX"];
+    var plan = {
+        binRenames: [{ from: "SFX", to: "Sound FX" }],
+        actions: [{ type: "import", rel: "b.wav", mediaPath: "C:\\m\\b.wav", binPath: "Sound FX", update: {} }]
+    };
+    var applied = memory.applyPlanResult(block, plan, { 0: { status: "ok", payload: "n2" } }, { files: { "b.wav": { size: 2, mtimeMs: 2 } } });
+    assert.deepEqual(block.binAliases, { "SFX": "Sound FX" });
+    assert.deepEqual(block.binsCreated, ["Sound FX"]);
+    assert.equal(block.files["a.wav"].binPath, "Sound FX");
+    assert.equal(block.files["b.wav"].binPath, "Sound FX");
+    assert.equal(applied.renamesFollowed, 1, "so the panel can say so and write the memory");
+});
+
+test("memory: a settled re-file records the revision and forgets the answer; a move records its new bin", function () {
+    var block = memory.emptyFolder();
+    block.files["Hits/b.wav"] = { size: 1, mtimeMs: 1, binPath: "SFX/Hits", nodeId: "n1" };
+    block.approvals.refile = { decision: "approve", fingerprint: "2" };
+    memory.applyPlanResult(block, {
+        actions: [{ type: "move", rel: "Hits/b.wav", mediaPath: "C:\\m\\Hits\\b.wav", binPath: "SFX", nodeId: "n1", update: {} }]
+    }, { 0: { status: "ok", payload: "n1" } }, { files: { "Hits/b.wav": { size: 1, mtimeMs: 1 } } });
+    assert.equal(block.files["Hits/b.wav"].binPath, "SFX");
+    assert.equal(block.appliedRevision, 1, "not settled by a move alone");
+
+    var applied = memory.applyPlanResult(block, { actions: [], appliedRevision: 2 }, {}, { files: {} });
+    assert.equal(block.appliedRevision, 2);
+    assert.equal(block.approvals.refile, undefined);
+    assert.equal(applied.revisionSettled, true);
+});
+
+test("memory: a block from before step 9 gains deletedBins on load", function () {
+    var dir = tmpDir();
+    try {
+        var m = memory.emptyMemory(PROJECT_A);
+        m.folders["f-1"] = memory.emptyFolder();
+        delete m.folders["f-1"].deletedBins;
+        memory.save(dir, m);
+        var loaded = memory.load(dir, PROJECT_A).memory;
+        assert.deepEqual(loaded.folders["f-1"].deletedBins, {});
+    } finally {
+        cleanup(dir);
+    }
+});

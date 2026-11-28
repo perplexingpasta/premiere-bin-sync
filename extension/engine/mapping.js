@@ -84,9 +84,48 @@ function targetBins(settings, aliases) {
     return paths.binAncestors(applyAliases(top, aliases));
 }
 
+/* `p` with its leading `from` replaced by `to` - only at a "/" boundary, so "SFXtra" is not "SFX". */
+function swapPrefix(p, from, to) {
+    if (p === from) { return to; }
+    if (typeof p === "string" && p.indexOf(from + "/") === 0) { return to + p.slice(from.length); }
+    return p;
+}
+
+/*
+ * You renamed a bin the mirror made (D13): from now on it is called `to`. Changes one folder's memory
+ * block in place - the bins it created, the bins its items are recorded in, and binAliases, which
+ * is keyed by the name the mapping itself produces, so the next file for that bin goes to the new name.
+ * `from` and `to` are bin paths as they are now (the names already followed).
+ */
+function followRename(block, from, to) {
+    var aliases = block.binAliases || (block.binAliases = {});
+    /* The mapping's own name for `from`: undo the alias that produced it, longest first. */
+    var original = from;
+    var bestValue = null;
+    Object.keys(aliases).forEach(function (key) {
+        var value = aliases[key];
+        if ((from === value || from.indexOf(value + "/") === 0) && (bestValue === null || value.length > bestValue.length)) {
+            bestValue = value;
+            original = key + from.slice(value.length);
+        }
+    });
+    Object.keys(aliases).forEach(function (key) { aliases[key] = swapPrefix(aliases[key], from, to); });
+    aliases[original] = to;
+    Object.keys(aliases).forEach(function (key) { if (aliases[key] === key) { delete aliases[key]; } });
+
+    block.binsCreated = (block.binsCreated || []).map(function (b) { return swapPrefix(b, from, to); });
+    Object.keys(block.files || {}).forEach(function (rel) {
+        var record = block.files[rel];
+        if (record) { record.binPath = swapPrefix(record.binPath, from, to); }
+    });
+    return block;
+}
+
 module.exports = {
     binPathFor: binPathFor,
     targetBin: targetBin,
     targetBins: targetBins,
-    applyAliases: applyAliases
+    applyAliases: applyAliases,
+    swapPrefix: swapPrefix,
+    followRename: followRename
 };

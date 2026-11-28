@@ -374,3 +374,12 @@ test("watchconfig: removeFolder drops exactly that folder", function () {
     assert.deepEqual(doc.folders.map(function (f) { return f.id; }), ["f-bbbbbb"]);
     assert.equal(watchconfig.removeFolder(doc, "f-aaaaaa").ok, false, "a second remove finds nothing");
 });
+
+test("watchconfig: a folder paused because its bin was deleted says so in plain words", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.folders.push(folder());
+    watchconfig.pauseFolder(doc, "f-aaaaaa", "bin-deleted");
+    var resolved = watchconfig.resolve(doc, "C:\Edits");
+    assert.equal(resolved[0].folder.pausedReason, "bin-deleted", "the sidecar keeps the code");
+    assert.equal(resolved[0].pauseReason, "its bin was deleted in the project");
+});

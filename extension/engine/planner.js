@@ -31,6 +31,11 @@
  * is mapping.binPathFor's business; every action, question and flag carries the folder's id, so the
  * loop can merge several folders' plans and still hand each answer back to the right memory block.
  * The unmounted-drive guard is per folder: one offline drive blocks only its own folder's removals.
+ *
+ * Step 9 adds two things the editor can do to the mirror's work (D12, D13): rename or delete a bin
+ * the mirror made (section 0: a rename is followed silently, a deletion plans nothing at all so the
+ * panel can pause the folder and ask), and change a folder's placement settings (section 2d: one
+ * "Re-file N items?" question per revision, moves only after a yes).
  */
 "use strict";
 
@@ -69,7 +74,9 @@ function emptyStats() {
         labels: 0,
         sequenceImports: 0,
         sequencesWaiting: 0,
-        sequenceQuestions: 0
+        sequenceQuestions: 0,
+        moves: 0,
+        refileQuestions: 0
     };
 }
 
@@ -98,6 +105,76 @@ function binsOnDisk(snapshot, settings, aliases) {
 
 function binExistsOnDisk(binPath, snapshot, settings, aliases) {
     return !!binsOnDisk(snapshot, settings, aliases)[binPath];
+}
+
+function parentBin(binPath) {
+    var at = binPath.lastIndexOf("/");
+    return at < 0 ? "" : binPath.slice(0, at);
+}
+
+/*
+ * Bins the mirror made that are gone from the project (D13), judged by where the items it recorded
+ * in them are now. Only the top of a vanished subtree is judged: renaming SFX makes SFX/Hits vanish
+ * too, and that is the same rename.
+ *
+ *   renamed  every recorded item is found, all of them in ONE other bin beside it (same parent),
+ *            each at the same place below it  -> { from, to }
+ *   deleted  none of its recorded items is in the project any more  -> { binPath, rels }
+ *   anything else (items split up, some gone, a bin moved under another parent, no recorded items)
+ *            is not a guess this code makes: the ordinary per-item conflicts say what happened.
+ */
+function vanishedBins(state, projectBins, itemForRel) {
+    var created = state.binsCreated || [];
+    var isCreated = {};
+    created.forEach(function (b) { isCreated[b] = true; });
+    var missing = {};
+    created.forEach(function (b) { if (b && !projectBins[b]) { missing[b] = true; } });
+    var tops = Object.keys(missing).filter(function (b) {
+        return !paths.binAncestors(b).some(function (a) { return a !== b && missing[a]; });
+    }).sort();
+
+    var out = { renames: [], deleted: [] };
+    tops.forEach(function (top) {
+        var rels = Object.keys(state.files).filter(function (rel) {
+            var record = state.files[rel];
+            return record && typeof record.binPath === "string" &&
+                   (record.binPath === top || record.binPath.indexOf(top + "/") === 0);
+        }).sort();
+        if (!rels.length) { return; }
+        var found = rels.filter(function (rel) { return !!itemForRel(rel); });
+        if (!found.length) { out.deleted.push({ binPath: top, rels: rels }); return; }
+        if (found.length !== rels.length) { return; }
+
+        var to = null;
+        var agree = rels.every(function (rel) {
+            var suffix = state.files[rel].binPath.slice(top.length);       /* "" or "/Hits" */
+            var now = itemForRel(rel).binPath || "";
+            if (now.length <= suffix.length || now.slice(now.length - suffix.length) !== suffix) { return false; }
+            var candidate = now.slice(0, now.length - suffix.length);
+            if (to === null) { to = candidate; }
+            return candidate === to;
+        });
+        if (!agree || !to || to === top || parentBin(to) !== parentBin(top) || isCreated[to] || !projectBins[to]) { return; }
+        out.renames.push({ from: top, to: to });
+    });
+    return out;
+}
+
+/* The planner never changes the memory it is given: a rename is planned against a copy. */
+function withRenames(state, renames) {
+    var copy = {};
+    Object.keys(state).forEach(function (k) { copy[k] = state[k]; });
+    copy.files = {};
+    Object.keys(state.files).forEach(function (rel) {
+        var record = {};
+        Object.keys(state.files[rel] || {}).forEach(function (k) { record[k] = state.files[rel][k]; });
+        copy.files[rel] = record;
+    });
+    copy.binsCreated = (state.binsCreated || []).slice();
+    copy.binAliases = {};
+    Object.keys(state.binAliases || {}).forEach(function (k) { copy.binAliases[k] = state.binAliases[k]; });
+    renames.forEach(function (r) { mapping.followRename(copy, r.from, r.to); });
+    return copy;
 }
 
 /* Renames are matched on (size, exact mtime): a move within a volume keeps both, a copy usually
@@ -180,6 +257,24 @@ function plan(input) {
 
     function itemForRel(rel) {
         return byMediaPath[paths.normalizeForCompare(mediaPathFor(rel))] || null;
+    }
+
+    /* ---------- 0. a bin the mirror made is gone from the project (D13) ---------- */
+    var binCheck = vanishedBins(state, projectBins, itemForRel);
+    if (binCheck.deleted.length) {
+        /* Never rebuilt behind your back: nothing at all is planned for this folder, and the panel
+           pauses it until you choose Recreate or Stop watching. */
+        warnings.push("you deleted " + binCheck.deleted.map(function (d) { return d.binPath; }).join(", ") +
+                      " in the project - this folder is paused until you choose Recreate or Stop watching");
+        return {
+            actions: [], observations: [], conflicts: [], flagged: [], mismatched: [], warnings: warnings,
+            sequences: [], stats: stats, folderId: folderId, generatedAt: now,
+            binRenames: [], deletedBins: binCheck.deleted
+        };
+    }
+    if (binCheck.renames.length) {
+        state = withRenames(state, binCheck.renames);
+        aliases = state.binAliases;
     }
 
     /* Has this relative path failed too often to keep trying? */
@@ -479,6 +574,60 @@ function plan(input) {
         });
     }
 
+    /* ---------- 2d. re-file after a placement change (D12) ---------- */
+    /* A change to target / subfolders / looseFilesBin raises the folder's revision. Items still in
+       the bin the mirror recorded, whose bin under the new settings differs, are asked about ONCE
+       per revision. Yes moves them (over as many cycles as the budget needs); the revision is settled
+       when nothing is left to move, or on a no. New files follow the new settings either way. */
+    var revision = typeof settings.revision === "number" ? settings.revision : 1;
+    var appliedRevision = typeof state.appliedRevision === "number" ? state.appliedRevision : 1;
+    var settledRevision;
+    if (revision > appliedRevision) {
+        var toMove = [];
+        Object.keys(state.files).sort().forEach(function (rel) {
+            var record = state.files[rel];
+            if (!record || !snapshot.files[rel]) { return; }        /* gone from disk: removal's business */
+            var item = itemForRel(rel);
+            if (!item || item.binPath !== record.binPath) { return; } /* moved by hand: yours to keep */
+            var target = mapping.binPathFor(settings, rel, aliases);
+            if (target === null || target === record.binPath) { return; }
+            if (isGivenUp(rel)) { flag(rel, "re-filing keeps failing"); return; }
+            toMove.push({ rel: rel, item: item, target: target });
+        });
+        var refileAnswer = approvals.refile;
+        var refileDecision = refileAnswer && refileAnswer.fingerprint === String(revision) ? refileAnswer.decision : null;
+        if (!toMove.length || refileDecision === "deny") {
+            settledRevision = revision;
+        } else if (refileDecision === "approve") {
+            toMove.forEach(function (m) {
+                needBin(m.target);
+                stats.moves++;
+                actions.push({
+                    type: "move",
+                    rel: m.rel,
+                    nodeId: m.item.nodeId,                       /* display only - identity travels by path */
+                    mediaPath: mediaPathFor(m.rel),
+                    binPath: m.target,
+                    fromBin: m.item.binPath,
+                    approved: true,
+                    update: { rel: m.rel, binPath: m.target }
+                });
+            });
+        } else {
+            stats.refileQuestions++;
+            actions.push({
+                type: "refile",
+                revision: revision,
+                count: toMove.length,
+                examples: toMove.slice(0, 3).map(function (m) { return m.rel + "  ->  " + (m.target || "(project root)"); }),
+                fingerprint: String(revision),
+                needsApproval: true,
+                approved: false,
+                update: {}
+            });
+        }
+    }
+
     /* ---------- 3. project <- disk (files that vanished) ---------- */
 
     /* Root sanity first. An unmounted drive looks exactly like "every file was deleted", and the
@@ -546,6 +695,14 @@ function plan(input) {
 
     /* ---------- 4. bins that no longer correspond to anything on disk ---------- */
     var liveBins = removalsBlocked ? {} : binsOnDisk(snapshot, settings, aliases);
+    /* A bin still holding the mirror's own items whose files are on disk is not orphaned - after a
+       "no" to re-filing, the old bins keep their items, and the host would only refuse to delete them. */
+    Object.keys(state.files).forEach(function (rel) {
+        var record = state.files[rel];
+        if (record && record.binPath && snapshot.files[rel]) {
+            paths.binAncestors(record.binPath).forEach(function (b) { liveBins[b] = true; });
+        }
+    });
     (state.binsCreated || []).forEach(function (binPath) {
         /* An empty snapshot makes every mirror bin look orphaned. Same unmounted-drive reasoning as
            above: deleting bins is destructive, so it is suppressed with the removals. */
@@ -604,7 +761,10 @@ function plan(input) {
         sequences: sequenceUpdates,
         stats: stats,
         folderId: folderId,
-        generatedAt: now
+        generatedAt: now,
+        binRenames: binCheck.renames,                           /* memory.applyPlanResult follows them */
+        deletedBins: [],
+        appliedRevision: settledRevision                        /* undefined while a re-file is open */
     };
 }
 

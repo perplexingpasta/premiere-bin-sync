@@ -1053,3 +1053,133 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
         try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
     }
 });
+
+/* ---------- step 9: bins you rename or delete in Premiere (D13), re-file (D12) ---------- */
+
+function seenBefore(env) {
+    var m = memory.emptyMemory(env.projectPath);
+    m.lastStartedAt = Date.now() - 86400000;
+    memory.save(env.stateDir, m);
+}
+
+async function runningSfx() {
+    var app = bootWithSfx({ before: seenBefore });
+    /* A running mirror keeps real timers and a watcher alive: always Stop before cleaning up. */
+    var cleanup = app.stop;
+    app.stop = function () { if (!app.byId.btnStop.disabled) { app.byId.btnStop.onclick(); } cleanup(); };
+    await waitFor("the mirror to start by itself", function () { return app.byId.pill.textContent === "watching"; });
+    await waitFor("both files imported and recorded", function () {
+        var recorded = readState(app);
+        return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;
+    });
+    return app;
+}
+
+function newFile(app, rel) {
+    var full = path.join(app.root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "x");
+    var old = new Date(Date.now() - 60000);
+    fs.utimesSync(full, old, old);
+}
+
+test("a mirror bin you rename in Premiere is followed: the log says so and a new file lands in it", async function () {
+    var app = await runningSfx();
+    try {
+        app.context.binAt("SFX").name = "Sound FX";
+        newFile(app, "SFX/Hits/c.wav");
+        await waitFor("the new file in the renamed bin", function () {
+            app.byId.btnScan.onclick();
+            return app.context.itemAt("Sound FX/Hits", "c.wav");
+        });
+        assert.ok(/Following your rename: SFX → Sound FX/.test(app.byId.log.text()), app.byId.log.text());
+        assert.equal(app.context.allBins().indexOf("SFX"), -1, "the old name is not rebuilt");
+        var block = readState(app);
+        assert.deepEqual(block.binAliases, { "SFX": "Sound FX" });
+        assert.equal(block.files["a.wav"].binPath, "Sound FX");
+        assert.equal(app.byId.conflicts.text().indexOf("moved-in-project"), -1, "no conflicts about the items that came along");
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+    }
+});
+
+test("a mirror bin you delete in Premiere pauses its folder with Recreate / Stop watching; Recreate brings the files back", async function () {
+    var app = await runningSfx();
+    try {
+        app.context.binAt("SFX").deleteBin();
+        app.byId.btnScan.onclick();
+        await waitFor("the folder to pause", function () {
+            var doc = sidecarOf(app);
+            return doc.folders[0].enabled === false && doc.folders[0].pausedReason === "bin-deleted";
+        });
+        await waitFor("the row to offer Recreate", function () { return buttonIn(app.byId.folders, /^Recreate/); });
+        assert.ok(/SFX was deleted in the project/.test(app.byId.folders.text()), app.byId.folders.text());
+        assert.ok(buttonIn(app.byId.folders, /^Stop watching$/), "and Stop watching");
+        assert.ok(/deleted SFX in the project/.test(app.byId.log.text()), app.byId.log.text());
+
+        app.byId.btnScan.onclick();
+        await new Promise(function (resolve) { setTimeout(resolve, 200); });
+        assert.equal(app.context.allClips().length, 0, "nothing reimported while it waits for you");
+
+        buttonIn(app.byId.folders, /^Recreate/).onclick();
+        await waitFor("the files back in a new SFX bin", function () {
+            app.byId.btnScan.onclick();
+            return app.context.itemAt("SFX", "a.wav") && app.context.itemAt("SFX/Hits", "b.wav");
+        });
+        var doc = sidecarOf(app);
+        assert.equal(doc.folders[0].enabled, true);
+        assert.equal(doc.folders[0].pausedReason, undefined);
+        assert.deepEqual(readState(app).deletedBins, {});
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+    }
+});
+
+test("after a deleted bin, Stop watching forgets the folder and keeps the project as it is", async function () {
+    var app = await runningSfx();
+    try {
+        app.context.binAt("SFX/Hits").deleteBin();
+        app.byId.btnScan.onclick();
+        await waitFor("the row to offer Stop watching", function () { return buttonIn(app.byId.folders, /^Stop watching$/); });
+        buttonIn(app.byId.folders, /^Stop watching$/).onclick();
+        await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
+        var recorded = readMemory(app);
+        assert.equal(recorded.folders["f-sfx001"], undefined);
+        assert.deepEqual(recorded.pending.unwatch, {}, "nothing left to ask");
+        assert.ok(app.context.itemAt("SFX", "a.wav"), "what is left in the project stays");
+    } finally {
+        app.stop();
+    }
+});
+
+test("switching nest to flatten asks 'Re-file 1 item?'; no keeps it, and a new file lands in the flattened bin", async function () {
+    var app = await runningSfx();
+    try {
+        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
+        row.onclick();
+        var mode = fieldIn(app.byId.folders, "subfolders");
+        mode.value = "flatten";
+        mode.onchange();
+        await waitFor("the question", function () {
+            app.byId.btnScan.onclick();
+            return /Re-file 1 item/.test(app.byId.approvals.text());
+        });
+        assert.ok(/Hits\/b\.wav/.test(app.byId.approvals.text()), "it names what would move: " + app.byId.approvals.text());
+        assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "nothing moved before the answer");
+
+        buttonIn(app.byId.approvals, /^Leave them where they are/).onclick();
+        await waitFor("the revision to be settled", function () { return readState(app).appliedRevision === 2; });
+        newFile(app, "SFX/Hits/n.wav");
+        await waitFor("the new file", function () {
+            app.byId.btnScan.onclick();
+            return app.context.itemAt("SFX", "n.wav");
+        });
+        assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "the old item stays where it was");
+        assert.ok(!/Re-file/.test(app.byId.approvals.text()), "asked once");
+        app.byId.btnStop.onclick();
+    } finally {
+        app.stop();
+    }
+});

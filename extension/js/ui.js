@@ -84,6 +84,20 @@
             },
             yes: { label: "Re-read the longer range", decision: "approve" },
             no: { label: "Leave it as it is", decision: "deny" }
+        },
+        refile: {
+            what: function (action) {
+                return "Re-file " + action.count + " item" + (action.count === 1 ? "" : "s") + " to match the new settings?";
+            },
+            why: function (action) {
+                var shown = (action.examples || []).join(", ");
+                var more = action.count - (action.examples || []).length;
+                return "You changed where this watch folder puts its files. These are still where the old settings put " +
+                    "them: " + shown + (more > 0 ? " and " + more + " more" : "") + ". Yes moves them (clips on timelines " +
+                    "are not affected). No leaves them where they are. New files follow the new settings either way.";
+            },
+            yes: { label: "Re-file them", decision: "approve" },
+            no: { label: "Leave them where they are", decision: "deny" }
         }
     };
 
@@ -295,6 +309,21 @@
                 row.appendChild(el("div", "why mono wrap", bits.join(" · ")));
                 if (entry.status !== "watching") {
                     row.appendChild(el("div", "why wrap", entry.status + (entry.statusText ? ": " + entry.statusText : "")));
+                }
+                /* D13: a mirror bin was deleted in the project. Asked on the row itself, and the
+                   buttons do not open the editor underneath them. */
+                if (entry.binDeleted) {
+                    var acts = el("div", "acts");
+                    acts.appendChild(button("Recreate", "small", function (e) {
+                        if (e && e.stopPropagation) { e.stopPropagation(); }
+                        handlers.onRecreate(entry.id);
+                    }));
+                    acts.appendChild(button("Stop watching", "small", function (e) {
+                        if (e && e.stopPropagation) { e.stopPropagation(); }
+                        openFolderId = null;
+                        handlers.onStopAfterDelete(entry.id);
+                    }));
+                    row.appendChild(acts);
                 }
                 els.folders.appendChild(row);
                 if (openFolderId === entry.id) { els.folders.appendChild(editorFor(entry)); }

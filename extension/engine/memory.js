@@ -30,8 +30,13 @@
  *   sequences[key]    one entry per run of numbered stills (sequences.js): its frame count, a
  *                     signature of its frames, since when it has been quiet, and how many frames the
  *                     project's clip was made from (importedFrames, 0 = not imported yet).
- *   binAliases, appliedRevision   reserved for step 9 (bin renames, re-filing); present so the file
- *                     format does not change again.
+ *   binAliases        { "<bin name the mapping produces>": "<what you renamed it to>" } (D13).
+ *                     Applied by mapping.binPathFor, so new files follow a bin you renamed.
+ *   deletedBins       { "<bin path>": [rel] }: mirror bins you deleted in the project together with
+ *                     their items, and the records that went with them. While this is not empty the
+ *                     folder is paused and asks Recreate / Stop watching (D13).
+ *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
+ *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *
  * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
  *
@@ -46,6 +51,7 @@ var path = require("path");
 var crypto = require("crypto");
 
 var paths = require("./paths");
+var mapping = require("./mapping");
 
 var VERSION = 2;
 
@@ -63,6 +69,7 @@ function emptyFolder() {
         absent: {},
         approvals: {},
         sequences: {},
+        deletedBins: {},
         appliedRevision: 1
     };
 }
@@ -224,9 +231,20 @@ function forget(stateDir, projectPath) {
  * @param {object} [counters]   the project's counters (memory.counters); omitted, nothing is counted
  */
 function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
-    var applied = { observations: 0, actions: 0, failed: 0, byType: {} };
+    var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, revisionSettled: false };
     var now = Date.now();
     var tally = counters || emptyCounters();
+
+    /* A bin you renamed first: the cycle's own results already use the new name. */
+    (planResult.binRenames || []).forEach(function (rename) {
+        mapping.followRename(block, rename.from, rename.to);
+        applied.renamesFollowed++;
+    });
+    if (typeof planResult.appliedRevision === "number" && planResult.appliedRevision !== block.appliedRevision) {
+        block.appliedRevision = planResult.appliedRevision;
+        delete block.approvals.refile;
+        applied.revisionSettled = true;
+    }
 
     function remember(rel, update, size, mtimeMs) {
         var existing = block.files[rel] || {};

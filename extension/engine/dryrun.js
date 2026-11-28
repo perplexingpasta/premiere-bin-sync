@@ -117,6 +117,8 @@ function describeAction(action) {
             return "remove (file gone)" + " " + action.rel;
         case "removeBin":
             return "remove empty bin  " + action.binPath;
+        case "refile":
+            return "question: re-file " + action.count + " item(s) to match settings revision " + action.revision;
         default:
             return action.type + " " + JSON.stringify(action);
     }

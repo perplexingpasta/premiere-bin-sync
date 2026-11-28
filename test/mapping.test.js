@@ -81,3 +81,42 @@ test("the bins a folder fills no matter what is on disk: its target and that tar
     assert.deepEqual(mapping.targetBins(folder({ kind: "root" }, "nest", null)), []);
     assert.deepEqual(mapping.targetBins(folder({ kind: "root" }, "nest", "ads")), []);
 });
+
+/* ---------- step 9: following a bin you renamed (D13) ---------- */
+
+function block(files, binsCreated, aliases) {
+    var b = { files: {}, binsCreated: binsCreated.slice(), binAliases: aliases || {} };
+    Object.keys(files).forEach(function (rel) { b.files[rel] = { binPath: files[rel], size: 1, mtimeMs: 1 }; });
+    return b;
+}
+
+test("followRename: the bin, everything below it and the items in it take the new name", function () {
+    var b = block({ "a.wav": "SFX", "Hits/b.wav": "SFX/Hits", "x.wav": "SFXtra" }, ["SFX", "SFX/Hits", "SFXtra"]);
+    mapping.followRename(b, "SFX", "Sound FX");
+    assert.deepEqual(b.binAliases, { "SFX": "Sound FX" });
+    assert.deepEqual(b.binsCreated, ["Sound FX", "Sound FX/Hits", "SFXtra"], "a bin whose name merely starts the same is left");
+    assert.equal(b.files["a.wav"].binPath, "Sound FX");
+    assert.equal(b.files["Hits/b.wav"].binPath, "Sound FX/Hits");
+    assert.equal(b.files["x.wav"].binPath, "SFXtra");
+
+    var settings = folder({ kind: "wrapper", binName: "SFX" }, "nest");
+    assert.equal(mapping.binPathFor(settings, "Hits/Big/c.wav", b.binAliases), "Sound FX/Hits/Big");
+    assert.deepEqual(mapping.targetBins(settings, b.binAliases), ["Sound FX"]);
+});
+
+test("followRename: a second rename below a renamed bin is keyed by the name the mapping produces", function () {
+    var b = block({ "Hits/b.wav": "Sound FX/Hits" }, ["Sound FX", "Sound FX/Hits"], { "SFX": "Sound FX" });
+    mapping.followRename(b, "Sound FX/Hits", "Sound FX/Bangs");
+    var settings = folder({ kind: "wrapper", binName: "SFX" }, "nest");
+    assert.equal(mapping.binPathFor(settings, "Hits/c.wav", b.binAliases), "Sound FX/Bangs");
+    assert.equal(mapping.binPathFor(settings, "Other/d.wav", b.binAliases), "Sound FX/Other");
+    assert.equal(b.files["Hits/b.wav"].binPath, "Sound FX/Bangs");
+
+    mapping.followRename(b, "Sound FX", "Audio");
+    assert.equal(mapping.binPathFor(settings, "Hits/c.wav", b.binAliases), "Audio/Bangs");
+    assert.equal(mapping.binPathFor(settings, "a.wav", b.binAliases), "Audio");
+    assert.deepEqual(b.binsCreated, ["Audio", "Audio/Bangs"]);
+
+    mapping.followRename(b, "Audio", "SFX");
+    assert.equal(mapping.binPathFor(settings, "a.wav", b.binAliases), "SFX", "renamed back");
+});

@@ -286,6 +286,8 @@ function updateFolder(doc, id, changes) {
         return JSON.stringify(next[k] === undefined ? null : next[k]) !== JSON.stringify(current[k] === undefined ? null : current[k]);
     });
     if (placementChanged) { next.revision = (current.revision || 1) + 1; }
+    /* Watching again: whatever paused it (you, or a deleted bin) is over. */
+    if (changes.enabled === true) { delete next.pausedReason; }
 
     var errors = validateFolder(next, at + 1);
     if (errors.length) { return { ok: false, error: errors.join("; ") }; }
@@ -298,6 +300,15 @@ function updateFolder(doc, id, changes) {
     }
     doc.folders[at] = next;
     return { ok: true, folder: next, placementChanged: placementChanged };
+}
+
+/* Pause a folder for a reason the panel shows on its row (D13: "bin-deleted"). */
+function pauseFolder(doc, id, reason) {
+    var at = findFolder(doc, id);
+    if (at < 0) { return { ok: false, error: "there is no watch folder " + id + " in this project" }; }
+    doc.folders[at].enabled = false;
+    doc.folders[at].pausedReason = reason;
+    return { ok: true, folder: doc.folders[at] };
 }
 
 /* Take a folder out of the document. What happens to its items is the panel's question (D11). */
@@ -324,6 +335,9 @@ function normalizeExtensions(list) {
  * @param {string} projectDir   the .prproj's folder
  * @param {object} [globalConfig]  supplies the default mediaExtensions
  */
+/* The sidecar stores a short code for why a folder was paused; the panel shows these words. */
+var PAUSE_WORDS = { "bin-deleted": "its bin was deleted in the project" };
+
 function resolve(doc, projectDir, globalConfig) {
     var defaults = (globalConfig && globalConfig.mediaExtensions) || null;
     var resolved = doc.folders.map(function (f) {
@@ -333,7 +347,7 @@ function resolve(doc, projectDir, globalConfig) {
             root: resolveFolderPath(f, projectDir),
             enabled: f.enabled === true,
             paused: f.enabled !== true,
-            pauseReason: f.enabled === true ? "" : (f.pausedReason || "paused"),
+            pauseReason: f.enabled === true ? "" : (PAUSE_WORDS[f.pausedReason] || f.pausedReason || "paused"),
             rules: {
                 mediaExtensions: f.allowedExtensions ? normalizeExtensions(f.allowedExtensions)
                                                      : (defaults ? defaults.slice() : null),
@@ -437,6 +451,7 @@ module.exports = {
     targetKey: targetKey,
     addFolder: addFolder,
     updateFolder: updateFolder,
+    pauseFolder: pauseFolder,
     removeFolder: removeFolder,
     resolve: resolve,
     migrationDoc: migrationDoc,

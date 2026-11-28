@@ -260,13 +260,22 @@
     function folderRows(all) {
         return (all || []).map(function (r) {
             var status = !r.enabled ? "paused" : (r.paused ? "error" : "watching");
+            var binDeleted = !r.enabled && r.folder.pausedReason === "bin-deleted";
+            var statusText = status === "watching" ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
+            if (binDeleted) {
+                var block = memory && memory.folders ? memory.folders[r.id] : null;
+                var bins = block && block.deletedBins ? Object.keys(block.deletedBins).sort() : [];
+                statusText = (bins.length ? "the bin " + bins.join(", ") : "a bin it fills") + " was deleted in the project. " +
+                    "Recreate brings its files back in; Stop watching keeps the project as it is.";
+            }
             return {
                 id: r.id,
                 name: path.basename(r.root) || modules.paths.toSlashes(r.root),
                 path: r.folder.pathMode === "relative" ? r.folder.path : modules.paths.toSlashes(r.root),
                 root: r.root,
                 status: status,
-                statusText: status === "watching" ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason),
+                statusText: statusText,
+                binDeleted: binDeleted,
                 settings: r.folder
             };
         });
@@ -459,17 +468,91 @@
            an item already in the project is never tracked and gets re-adopted every cycle. */
         var applied = modules.memory.applyPlanResult(block,
             { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
-              sequences: plan.sequences || [] },
+              sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
-        /* Adoptions, the absence clock and the image sequences' quiet clocks have to survive a
-           restart, so they are written down even on a cycle that applied nothing - but then only, so
-           the common case is one write, not two. None of them changes the project, so none counts as
-           "changed" (which would schedule a save). */
-        if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0)) {
-            saveMemory(applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" : "absence bookkeeping");
+        (plan.binRenames || []).forEach(function (r) {
+            log("Following your rename: " + r.from + " → " + r.to + (Object.keys(contexts).length > 1 ? " (" + ctx.label + ")" : ""), "good");
+        });
+        /* Adoptions, the absence clock, the image sequences' quiet clocks, a followed rename and a
+           settled re-file have to survive a restart, so they are written down even on a cycle that
+           applied nothing - but then only, so the common case is one write, not two. None of them
+           changes the project, so none counts as "changed" (which would schedule a save). */
+        if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0 ||
+                                      applied.renamesFollowed > 0 || applied.revisionSettled)) {
+            saveMemory(applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
+                       applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" : "absence bookkeeping");
         }
+        if (plan.deletedBins && plan.deletedBins.length) { pauseForDeletedBins(folder.id, ctx, plan.deletedBins); }
         return { changed: applied.actions, failed: applied.failed };
+    }
+
+    /*
+     * D13: a bin the mirror made was deleted in the project, items and all. The folder is paused in
+     * the sidecar (so it is not planned, and nothing is rebuilt behind your back), the records of
+     * what went with it are kept until you answer, and its row asks Recreate / Stop watching.
+     */
+    function pauseForDeletedBins(id, ctx, deleted) {
+        var block = ctx.block;
+        deleted.forEach(function (d) { block.deletedBins[d.binPath] = d.rels.slice(); });
+        saveMemory("a bin you deleted");
+        var projectPath = binding.projectPath || "";
+        var wc = modules.watchconfig;
+        var read = projectPath ? wc.read(projectPath) : null;
+        var paused = read && read.status === "ok" ? wc.pauseFolder(read.doc, id, "bin-deleted") : null;
+        if (paused && paused.ok) {
+            try { wc.write(projectPath, read.doc); } catch (e) { paused = null; }
+        }
+        var bins = deleted.map(function (d) { return d.binPath; }).join(", ");
+        if (paused && paused.ok) {
+            log("You deleted " + bins + " in the project - watching " + ctx.label + " is paused. Its row asks: Recreate, " +
+                "or Stop watching.", "warn");
+        } else {
+            log("You deleted " + bins + " in the project, and the watch-folder file could not be changed to pause " +
+                ctx.label + " - nothing is rebuilt for it, but press Stop to be sure.", "bad");
+        }
+    }
+
+    /* Recreate: forget what went with the deleted bin and watch again - its files come back in. */
+    function recreateFolder(id) {
+        var block = memory && memory.folders ? memory.folders[id] : null;
+        if (block) {
+            Object.keys(block.deletedBins || {}).forEach(function (binPath) {
+                (block.deletedBins[binPath] || []).forEach(function (rel) {
+                    delete block.files[rel];
+                    delete block.absent[rel];
+                    delete block.failures[rel];
+                });
+                block.binsCreated = block.binsCreated.filter(function (b) {
+                    return b !== binPath && b.indexOf(binPath + "/") !== 0;
+                });
+            });
+            block.deletedBins = {};
+            saveMemory("recreating " + folderLabel(id));
+        }
+        return editSidecar(function (doc) {
+            return modules.watchconfig.updateFolder(doc, id, { enabled: true });
+        }, function () {
+            return "Recreating " + folderLabel(id) + ": its files come back in on the next check.";
+        }).then(function (result) {
+            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+            return result;
+        });
+    }
+
+    /* Stop watching after a deleted bin = the unwatch flow with "Keep everything" (D13). */
+    function stopAfterDelete(id) {
+        var label = folderLabel(id);
+        return editSidecar(function (doc) {
+            return modules.watchconfig.removeFolder(doc, id);
+        }, function () {
+            return "Stopped watching " + label + ". Everything still in the project stays as it is.";
+        }, function () {
+            if (!memory) { return; }
+            delete memory.folders[id];
+            modules.unwatch.finish(memory, id);
+            saveMemory("stopping watching " + label);
+        });
     }
 
     function createTheLoop() {
@@ -505,6 +588,7 @@
     function approvalKey(action) {
         if (action.type === "removeBin") { return "bin:" + action.binPath; }
         if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
+        if (action.type === "refile") { return "refile"; }
         return action.rel;
     }
 
@@ -512,7 +596,8 @@
         var ctx = contextFor(action.folderId);
         if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
         var whats = { approve: "Approved", deny: "Not doing it", force: "Removing anyway" };
-        var label = action.rel || action.binPath || action.type;
+        var label = action.type === "refile" ? "re-file " + action.count + " item" + (action.count === 1 ? "" : "s")
+                                             : action.rel || action.binPath || action.type;
         modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
         saveMemory("your answer about " + label);
         log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
@@ -697,7 +782,7 @@
             return modules.watchconfig.updateFolder(doc, id, changes);
         }, function (result) {
             return "Saved " + folderLabel(id) + ": " + Object.keys(changes).join(", ") +
-                (result.placementChanged ? " - items already in the project stay where they are; new files follow" : "");
+                (result.placementChanged ? " - new files follow; if items already in the project would move, Needs you asks first" : "");
         });
     }
 
@@ -905,6 +990,8 @@
             onWatchProjectFolder: watchProjectFolder,
             onEditFolder: editFolder,
             onRemoveFolder: removeFolder,
+            onRecreate: recreateFolder,
+            onStopAfterDelete: stopAfterDelete,
             onUnwatch: answerUnwatch
         });
         armDrop();

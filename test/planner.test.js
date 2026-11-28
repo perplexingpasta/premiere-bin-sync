@@ -805,3 +805,168 @@ test("labels: an imported sequence's clip is labelled like any other item", func
     assert.deepEqual(types(result), ["setLabel"]);
     assert.equal(result.actions[0].mediaPath, path.join(SFX_ROOT, "Shots/frame_001.png"));
 });
+
+/* ---------- step 9: re-file (D12), following bin renames and deletions (D13) ---------- */
+
+/* SFX mirrored with nest: a.wav in SFX, Hits/b.wav and Hits/Big/c.wav below it, all where the
+   mirror put them, plus Hits/d.wav, which you moved into a bin of your own. */
+function refileSetup() {
+    var state = stateModule.emptyFolder();
+    tracked(state, "a.wav", "SFX");
+    tracked(state, "Hits/b.wav", "SFX/Hits");
+    tracked(state, "Hits/Big/c.wav", "SFX/Hits/Big");
+    tracked(state, "Hits/d.wav", "SFX/Hits");
+    state.binsCreated = ["SFX", "SFX/Hits", "SFX/Hits/Big"];
+    var files = { "a.wav": f(10, OLD), "Hits/b.wav": f(10, OLD), "Hits/Big/c.wav": f(10, OLD), "Hits/d.wav": f(10, OLD) };
+    var project = {
+        items: [sfxItem("a.wav"), sfxItem("Hits/b.wav", { binPath: "SFX/Hits" }),
+                sfxItem("Hits/Big/c.wav", { binPath: "SFX/Hits/Big" }), sfxItem("Hits/d.wav", { binPath: "Mine" })],
+        bins: ["SFX", "SFX/Hits", "SFX/Hits/Big", "Mine"]
+    };
+    return { state: state, files: files, project: project };
+}
+
+test("re-file: a placement change asks once, counting only the items still where the mirror put them", function () {
+    var s = refileSetup();
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
+                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
+    var questions = result.actions.filter(function (a) { return a.type === "refile"; });
+    assert.equal(questions.length, 1, types(result).join(","));
+    assert.equal(questions[0].count, 2, "b and c move; a is already in SFX; d was moved by hand");
+    assert.equal(questions[0].needsApproval, true);
+    assert.equal(questions[0].fingerprint, "2");
+    assert.equal(result.actions.filter(function (a) { return a.type === "move"; }).length, 0, "nothing moves before a yes");
+    assert.equal(result.appliedRevision, undefined, "still unanswered");
+});
+
+test("re-file: yes moves them, and only once they are all moved is the revision settled", function () {
+    var s = refileSetup();
+    s.state.approvals.refile = { decision: "approve", fingerprint: "2" };
+    var folder = sfxFolder({ subfolders: "flatten", revision: 2 });
+    var yes = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state, folder: folder });
+    var moves = yes.actions.filter(function (a) { return a.type === "move"; });
+    assert.deepEqual(moves.map(function (m) { return m.rel + ">" + m.binPath; }).sort(), ["Hits/Big/c.wav>SFX", "Hits/b.wav>SFX"]);
+    assert.ok(moves.every(function (m) { return m.approved === true && !m.needsApproval; }));
+    assert.equal(moves[0].mediaPath, path.join(SFX_ROOT, moves[0].rel));
+    assert.equal(yes.actions.filter(function (a) { return a.type === "refile"; }).length, 0);
+    assert.equal(yes.appliedRevision, undefined, "not settled while moves are still to do");
+
+    /* The moves landed. */
+    s.state.files["Hits/b.wav"].binPath = "SFX";
+    s.state.files["Hits/Big/c.wav"].binPath = "SFX";
+    s.project.items[1].binPath = "SFX";
+    s.project.items[2].binPath = "SFX";
+    var after = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state, folder: folder });
+    assert.equal(after.appliedRevision, 2);
+    assert.equal(after.actions.filter(function (a) { return a.type === "move" || a.type === "refile"; }).length, 0);
+});
+
+test("re-file: no settles the revision with no moves, and a new file follows the new setting", function () {
+    var s = refileSetup();
+    s.state.approvals.refile = { decision: "deny", fingerprint: "2" };
+    s.files["Hits/new.wav"] = f(10, OLD);
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
+                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
+    assert.equal(result.appliedRevision, 2);
+    assert.equal(result.actions.filter(function (a) { return a.type === "move" || a.type === "refile"; }).length, 0);
+    var imp = result.actions.filter(function (a) { return a.type === "import"; });
+    assert.equal(imp.length, 1);
+    assert.equal(imp[0].binPath, "SFX", "flattened");
+    assert.equal(result.conflicts.filter(function (c) { return c.rel !== "Hits/d.wav"; }).length, 0,
+                 "old items are not a conflict: they are where the mirror recorded them");
+});
+
+test("re-file: an answer about an older revision does not count for a newer one", function () {
+    var s = refileSetup();
+    s.state.approvals.refile = { decision: "deny", fingerprint: "2" };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
+                       folder: sfxFolder({ subfolders: "flatten", revision: 3 }) });
+    assert.equal(result.actions.filter(function (a) { return a.type === "refile"; }).length, 1);
+    assert.equal(result.appliedRevision, undefined);
+});
+
+test("re-file: nothing to move settles the revision silently", function () {
+    var state = stateModule.emptyFolder();
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) }), state: state,
+                       folder: sfxFolder({ subfolders: "flatten", revision: 4 }) });
+    assert.equal(result.appliedRevision, 4);
+    assert.equal(result.actions.filter(function (a) { return a.type === "refile"; }).length, 0);
+});
+
+test("a mirror bin that still holds items whose files are on disk is not proposed for deletion", function () {
+    /* After "no" to re-filing nest -> flatten, SFX/Hits no longer maps to anything, but it still
+       holds the mirror's own items: deleting it would only ever be refused. */
+    var s = refileSetup();
+    s.state.appliedRevision = 2;
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
+                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
+    assert.equal(result.actions.filter(function (a) { return a.type === "removeBin"; }).length, 0, types(result).join(","));
+});
+
+/* SFX and SFX/Hits made by the mirror, one item in each, and two new files waiting. */
+function binSetup() {
+    var state = stateModule.emptyFolder();
+    tracked(state, "a.wav", "SFX");
+    tracked(state, "Hits/b.wav", "SFX/Hits");
+    state.binsCreated = ["SFX", "SFX/Hits"];
+    var files = { "a.wav": f(10, OLD), "Hits/b.wav": f(10, OLD), "new.wav": f(10, OLD), "Hits/new2.wav": f(10, OLD) };
+    return { state: state, files: files };
+}
+
+test("bin renamed in the project: followed, no question, and new files go into the new name", function () {
+    var s = binSetup();
+    var project = {
+        items: [sfxItem("a.wav", { binPath: "Sound FX" }), sfxItem("Hits/b.wav", { binPath: "Sound FX/Hits" })],
+        bins: ["Sound FX", "Sound FX/Hits"]
+    };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: project, state: s.state, folder: sfxFolder() });
+    assert.deepEqual(result.binRenames, [{ from: "SFX", to: "Sound FX" }]);
+    assert.deepEqual(result.conflicts, []);
+    assert.equal(result.actions.filter(function (a) { return a.type === "ensureBin"; }).length, 0, types(result).join(","));
+    var bins = result.actions.filter(function (a) { return a.type === "import"; }).map(function (a) { return a.rel + ">" + a.binPath; }).sort();
+    assert.deepEqual(bins, ["Hits/new2.wav>Sound FX/Hits", "new.wav>Sound FX"]);
+    assert.equal(s.state.files["a.wav"].binPath, "SFX", "the planner changes nothing it was given");
+});
+
+test("a nested mirror bin renamed: followed below the same parent", function () {
+    var s = binSetup();
+    var project = {
+        items: [sfxItem("a.wav"), sfxItem("Hits/b.wav", { binPath: "SFX/Bangs" })],
+        bins: ["SFX", "SFX/Bangs"]
+    };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: project, state: s.state, folder: sfxFolder() });
+    assert.deepEqual(result.binRenames, [{ from: "SFX/Hits", to: "SFX/Bangs" }]);
+    assert.equal(result.actions.filter(function (a) { return a.rel === "Hits/new2.wav"; })[0].binPath, "SFX/Bangs");
+});
+
+test("ambiguous: items of a vanished bin split across two bins is not a rename - conflicts instead", function () {
+    var s = binSetup();
+    tracked(s.state, "Hits/c.wav", "SFX/Hits");
+    s.files["Hits/c.wav"] = f(10, OLD);
+    var project = {
+        items: [sfxItem("a.wav"), sfxItem("Hits/b.wav", { binPath: "SFX/One" }), sfxItem("Hits/c.wav", { binPath: "SFX/Two" })],
+        bins: ["SFX", "SFX/One", "SFX/Two"]
+    };
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: project, state: s.state, folder: sfxFolder() });
+    assert.deepEqual(result.binRenames || [], []);
+    assert.equal(result.conflicts.filter(function (c) { return c.kind === "moved-in-project"; }).length, 2);
+    assert.deepEqual(result.deletedBins || [], []);
+});
+
+test("bin deleted in the project with its items: the folder stops, no imports, and it says which bin", function () {
+    var s = binSetup();
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: { items: [], bins: [] },
+                       state: s.state, folder: sfxFolder() });
+    assert.equal(result.actions.length, 0, types(result).join(","));
+    assert.equal(result.conflicts.length, 0, "not a flood of removed-in-project conflicts");
+    assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath; }), ["SFX"]);
+    assert.deepEqual(result.deletedBins[0].rels.sort(), ["Hits/b.wav", "a.wav"]);
+});
+
+test("a nested mirror bin deleted with its items: also stops the folder", function () {
+    var s = binSetup();
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: { items: [sfxItem("a.wav")], bins: ["SFX"] },
+                       state: s.state, folder: sfxFolder() });
+    assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath; }), ["SFX/Hits"]);
+    assert.equal(result.actions.length, 0);
+});

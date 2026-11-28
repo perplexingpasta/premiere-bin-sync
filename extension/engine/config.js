@@ -79,7 +79,11 @@ function defaults(overrides) {
                that grew after it was imported is re-read only after a yes. */
             setLabel: true,
             importSequence: true,
-            extendSequence: false
+            extendSequence: false,
+            /* Step 9: re-filing moves items you already have, so it runs only after a yes to the
+               "Re-file N items?" question (D12). */
+            refile: false,
+            move: false
         },
 
         /* How absent a file has to be before the mirror believes it is gone: at least this many
