@@ -255,8 +255,13 @@ async function main() {
 
     if (merged.mismatched && merged.mismatched.length) {
         console.log("");
-        console.log("mismatched files (rename these and they come in on the next run):");
+        console.log("mismatched files (rename or replace these and they come in on the next run):");
         merged.mismatched.slice(0, args.limit).forEach(function (entry) {
+            if (entry.unreadable) {
+                console.log("  " + entry.rel + "   looks broken or unfinished (does not start like any " +
+                            (entry.expects || "media") + " file)");
+                return;
+            }
             var suggested = entry.suggestExtension
                 ? entry.rel.replace(/\.[^./\\]+$/, entry.suggestExtension) : null;
             console.log("  " + entry.rel + "   contains " + entry.detected + " data, but is named " +

@@ -367,11 +367,13 @@ function plan(input) {
 
         /* The file's contents contradict its name, so Premiere's importer - chosen by extension -
            cannot read it. Importing anyway produces no item and an error that names nothing; the
-           only fix is a rename, and only you can do that. */
+           only fix is a rename, and only you can do that. Or the contents match nothing at all
+           (unreadable): Premiere would stop on a modal error box, so it is never handed over. */
         if (!item && entry.formatOk === false) {
             stats.mismatched++;
             mismatched.push({
                 rel: rel,
+                unreadable: entry.unreadable === true,
                 detected: entry.format || "something else",
                 expects: entry.expects || null,
                 suggestExtension: entry.suggestExtension || null

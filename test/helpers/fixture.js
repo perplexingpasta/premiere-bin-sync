@@ -10,15 +10,38 @@ var fs = require("fs");
 var os = require("os");
 var path = require("path");
 
+/* The first bytes of a valid file of each type. A media name over plain filler bytes is reported as
+   broken and never imported (sniff.js), so a fixture file opens like the real thing. */
+var HEADERS = {
+    ".mp4": "\u0000\u0000\u0000\u0008ftyp", ".m4v": "\u0000\u0000\u0000\u0008ftyp",
+    ".m4a": "\u0000\u0000\u0000\u0008ftyp", ".mov": "\u0000\u0000\u0000\u0008ftyp",
+    ".wav": "RIFF\u0000\u0000\u0000\u0000WAVE", ".avi": "RIFF\u0000\u0000\u0000\u0000AVI ",
+    ".webp": "RIFF\u0000\u0000\u0000\u0000WEBP", ".aif": "FORM\u0000\u0000\u0000\u0000AIFF",
+    ".aiff": "FORM\u0000\u0000\u0000\u0000AIFF", ".mp3": "ID3", ".flac": "fLaC",
+    ".jpg": "ÿØÿ", ".jpeg": "ÿØÿ", ".png": "\u0089PNG\r\n\u001a\n",
+    ".gif": "GIF89a", ".bmp": "BM", ".tif": "II*\u0000", ".tiff": "II*\u0000", ".psd": "8BPS",
+    ".webm": "\u001aEß£", ".mkv": "\u001aEß£",
+    ".ai": "%PDF", ".svg": "<svg"
+};
+
 /* spec: { "b-rolls/clip.mp4": 100, "notes.md": 5 } - missing directories are created. */
 function makeTree(spec) {
     var dir = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-fixture-"));
     Object.keys(spec).forEach(function (rel) {
         var full = path.join(dir, rel);
         fs.mkdirSync(path.dirname(full), { recursive: true });
-        fs.writeFileSync(full, Buffer.alloc(spec[rel], 0x61));
+        fs.writeFileSync(full, fileOf(rel, spec[rel]));
     });
     return dir;
+}
+
+/* `size` bytes that open like a real file of rel's type; a size too small for the header grows to fit it. */
+function fileOf(rel, size) {
+    var header = HEADERS[path.extname(rel).toLowerCase()];
+    var head = header ? Buffer.from(header, "latin1") : Buffer.alloc(0);
+    var content = Buffer.alloc(Math.max(size, head.length), 0x61);
+    head.copy(content, 0);
+    return content;
 }
 
 function remove(dir) {
@@ -62,6 +85,7 @@ function tryJunction(linkPath, targetPath) {
 
 module.exports = {
     makeTree: makeTree,
+    fileOf: fileOf,
     remove: remove,
     ageTree: ageTree,
     walk: walk,

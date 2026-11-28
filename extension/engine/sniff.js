@@ -7,11 +7,15 @@
  * `statics/wallet.png` is JPEG), and the honest fix is not to retry - it is to name the problem
  * before Premiere is asked to do something impossible.
  *
- * Two rules keep this quiet and useful:
+ * Three rules keep this quiet and useful:
  *
- *   1. Only confident signatures are used. A file whose bytes match nothing known is reported as
- *      unknown, and an unknown is never a complaint - Premiere may well read it.
- *   2. Only CONTRADICTIONS are reported. `mov`, `mp4` and `m4a` are all the same container, an
+ *   1. Only confident signatures are used.
+ *   2. A file with a media name whose bytes match NOTHING known (junk, an empty file, an error page
+ *      saved as .mp4) is reported as broken and never handed to Premiere: Premiere shows a modal
+ *      "File Import Failure" box for it despite suppressUI, and the cycle waits on a click
+ *      (2026-11-26). So the signatures below cover the known ways a valid file of each type opens;
+ *      a rare valid file that opens some other way is listed as not imported, never lost. A file that could not be read at all (locked, gone) still gets no opinion.
+ *   3. Otherwise only CONTRADICTIONS are reported. `mov`, `mp4` and `m4a` are all the same container, an
  *      Illustrator file is usually a PDF underneath, and an SVG may or may not carry an XML
  *      declaration. Those are agreements, not findings.
  *
@@ -42,18 +46,21 @@ function ascii(buffer, offset, length) {
 /* The families a signature can land in. Deliberately coarse: containers are grouped. */
 var SIGNATURES = [
     { format: "webp", match: function (b) { return ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP"; } },
-    { format: "wav", match: function (b) { return ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WAVE"; } },
+    /* RF64 and BW64: the same wav, over 4 GB. */
+    { format: "wav", match: function (b) { return /^(RIFF|RF64|BW64)$/.test(ascii(b, 0, 4)) && ascii(b, 8, 4) === "WAVE"; } },
     { format: "avi", match: function (b) { return ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "AVI "; } },
     { format: "jpeg", match: function (b) { return startsWith(b, [0xff, 0xd8, 0xff]); } },
     { format: "png", match: function (b) { return startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); } },
     { format: "gif", match: function (b) { return ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a"; } },
     { format: "bmp", match: function (b) { return ascii(b, 0, 2) === "BM"; } },
-    { format: "tiff", match: function (b) { return ascii(b, 0, 4) === "II*\u0000" || ascii(b, 0, 4) === "MM\u0000*"; } },
+    /* "+" in place of "*" is BigTIFF. */
+    { format: "tiff", match: function (b) { return /^(II[*+]\u0000|MM\u0000[*+])$/.test(ascii(b, 0, 4)); } },
     { format: "psd", match: function (b) { return ascii(b, 0, 4) === "8BPS"; } },
     /* EBML: Matroska and WebM share it; the extension decides which one it is, not the header. */
     { format: "matroska", match: function (b) { return startsWith(b, [0x1a, 0x45, 0xdf, 0xa3]); } },
-    /* ISO base media file format: mp4, m4v, m4a and QuickTime .mov are all this. */
-    { format: "isobmff", match: function (b) { return ascii(b, 4, 4) === "ftyp" || ascii(b, 4, 4) === "moov" || ascii(b, 4, 4) === "mdat"; } },
+    /* ISO base media file format: mp4, m4v, m4a and QuickTime .mov are all this. Older QuickTime
+       files may open with any of these boxes before ftyp or moov. */
+    { format: "isobmff", match: function (b) { return /^(ftyp|moov|mdat|free|skip|wide|pnot|uuid)$/.test(ascii(b, 4, 4)); } },
     { format: "mp3", match: function (b) { return ascii(b, 0, 3) === "ID3" || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0); } },
     { format: "flac", match: function (b) { return ascii(b, 0, 4) === "fLaC"; } },
     { format: "aiff", match: function (b) { return ascii(b, 0, 4) === "FORM" && (ascii(b, 8, 4) === "AIFF" || ascii(b, 8, 4) === "AIFC"); } },
@@ -108,14 +115,15 @@ function detect(buffer) {
 /*
  * Does the name keep the promise the contents make?
  *   true  - the signature agrees with the extension
- *   false - it contradicts it, and Premiere will fail to import this file
- *   null  - nothing conclusive (no signature, or an extension with no signature of its own)
+ *   false - it contradicts it, or (unreadable: true) matches nothing at all: Premiere cannot import it
+ *   null  - nothing conclusive (the file could not be read, or an extension with no signature of its own)
  */
 function checkExtension(fileName, buffer) {
     var entry = EXTENSIONS[path.extname(String(fileName).toLowerCase())];
     if (!entry) { return { ok: null, expects: null, detected: detect(buffer) }; }
+    if (!buffer) { return { ok: null, expects: entry.expects, detected: null }; }
     var detected = detect(buffer);
-    if (!detected) { return { ok: null, expects: entry.expects, detected: null }; }
+    if (!detected) { return { ok: false, unreadable: true, expects: entry.expects, detected: null, suggestExtension: null }; }
     if (entry.accepts.indexOf(detected) !== -1) { return { ok: true, expects: entry.expects, detected: detected }; }
     return { ok: false, expects: entry.expects, detected: detected, suggestExtension: CANONICAL[detected] || null };
 }

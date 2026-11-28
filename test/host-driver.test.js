@@ -620,7 +620,7 @@ test("step 9 end to end: nest -> flatten, yes moves the items through the real m
 
         context.binAt("SFX").name = "Sound FX";
         var dPath = require("path").join(root, "Hits", "d.wav");
-        require("fs").writeFileSync(dPath, "x");
+        require("fs").writeFileSync(dPath, fixture.fileOf(dPath, 10));
         var old = new Date(Date.now() - 60000);
         require("fs").utimesSync(dPath, old, old);              /* settled; the others keep their dates */
         var after = await runner.tick();

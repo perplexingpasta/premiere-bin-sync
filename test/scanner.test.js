@@ -97,6 +97,8 @@ test("scanner: an empty tree is a valid, empty result", async function () {
 
 test("scanner: a file whose contents contradict its name is flagged, not mirrored blind", async function () {
     var root = fixture.makeTree({ "statics/other.mp4": 100, "statics/pic.png": 40 });
+    /* Filler bytes under a video's name: no video opens like this. */
+    require("fs").writeFileSync(path.join(root, "statics", "other.mp4"), Buffer.alloc(100, 0x61));
     /* The real bytes from statics/wallet.png: a JPEG wearing a .png name. */
     require("fs").writeFileSync(path.join(root, "statics", "pic.png"),
         Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
@@ -109,8 +111,10 @@ test("scanner: a file whose contents contradict its name is flagged, not mirrore
         assert.equal(liar.formatOk, false);
         assert.equal(liar.suggestExtension, ".jpg", "and what to rename it to");
 
-        var unknown = result.files["statics/other.mp4"];
-        assert.equal(unknown.formatOk, null, "no signature is not an accusation");
+        var junk = result.files["statics/other.mp4"];
+        assert.equal(junk.formatOk, false, "filler bytes under a media name are not a video");
+        assert.equal(junk.unreadable, true);
+        assert.equal(junk.format, null);
     } finally {
         fixture.remove(root);
     }

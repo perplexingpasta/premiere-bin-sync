@@ -371,6 +371,16 @@ test("the plan is deterministic: same input, same order", function () {
         .map(function (a) { return a.rel; }), ["b-rolls/a.mp4", "b-rolls/b.mp4", "statics/c.png"]);
 });
 
+test("a file that looks broken or unfinished is never handed to Premiere", function () {
+    /* Premiere shows a modal box for it despite suppressUI, and the whole cycle waits on a click. */
+    var junk = { size: 10, mtimeMs: OLD, format: null, formatOk: false, unreadable: true, expects: "isobmff", suggestExtension: null };
+    var result = run({ snapshot: snap({ "b-rolls/broken.mp4": junk }) });
+    assert.deepEqual(types(result), [], "no import is attempted");
+    assert.equal(result.stats.mismatched, 1);
+    assert.equal(result.mismatched[0].rel, "b-rolls/broken.mp4");
+    assert.equal(result.mismatched[0].unreadable, true);
+});
+
 test("a file whose contents contradict its name is never handed to Premiere", function () {
     /* Exactly the shape the scanner produces for statics/wallet.png: a JPEG wearing a .png name. */
     var liar = { size: 10, mtimeMs: OLD, format: "jpeg", formatOk: false, expects: "png", suggestExtension: ".jpg" };

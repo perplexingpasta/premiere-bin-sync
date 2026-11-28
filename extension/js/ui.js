@@ -521,6 +521,11 @@
                 var why = "The file contains " + entry.detected + " data, but its name says " +
                     (entry.expects || "something else") + ". Premiere chooses its importer from the name, " +
                     "so it cannot read this one.";
+                if (entry.unreadable) {
+                    why = "This file looks broken or unfinished: it does not start like any " +
+                        (entry.expects || "media") + " file. Premiere would stop and wait on an error box, " +
+                        "so it was not sent. Replace it with a good copy and it comes in on the next scan.";
+                }
                 if (suggested) { why += " Rename it to " + suggested + " and it comes in on the next scan."; }
                 row.appendChild(el("div", "why wrap", why));
                 els.mismatch.appendChild(row);

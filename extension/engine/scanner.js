@@ -136,6 +136,7 @@ async function walk(dir, prefix, cfg, result, walkOpts) {
             mtimeMs: Math.floor(stats.mtimeMs),
             format: probe.detected || null,
             formatOk: probe.ok,
+            unreadable: probe.unreadable === true,
             expects: probe.expects || null,
             suggestExtension: probe.suggestExtension || null
         };

@@ -270,6 +270,29 @@ test("opening another project mirrors the folder into it too, and each keeps its
     }
 });
 
+test("a file that looks broken is listed as not imported, and the good files still come in", async function () {
+    var app = boot({ files: { "b-rolls/clip.mp4": 50, "b-rolls/broken.mp4": 40 } });
+    try {
+        /* What a failed download often leaves behind: an error page saved under the video's name. */
+        fs.writeFileSync(path.join(app.root, "b-rolls", "broken.mp4"), "<html><body>403 Forbidden</body></html>");
+
+        await waitFor("the panel to become ready", function () { return app.byId.btnStart.disabled === false; });
+        await waitFor("a real cycle to report it", function () {
+            app.byId.btnScan.onclick();
+            return app.byId.mismatchCard.hidden === false && app.context.itemAt("b-rolls", "clip.mp4") !== null;
+        });
+
+        var shown = app.byId.mismatch.text();
+        assert.ok(shown.indexOf("b-rolls/broken.mp4") >= 0, "the file is named: " + shown);
+        assert.ok(/looks broken or unfinished/i.test(shown), "in plain words: " + shown);
+        assert.ok(!/contains null data/i.test(shown), "no nonsense from the rename wording: " + shown);
+        assert.equal(app.context.itemAt("b-rolls", "broken.mp4"), null, "never handed to Premiere");
+        assert.equal(app.byId.flaggedCard.hidden, true, "not a failure to retry");
+    } finally {
+        app.stop();
+    }
+});
+
 test("a file whose name lies is reported with the fix, not retried", async function () {
     var app = boot({ files: { "b-rolls/clip.mp4": 50, "statics/wallet.png": 40 } });
     try {
@@ -544,7 +567,7 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
 
         /* Footage goes away (an unplugged drive looks exactly like this). */
         fs.renameSync(path.join(app.root, "Footage"), path.join(app.root, "Footage-away"));
-        fs.writeFileSync(path.join(app.root, "SFX", "new.wav"), Buffer.alloc(10, 0x61));
+        fs.writeFileSync(path.join(app.root, "SFX", "new.wav"), fixture.fileOf("new.wav", 10));
         fixture.ageTree(app.root, 60);
         await waitFor("the new SFX file to arrive while Footage is offline", function () {
             app.byId.btnScan.onclick();
@@ -1078,7 +1101,7 @@ async function runningSfx() {
 function newFile(app, rel) {
     var full = path.join(app.root, rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, "x");
+    fs.writeFileSync(full, fixture.fileOf(rel, 10));
     var old = new Date(Date.now() - 60000);
     fs.utimesSync(full, old, old);
 }
