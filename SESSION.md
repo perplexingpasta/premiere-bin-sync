@@ -105,10 +105,12 @@ labels, Import Date, Events lines, image sequences, reacting to changes on disk,
 following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, broken
 files listed instead of imported, and a file moved on disk re-pointed in place.
 
-**Not yet watched in Premiere:** a file renamed on disk, a file deleted on disk (the question after
-5 checks and 60 s), a file replaced in place, a deleted folder's bin, and Stop saving at once. All of
-them are questions or harmless, and each is covered by tests. The plan's final acceptance (section
-12) runs the deleted-file case.
+A file deleted on disk has also been watched: the question came 5 minutes after the delete, Remove
+took the item out, and Keep it kept it with no repeat.
+
+**Not yet watched in Premiere:** a file renamed on disk, a file replaced in place, a deleted
+folder's bin, and Stop saving at once. All of them are questions or harmless, and each is covered
+by tests.
 
 ## Rollback
 

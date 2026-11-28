@@ -793,14 +793,27 @@ what was actually watched):
        five batches in 21 s, saved after quiet at 08:34. The 10 Moved questions answered Yes
        08:34-08:35: memory shows each re-pointed to its `extra/` path with its original item id
        and still in `references/pixar refs`; 360 tracked. First re-point run inside Premiere.
-4. [ ] **New project, any folder:** a project saved in `D:\` or `C:\Temp\` with two watch folders
-       elsewhere on disk mirrors correctly, proving nothing depends on `ads/`.
+4. [x] **New project, any folder:** a project saved in `D:\` or `C:\Temp\` with two watch folders
+       elsewhere on disk mirrors correctly, proving nothing depends on `ads/`. 2026-11-28 08:39:
+       `C:\Temp\binsync-accept\project\accept.prproj` watching `C:\Temp\binsync-accept\footage` and
+       `Documents\binsync-accept-music`: Preview 3 files, 3 imports, 3 bins; Start put 1 into
+       `footage/day1`, 1 into `footage`, 1 into `binsync-accept-music` within a second.
 5. [ ] **Friend's PC:** the zip from `make-package.ps1` → install → one watch folder mirrors one
        dropped file. The user reports the result.
-6. [ ] **Safety still holds:** delete a mirrored file on disk → nothing happens until 5 scans and
+6. [x] **Safety still holds:** delete a mirrored file on disk → nothing happens until 5 scans and
        60 s, then a question appears. Answer No → the item stays and is not asked about again.
-7. [ ] **Offline drive:** unplug or rename a watch folder's drive or folder → no removals are
-       proposed, and the row shows offline.
+       2026-11-28, `accept.prproj`: `watch.mp4` deleted 08:40:09, question 08:45:10; answered
+       Remove (a double-click, logged twice) and the item went - the Yes path. `cry.mp4`, the
+       folder's last file, deleted 08:49:40: no question for 30 min, the log saying the folder
+       looks empty so no removals (the offline guard). With `keeper.mp4` added 09:19:45 the
+       question came at once; Keep it 09:20:29 → stored as deny, still tracked, not asked again
+       by 09:23. Also asked to delete the `footage/day1` bin although it still holds the kept item.
+7. [x] **Offline drive:** unplug or rename a watch folder's drive or folder → no removals are
+       proposed, and the row shows offline. 2026-11-28, `accept.prproj`: `binsync-accept-music`
+       renamed away 09:23:48 → log "offline ... skipped; the others carry on", the row read
+       "offline: the folder cannot be read", Needs you 0 after 15 min, and its memory never began
+       counting `watch-b.mp4` as missing. (The same guard also held in item 6 for a folder whose
+       last file was deleted.)
 8. [x] `README.md` and `SESSION.md` are rewritten for v2 (how to add folders, what each setting
        does, the sidecar, the memory files, install on another PC), pointing to this plan as the plan of record.
 
