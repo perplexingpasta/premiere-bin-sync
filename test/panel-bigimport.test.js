@@ -36,22 +36,22 @@ async function addShoot(app) {
     await waitFor("Choose a folder… to switch on", function () { return app.byId.btnChooseFolder.disabled === false; });
     app.picker.next = path.join(app.root, "Shoot");
     app.byId.btnChooseFolder.onclick();
-    await waitFor("the question", function () { return /Import 201 files from Shoot\?/.test(textOf(app.byId.approvals)); });
+    await waitFor("the question", function () { return /Import 201 files from Shoot\?/.test(textOf(app.byId.needsYou)); });
 }
 
 test("a new folder of 201 files says \"Import 201 files from <folder>?\" and imports nothing until Import is pressed", async function () {
     var app = bootWithShoot(201);
     try {
         await addShoot(app);
-        var card = textOf(app.byId.approvals);
+        var card = textOf(app.byId.needsYou);
         assert.ok(card.indexOf("They'll go into a new bin \"Shoot\", with its 3 subfolders kept as bins inside it.") >= 0, card);
         assert.ok(card.indexOf("Shoot ▸ Audio ▸ clip1002.mov") >= 0, "an example placement: " + card);
         assert.ok(card.indexOf("Shoot ▸ CamA ▸ clip1000.mov") >= 0, card);
         assert.ok(card.indexOf("Shoot ▸ CamB ▸ clip1001.mov") >= 0, card);
-        var importBtn = findButton(app.byId.approvals, "Import");
+        var importBtn = findButton(app.byId.needsYou, "Import");
         assert.ok(importBtn, "Import is offered");
         assert.equal(importBtn.className.split(" ").indexOf("primary") >= 0, true, "Import is the primary button");
-        assert.ok(findButton(app.byId.approvals, "Change settings first"), "Change settings first is offered");
+        assert.ok(findButton(app.byId.needsYou, "Change settings first"), "Change settings first is offered");
 
         await quietly(3500);                 /* past one full check (3 s here) */
         assert.equal(app.context.allClips().length, 0, "nothing imported before the answer");
@@ -83,12 +83,12 @@ test("\"Change settings first\" opens that folder's settings and still imports n
     try {
         await addShoot(app);
         assert.equal(fieldNamed(app.byId.folders, "subfolders"), null, "the settings are closed");
-        findButton(app.byId.approvals, "Change settings first").onclick();
+        findButton(app.byId.needsYou, "Change settings first").onclick();
         assert.ok(fieldNamed(app.byId.folders, "subfolders"), "the folder's settings are open");
 
         await new Promise(function (resolve) { setTimeout(resolve, 3500); });
         assert.equal(app.context.allClips().length, 0, "nothing imported");
-        assert.ok(/Import 201 files from Shoot\?/.test(textOf(app.byId.approvals)), "still asked");
+        assert.ok(/Import 201 files from Shoot\?/.test(textOf(app.byId.needsYou)), "still asked");
     } finally {
         app.stop();
     }
@@ -105,7 +105,7 @@ test("a big folder added while the mirror is running asks right away, not at the
         await waitFor("the first folder's file", function () { return app.context.allClips().length === 1; });
         app.picker.next = path.join(app.root, "Shoot");
         app.byId.btnChooseFolder.onclick();
-        await waitFor("the question", function () { return /Import 201 files from Shoot\?/.test(textOf(app.byId.approvals)); }, 5000);
+        await waitFor("the question", function () { return /Import 201 files from Shoot\?/.test(textOf(app.byId.needsYou)); }, 5000);
     } finally {
         app.stop();
     }

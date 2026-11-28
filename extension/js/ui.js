@@ -35,120 +35,10 @@
         if (kind !== undefined) { node.className = kind; }
     }
 
-    var REQUIRES = {
-        remove: {
-            what: function (action) { return "File gone from disk: " + action.rel; },
-            why: function (action) {
-                return "The mirror put this file in the project" +
-                    (action.update && action.update.binPath ? " (bin " + action.update.binPath + ")" : "") +
-                    ". The file has been missing long enough that this is a real deletion, not a drive that " +
-                    "has not woken up. Nothing is removed unless you say so.";
-            },
-            yes: { label: "Remove from project", decision: "approve" },
-            no: { label: "Keep it", decision: "deny" },
-            force: { label: "Remove anyway (also takes it out of sequences)", decision: "force" }
-        },
-        changePath: {
-            what: function (action) {
-                return (action.matchedBy === "name" ? "Moved: " : "Renamed: ") + action.fromRel + "  ->  " + action.rel;
-            },
-            why: function (action) {
-                if (action.matchedBy === "name") {
-                    return "The project's item for " + action.fromRel + " is offline: that file is gone from disk, and " +
-                        "this is the only new file with its name, so it was most likely moved. Re-pointing brings the " +
-                        "item back online and keeps every clip on every timeline linked. Saying no imports this file " +
-                        "as a second item instead and leaves the old one offline.";
-                }
-                return "Same size and the same timestamp, so this is almost certainly a rename. Re-pointing the " +
-                    "existing project item keeps every clip on every timeline linked. Saying no imports the new " +
-                    "file as a second item instead and leaves the old one offline.";
-            },
-            yes: { label: "Point the item at the new file", decision: "approve" },
-            no: { label: "Import it as a new item instead", decision: "deny" }
-        },
-        removeBin: {
-            what: function (action) { return "Bin no longer on disk: " + action.binPath; },
-            why: function () {
-                return "The mirror created this bin and its folder is gone from disk. Deleting a bin is the one " +
-                    "thing this build has never done to a real project, so it waits for you.";
-            },
-            yes: { label: "Delete the bin", decision: "approve" },
-            no: { label: "Keep the bin", decision: "deny" }
-        },
-        extendSequence: {
-            what: function (action) {
-                return "Image sequence grew from " + action.fromFrames + " to " + action.frames + " frames: " + action.name;
-            },
-            why: function (action) {
-                return "The clip in the project still has " + action.fromFrames + " frames. Re-reading it keeps the same " +
-                    "project item; clips already on a timeline keep their own length. Saying no leaves it as it is " +
-                    "until more frames arrive.";
-            },
-            yes: { label: "Re-read the longer range", decision: "approve" },
-            no: { label: "Leave it as it is", decision: "deny" }
-        },
-        refile: {
-            what: function (action) {
-                return "Re-file " + action.count + " item" + (action.count === 1 ? "" : "s") + " to match the new settings?";
-            },
-            why: function (action) {
-                var shown = (action.examples || []).join(", ");
-                var more = action.count - (action.examples || []).length;
-                return "You changed where this watch folder puts its files. These are still where the old settings put " +
-                    "them: " + shown + (more > 0 ? " and " + more + " more" : "") + ". Yes moves them (clips on timelines " +
-                    "are not affected). No leaves them where they are. New files follow the new settings either way.";
-            },
-            yes: { label: "Re-file them", decision: "approve" },
-            no: { label: "Leave them where they are", decision: "deny" }
-        },
-        /* screens.md section 4. The second line for other settings: user, 2026-11-28. */
-        bigImport: {
-            what: function (action, folder) {
-                return "Import " + thousands(action.count) + " files from " + (folder.name || "this folder") + "?";
-            },
-            why: function (action, folder) { return whereTheyGo(folder.settings || {}, action.subfolderBins || 0); },
-            examples: function (action) {
-                return (action.examples || []).map(function (e) {
-                    return (e.binPath ? e.binPath.split("/").join(" ▸ ") + " ▸ " : "") + e.name;
-                });
-            },
-            yes: { label: "Import", decision: "approve", primary: true },
-            no: { label: "Change settings first", openSettings: true }
-        }
-    };
-
-    /* 1840 -> "1,840" */
-    function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
-
-    /* Where a big import will land, in the words of screens.md section 4. */
-    function whereTheyGo(settings, subfolderBins) {
-        var target = settings.target || { kind: "root" };
-        var mode = settings.subfolders || "nest";
-        var place = target.kind === "wrapper" ? "into a new bin \"" + target.binName + "\""
-                  : target.kind === "bin" ? "into the bin \"" + target.binPath + "\""
-                  : "at the top of the project";
-        if (mode === "flatten") { return "They'll all go " + place + "."; }
-        if (mode === "ignore") { return "They'll go " + place + ". Its subfolders are skipped."; }
-        var kept = subfolderBins === 1 ? "its 1 subfolder kept as a bin" : "its " + subfolderBins + " subfolders kept as bins";
-        if (!subfolderBins) { return "They'll go " + place + "."; }
-        return "They'll go " + place + ", with " + kept + (target.kind === "root" ? "" : " inside it") + ".";
-    }
-
     function createUi(handlers) {
         var els = {
-            approvals: document.getElementById("approvals"),
-            needsCount: document.getElementById("needsCount"),
-            preview: document.getElementById("preview"),
-            autoSummary: document.getElementById("autoSummary"),
-            flaggedCard: document.getElementById("flaggedCard"),
-            flagged: document.getElementById("flagged"),
-            flaggedCount: document.getElementById("flaggedCount"),
-            mismatchCard: document.getElementById("mismatchCard"),
-            mismatch: document.getElementById("mismatch"),
-            mismatchCount: document.getElementById("mismatchCount"),
-            conflictsCard: document.getElementById("conflictsCard"),
-            conflicts: document.getElementById("conflicts"),
-            conflictsCount: document.getElementById("conflictsCount"),
+            needsYou: document.getElementById("needsYou"),
+            needsYouList: document.getElementById("needsYouList"),
             more: document.getElementById("btnMore"),
             menu: document.getElementById("moreMenu"),
             scan: document.getElementById("btnScan"),
@@ -213,7 +103,7 @@
 
         /* ---------- watch folders ---------- */
 
-        var STATUS_MARK = { watching: "●", paused: "⏸", offline: "○", error: "✖" };
+        var STATUS_MARK = { watching: "●", paused: "⏸", offline: "○", error: "✖", binDeleted: "!" };
 
         function targetSummary(f) {
             var t = f.target || {};
@@ -376,63 +266,25 @@
                 var bits = [entry.path, targetSummary(f), f.subfolders || "nest"];
                 if (f.label !== null && f.label !== undefined) { bits.push("label " + f.label); }
                 row.appendChild(el("div", "why mono wrap", bits.join(" · ")));
-                if (entry.status !== "watching") {
-                    row.appendChild(el("div", "why wrap", entry.status + (entry.statusText ? ": " + entry.statusText : "")));
-                }
-                /* D13: a mirror bin was deleted in the project. Asked on the row itself, and the
-                   buttons do not open the editor underneath them. */
+                /* D13: a mirror bin was deleted in the project. It is asked under Needs you; the row
+                   only says why the folder stopped, and it is not Paused (Q2). */
                 if (entry.binDeleted) {
-                    var acts = el("div", "acts");
-                    acts.appendChild(button("Recreate", "small", function (e) {
-                        if (e && e.stopPropagation) { e.stopPropagation(); }
-                        handlers.onRecreate(entry.id);
-                    }));
-                    acts.appendChild(button("Stop watching", "small", function (e) {
-                        if (e && e.stopPropagation) { e.stopPropagation(); }
-                        openFolderId = null;
-                        handlers.onStopAfterDelete(entry.id);
-                    }));
-                    row.appendChild(acts);
+                    row.appendChild(el("div", "why wrap", "Its bin was deleted"));
+                } else if (entry.status !== "watching") {
+                    row.appendChild(el("div", "why wrap", entry.status + (entry.statusText ? ": " + entry.statusText : "")));
                 }
                 els.folders.appendChild(row);
                 if (openFolderId === entry.id) { els.folders.appendChild(editorFor(entry)); }
             });
         }
 
-        /* "Stopped watching X": keep the items, or remove them (D11). */
         function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
-
-        function renderUnwatch(list) {
-            list.forEach(function (q) {
-                var row = el("div", "item");
-                row.appendChild(el("div", "what wrap", "Stopped watching " + q.label));
-                if (q.refused.length) {
-                    row.appendChild(el("div", "why wrap",
-                        "Kept because they are used in a sequence: " + q.refused.join(", ") +
-                        ". Removing one anyway leaves its clip offline on that timeline."));
-                }
-                row.appendChild(el("div", "why wrap",
-                    "Its " + plural(q.items, "item") + " and the " + plural(q.bins, "bin") + " the mirror made are still " +
-                    "in the project. Keep them (the mirror just forgets this folder), or remove them: an item used in " +
-                    "a sequence is kept and asked about again, and a bin holding anything else stays."));
-                var acts = el("div", "acts");
-                acts.appendChild(button("Keep everything", "small", function () { handlers.onUnwatch(q.id, "keep"); }));
-                if (q.items - q.refused.length > 0 || (!q.refused.length && q.bins > 0)) {
-                    acts.appendChild(button("Remove " + plural(q.items - q.refused.length, "item") + " and " +
-                        plural(q.bins, "bin"), "small", function () { handlers.onUnwatch(q.id, "remove"); }));
-                }
-                q.refused.forEach(function (rel) {
-                    acts.appendChild(button("Remove anyway: " + rel + " (also takes it out of sequences)", "small", function () { handlers.onUnwatch(q.id, "force", rel); }));
-                });
-                row.appendChild(acts);
-                els.approvals.appendChild(row);
-            });
-        }
 
         /*
          * The one sentence at the top. Exactly one state wins, and the order of these checks is the
-         * spec (plan phase 1): not set up, unsaved, paused, working, needs you, error, offline, up to
-         * date. Wording from docs/design/screens.md.
+         * spec (plan phase 1): not set up, unsaved, paused, working, error, needs you, offline, up to
+         * date. An error comes before Needs you, so its reason stays on top (user, 2026-11-28); it is
+         * also a card in the list. Wording from docs/design/screens.md.
          */
         function statusFor(view) {
             var binding = view.binding || {};
@@ -453,25 +305,30 @@
                          detail: "Nothing new is added while paused. It stays paused for this project until you press " +
                                  "Resume, even after closing Premiere." };
             }
-            /* Until Start and Stop go (plan phase 2, where Paused takes over). */
-            /* Not running yet: about to start, or nothing here it may mirror (until phase 3 asks about it). */
-            if (!view.running) {
-                if (binding.ok === false && binding.reason) { return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason) }; }
-                return { dot: "", line: "Starting…", detail: "" };
-            }
             var status = view.status || {};
             var mirrored = (folders.list || []).filter(function (f) { return f.status === "watching" || f.status === "offline"; });
             var files = 0;
             mirrored.forEach(function (f) { files += f.files || 0; });
             var counts = plural(files, "file") + " from " + plural(mirrored.length, "folder");
-            if (status.adding > 0) {
+            if (view.running && status.adding > 0) {
                 return { dot: "blue", line: "Adding " + plural(status.adding, "file") + "…", detail: counts };
             }
-            if (status.error) {
+            if (view.running && status.error) {
                 return { dot: "red", line: "Something went wrong while checking",
                          detail: sentence(status.error) + " Bin Sync tries again on the next check." };
             }
-            /* Running, but nothing here may be mirrored (until phase 3 asks about it under Needs you). */
+            /* screens.md section 5: the number counts cards, not files. */
+            var needs = (view.needsYou || []).length;
+            if (needs) {
+                return { dot: "amber", line: needs === 1 ? "1 thing needs you" : needs + " things need you",
+                         detail: "Everything else is up to date · " + plural(files, "file") };
+            }
+            /* Not running yet: about to start, or nothing here it may mirror. */
+            if (!view.running) {
+                if (binding.ok === false && binding.reason) { return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason) }; }
+                return { dot: "", line: "Starting…", detail: "" };
+            }
+            /* Running, but nothing here may be mirrored. */
             if (status.bound === false) {
                 return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason || "") };
             }
@@ -561,172 +418,77 @@
             return (sameDay ? "today" : d.getDate() + " " + MONTHS[d.getMonth()]) + " " + hm;
         }
 
-        function renderApprovals(view) {
-            var held = view.plan && view.plan.held ? view.plan.held : [];
-            var unwatch = view.unwatch || [];
-            var refused = held.map(function (action) { return !!(view.failureFor && view.failureFor(action)); });
-            if (!changed("approvals", JSON.stringify([held, unwatch, refused]))) { return; }
-            clear(els.approvals);
-            els.needsCount.textContent = String(held.length + unwatch.length);
+        /*
+         * The one Needs you list (plan phase 3, screens.md section 5). The cards and their words come
+         * from engine/needsyou.js; this only draws them. A card's answer goes back to panel-host.js
+         * with the card, which knows what it acts on.
+         */
+        var REVIEW_SHOWN = 3;               /* lines in an open Review each… list, then "and N more" */
+        var openReviews = {};               /* card key -> its Review each… list is open */
 
-            if (!held.length && !unwatch.length) {
-                els.approvals.appendChild(el("div", "dim", "nothing waiting"));
-                return;
+        function buttonsOf(node, out) {
+            var list = out || [];
+            if (node.tagName === "button") { list.push(node); }
+            (node.children || []).forEach(function (child) { buttonsOf(child, list); });
+            return list;
+        }
+
+        function cardFor(entry) {
+            var box = el("div", entry.kind === "error" || entry.kind === "gaveUp" ? "need bad" : "need");
+            box.entryKey = entry.key;
+            box.appendChild(el("div", "what wrap", entry.title));
+            if (entry.detail) { box.appendChild(el("div", "why wrap", entry.detail)); }
+            if (entry.note) { box.appendChild(el("div", "why wrap", entry.note)); }
+            if (entry.examples && entry.examples.length) {
+                var examples = el("div", "examples mono");
+                entry.examples.forEach(function (text) { examples.appendChild(el("div", "", text)); });
+                box.appendChild(examples);
             }
-            renderUnwatch(unwatch);
-
-            held.forEach(function (action) {
-                var spec = REQUIRES[action.type];
-                var row = el("div", "item");
-
-                if (!spec) {
-                    row.appendChild(el("div", "what wrap", action.type + " " + (action.rel || action.binPath || "")));
-                    row.appendChild(el("div", "why", "the mirror will not run this unattended"));
-                    els.approvals.appendChild(row);
+            var acts = el("div", "acts");
+            /* One answer per card: a double-click, or a late click on another button before the list
+               redraws, must not answer it a second time. */
+            var answered = false;
+            entry.answers.forEach(function (answer) {
+                if (answer.decision === "review") {
+                    var open = !!openReviews[entry.key];
+                    var toggle = button(open ? "Hide list" : answer.label, "small quiet", function () {
+                        if (openReviews[entry.key]) { delete openReviews[entry.key]; } else { openReviews[entry.key] = true; }
+                        renderNeedsYou(lastView);
+                    });
+                    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+                    acts.appendChild(toggle);
                     return;
                 }
-
-                var folder = ((view.folders || {}).list || []).filter(function (f) { return f.id === action.folderId; })[0] || {};
-                row.appendChild(el("div", "what wrap", spec.what(action, folder)));
-                row.appendChild(el("div", "why", spec.why(action, folder)));
-                if (spec.examples) {
-                    var box = el("div", "examples mono");
-                    spec.examples(action).forEach(function (text) { box.appendChild(el("div", "", text)); });
-                    row.appendChild(box);
-                }
-
-                if (view.failureFor && view.failureFor(action)) {
-                    row.appendChild(el("div", "why",
-                        "Premiere refused this removal: the item is used in a sequence. Removing it anyway leaves " +
-                        "that clip offline on that timeline."));
-                }
-
-                var acts = el("div", "acts");
-                /* One answer per question: a double-click, or a late click on the other button
-                   before the list redraws, must not answer it a second time. */
-                var answered = false;
-                function answerWith(decision) {
-                    return function () {
-                        if (answered) { return; }
-                        answered = true;
-                        for (var i = 0; i < acts.children.length; i++) { acts.children[i].disabled = true; }
-                        handlers.onApproval(action, decision);
-                    };
-                }
-                acts.appendChild(button(spec.yes.label, spec.yes.primary ? "small primary" : "small", answerWith(spec.yes.decision)));
-                acts.appendChild(button(spec.no.label, "small", spec.no.openSettings
-                    ? function () { openFolder(action.folderId); }
-                    : answerWith(spec.no.decision)));
-                if (spec.force && view.failureFor && view.failureFor(action)) {
-                    acts.appendChild(button(spec.force.label, "small", answerWith(spec.force.decision)));
-                }
-                row.appendChild(acts);
-                els.approvals.appendChild(row);
-            });
-        }
-
-        function renderPreview(view) {
-            var plan = view.plan;
-            var auto = plan && plan.auto ? plan.auto : [];
-            var stats = plan && plan.stats ? plan.stats : {};
-
-            var summary = auto.length + " queued";
-            if (stats.imports) { summary += " · " + stats.imports + " import" + (stats.imports === 1 ? "" : "s"); }
-            if (stats.binsToCreate) { summary += " · " + stats.binsToCreate + " bin" + (stats.binsToCreate === 1 ? "" : "s"); }
-            if (stats.adopts) { summary += " · " + stats.adopts + " already there, left alone"; }
-            if (!changed("preview", JSON.stringify([summary, view.planWarnings, auto.length, auto.slice(0, 10).map(function (a) {
-                return [a.type, a.rel || a.binPath || ""];
-            })]))) { return; }
-            els.autoSummary.textContent = summary;
-
-            clear(els.preview);
-            if (view.planWarnings && view.planWarnings.length) {
-                view.planWarnings.forEach(function (warning) {
-                    els.preview.appendChild(el("div", "item", "hold on: " + warning));
+                var node = button(answer.label, "small" + (answer.primary ? " primary" : "") + (answer.quiet ? " quiet" : ""), function () {
+                    if (answered) { return; }
+                    /* "Change settings first" (screens.md section 4) opens that folder's settings. */
+                    if (answer.decision === "settings") { openFolder(entry.folderId); return; }
+                    answered = true;
+                    buttonsOf(box).forEach(function (b) { b.disabled = true; });
+                    handlers.onAnswer(entry, answer);
                 });
-            }
-            if (!auto.length) {
-                els.preview.appendChild(el("div", "dim", "nothing to do — the project matches the folder"));
-                return;
-            }
-            auto.slice(0, 10).forEach(function (action) {
-                var label = action.type + "  " + (action.rel || action.binPath || "");
-                els.preview.appendChild(el("div", "mono wrap", label));
+                /* Its action arrives in plan phase 4 (user, 2026-11-28: shown, switched off). */
+                if (answer.off) { node.disabled = true; }
+                acts.appendChild(node);
             });
-            if (auto.length > 10) {
-                els.preview.appendChild(el("div", "dim", "… and " + (auto.length - 10) + " more"));
-            }
-        }
-
-        /*
-         * Files whose contents contradict their name. Premiere picks an importer from the extension,
-         * so these can never import, and the fix is a rename - which only a human can decide to do.
-         * Naming the file is the whole point: "imported but no project item points at that path" on
-         * its own cost a debugging session.
-         */
-        function renderMismatched(view) {
-            var list = (view.plan && view.plan.mismatched) || [];
-            if (!changed("mismatched", JSON.stringify(list))) { return; }
-            els.mismatchCard.hidden = list.length === 0;
-            els.mismatchCount.textContent = String(list.length);
-            clear(els.mismatch);
-
-            list.forEach(function (entry) {
-                var row = el("div", "item");
-                row.appendChild(el("div", "what wrap", "Not imported: " + entry.rel));
-
-                var suggested = entry.suggestExtension
-                    ? entry.rel.replace(/\.[^./\\]+$/, entry.suggestExtension)
-                    : null;
-                var why = "The file contains " + entry.detected + " data, but its name says " +
-                    (entry.expects || "something else") + ". Premiere chooses its importer from the name, " +
-                    "so it cannot read this one.";
-                if (entry.unreadable) {
-                    why = "This file looks broken or unfinished: it does not start like any " +
-                        (entry.expects || "media") + " file. Premiere would stop and wait on an error box, " +
-                        "so it was not sent. Replace it with a good copy and it comes in on the next scan.";
+            box.appendChild(acts);
+            if (openReviews[entry.key] && entry.items.length) {
+                var review = el("div", "review");
+                entry.items.slice(0, REVIEW_SHOWN).forEach(function (item) { review.appendChild(cardFor(item)); });
+                if (entry.items.length > REVIEW_SHOWN) {
+                    review.appendChild(el("div", "dim", "and " + (entry.items.length - REVIEW_SHOWN) + " more"));
                 }
-                if (suggested) { why += " Rename it to " + suggested + " and it comes in on the next scan."; }
-                row.appendChild(el("div", "why wrap", why));
-                els.mismatch.appendChild(row);
-            });
+                box.appendChild(review);
+            }
+            return box;
         }
 
-        function renderFlagged(view) {
-            var flagged = view.plan && view.plan.flagged ? view.plan.flagged : [];
-            if (!changed("flagged", JSON.stringify(flagged))) { return; }
-            els.flaggedCard.hidden = flagged.length === 0;
-            els.flaggedCount.textContent = String(flagged.length);
-            clear(els.flagged);
-            flagged.forEach(function (entry) {
-                var row = el("div", "item");
-                row.appendChild(el("div", "what wrap", entry.rel + " — " + entry.reason));
-                row.appendChild(el("div", "why", "after " + entry.attempts + " tries: " + (entry.lastError || "no detail")));
-                var acts = el("div", "acts");
-                acts.appendChild(button("Try again", "small", function () { handlers.onRetry(entry); }));
-                row.appendChild(acts);
-                els.flagged.appendChild(row);
-            });
-        }
-
-        var CONFLICT_TEXT = {
-            "removed-in-project": "The file is on disk, but no project item points at it any more - you deleted it in " +
-                                  "Premiere. The mirror will not import a second copy behind your back.",
-            "moved-in-project": "An item the mirror placed has been moved to a different bin. It stays where you put it."
-        };
-
-        function renderConflicts(view) {
-            var conflicts = view.plan && view.plan.conflicts ? view.plan.conflicts : [];
-            if (!changed("conflicts", JSON.stringify(conflicts))) { return; }
-            els.conflictsCard.hidden = conflicts.length === 0;
-            els.conflictsCount.textContent = String(conflicts.length);
-            clear(els.conflicts);
-            conflicts.forEach(function (entry) {
-                var row = el("div", "item");
-                row.appendChild(el("div", "what wrap", (entry.rel || "") + " — " + entry.kind));
-                row.appendChild(el("div", "why wrap", CONFLICT_TEXT[entry.kind] || entry.detail || ""));
-                els.conflicts.appendChild(row);
-            });
+        function renderNeedsYou(view) {
+            var entries = view.needsYou || [];
+            if (!els.needsYou || !changed("needsYou", JSON.stringify([entries, openReviews]))) { return; }
+            els.needsYou.hidden = !entries.length;
+            clear(els.needsYouList);
+            entries.forEach(function (entry) { els.needsYouList.appendChild(cardFor(entry)); });
         }
 
         function renderButtons(view) {
@@ -756,11 +518,7 @@
             renderStatus(safe);
             renderAgo(safe);
             renderFolders(safe);
-            renderApprovals(safe);
-            renderPreview(safe);
-            renderMismatched(safe);
-            renderFlagged(safe);
-            renderConflicts(safe);
+            renderNeedsYou(safe);
             renderButtons(safe);
         }
 

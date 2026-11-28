@@ -92,6 +92,7 @@
             planner: nodeRequire(path.join(engineDir, "planner.js")),
             loop: nodeRequire(path.join(engineDir, "loop.js")),
             memory: nodeRequire(path.join(engineDir, "memory.js")),
+            needsyou: nodeRequire(path.join(engineDir, "needsyou.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
@@ -178,20 +179,25 @@
     function renderNow() {
         if (!ui) { return; }
         var status = (loop && loop.getStatus()) || {};
+        var running = !!(loop && loop.isRunning());
+        var folders = foldersForUi(status);
         ui.render({
             ready: ready && escapeVerified,
-            running: !!(loop && loop.isRunning()),
+            running: running,
             pausedAt: pausingAt || (memory ? memory.pausedAt || 0 : 0),
             lastChangeAt: lastChangeAt,
             status: status,
             binding: binding,
-            folders: foldersForUi(status),
-            unwatch: unwatchQuestions(),
-            plan: currentPlanView(),
-            planWarnings: currentPlanView() ? currentPlanView().warnings : [],
-            /* Only offered when Premiere has already refused this removal because the item is used in
-               a sequence - so "Remove anyway" is an informed choice, not a guess. */
-            failureFor: function (action) { return action && action.inUseRefused ? action.inUseRefused : null; }
+            folders: folders,
+            /* The one Needs you list (plan phase 3). "Remove anyway" is only offered once Premiere has
+               refused a removal because the item is used in a sequence: an informed choice, not a guess. */
+            needsYou: modules.needsyou.build({
+                plan: currentPlanView() || {},
+                unwatch: unwatchQuestions(),
+                folders: folders.list,
+                memory: memory,
+                lastError: running && status.error ? status.error : null
+            })
         });
     }
 
@@ -263,15 +269,9 @@
     /* One row per folder in the sidecar, in its order. */
     function folderRows(all) {
         return (all || []).map(function (r) {
-            var status = !r.enabled ? "paused" : (r.paused ? "error" : "watching");
             var binDeleted = !r.enabled && r.folder.pausedReason === "bin-deleted";
-            var statusText = status === "watching" ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
-            if (binDeleted) {
-                var block = memory && memory.folders ? memory.folders[r.id] : null;
-                var bins = block && block.deletedBins ? Object.keys(block.deletedBins).sort() : [];
-                statusText = (bins.length ? "the bin " + bins.join(", ") : "a bin it fills") + " was deleted in the project. " +
-                    "Recreate brings its files back in; Stop watching keeps the project as it is.";
-            }
+            var status = binDeleted ? "binDeleted" : !r.enabled ? "paused" : (r.paused ? "error" : "watching");
+            var statusText = status === "watching" || binDeleted ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
             return {
                 id: r.id,
                 name: path.basename(r.root) || modules.paths.toSlashes(r.root),
@@ -628,28 +628,60 @@
         return action.rel;
     }
 
-    function answer(action, decision) {
-        var ctx = contextFor(action.folderId);
-        if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
+    /* One answer for every question of a card (a group asks several at once), then one check. */
+    function answer(actions, decision) {
         var whats = { approve: "Approved", deny: "Not doing it", force: "Removing anyway" };
-        var label = action.type === "refile" ? "re-file " + action.count + " item" + (action.count === 1 ? "" : "s")
-                                             : action.rel || action.binPath || action.type;
-        modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
-        saveMemory("your answer about " + label);
-        log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
+        var answered = 0;
+        actions.forEach(function (action) {
+            var ctx = contextFor(action.folderId);
+            if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
+            var label = action.type === "refile" ? "re-file " + action.count + " item" + (action.count === 1 ? "" : "s")
+                                                 : action.rel || action.binPath || action.type;
+            modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
+            log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
+            answered++;
+        });
+        if (!answered) { return; }
+        saveMemory("your answer");
         previewPlan = null;
         var active = createTheLoop();
         active.tick().then(renderNow, renderNow);
     }
 
-    function retry(entry) {
-        var ctx = entry ? contextFor(entry.folderId) : null;
-        if (!ctx) { return; }
-        ctx.block.retryRequested[entry.rel] = true;
-        saveMemory("your retry of " + entry.rel);
-        log("Will try " + entry.rel + " once more.", "");
+    function retry(entries) {
+        var asked = 0;
+        entries.forEach(function (entry) {
+            var ctx = entry ? contextFor(entry.folderId) : null;
+            if (!ctx) { return; }
+            ctx.block.retryRequested[entry.rel] = true;
+            log("Will try " + entry.rel + " once more.", "");
+            asked++;
+        });
+        if (!asked) { return; }
+        saveMemory("your retry");
         var active = createTheLoop();
         active.tick().then(renderNow, renderNow);
+    }
+
+    /* A card's answer (engine/needsyou.js names them), sent down the path that already does it. */
+    function answerCard(entry, choice) {
+        switch (choice.decision) {
+        case "approve": case "deny": case "force": return answer(entry.actions, choice.decision);
+        case "retry": return retry(entry.actions);
+        case "scan": return scanNow();
+        case "keep": return answerUnwatch(entry.folderId, "keep");
+        case "remove": return answerUnwatch(entry.folderId, "remove");
+        case "removeAnyway": return answerUnwatch(entry.folderId, "force", choice.rel);
+        case "recreate": return recreateFolder(entry.folderId);
+        case "stopWatching": return stopAfterDelete(entry.folderId);
+        default: return null;
+        }
+    }
+
+    function scanNow() {
+        log("Scanning now ...", "");
+        consentNow().then(function () { return createTheLoop().tick(); })
+            .then(renderNow, function (error) { log("Scan failed: " + error.message, "bad"); renderNow(); });
     }
 
     /* ---------- read-only preview ---------- */
@@ -1009,22 +1041,14 @@
         ui = window.__binsyncUi.createUi({
             onPause: pause,
             onResume: resume,
-            onScanNow: function () {
-                log("Scanning now ...", "");
-                consentNow().then(function () { return createTheLoop().tick(); })
-                    .then(renderNow, function (error) { log("Scan failed: " + error.message, "bad"); renderNow(); });
-            },
+            onScanNow: scanNow,
             onPreview: previewOnly,
             onOpenLog: function () { openExternal(bridge.logFile()); },
-            onApproval: answer,
-            onRetry: retry,
+            onAnswer: answerCard,
             onAddFolder: pickFolder,
             onWatchProjectFolder: watchProjectFolder,
             onEditFolder: editFolder,
-            onRemoveFolder: removeFolder,
-            onRecreate: recreateFolder,
-            onStopAfterDelete: stopAfterDelete,
-            onUnwatch: answerUnwatch
+            onRemoveFolder: removeFolder
         });
         armDrop();
         renderNow();

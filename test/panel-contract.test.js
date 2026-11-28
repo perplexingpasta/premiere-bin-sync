@@ -24,6 +24,10 @@ var EXTENSION = panel.EXTENSION, FILES = panel.FILES;
 var boot = panel.boot, bootWithSfx = panel.bootWithSfx, waitFor = panel.waitFor, whenReady = panel.whenReady;
 var readState = panel.readState, readMemory = panel.readMemory;
 var statusOf = panel.statusOf, waitForStatus = panel.waitForStatus;
+var textOf = panel.textOf, isShown = panel.isShown;
+
+/* What the one Needs you list says right now (redesign phase 3). */
+function needsYou(app) { return isShown(app.byId.needsYou) ? textOf(app.byId.needsYou) : ""; }
 
 test("index.html and the panel scripts agree about what exists", function () {
     var html = fs.readFileSync(path.join(EXTENSION, "index.html"), "utf8");
@@ -85,8 +89,7 @@ test("opening another project mirrors the folder into it too, and each keeps its
             return app.context.allClips().length === 2;
         });
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "placed in the right bin again");
-        assert.equal(app.byId.conflictsCard.hidden, true,
-            "no 'on disk but not in the project' noise: " + app.byId.conflicts.text());
+        assert.equal(needsYou(app), "", "no 'on disk but not in the project' noise: " + needsYou(app));
         assert.ok(fs.existsSync(watchconfig.sidecarPath(second)), "the second project got its own sidecar");
 
         await waitFor("the second project's memory to be written", function () {
@@ -109,15 +112,15 @@ test("a file that looks broken is listed as not imported, and the good files sti
         await whenReady(app);
         await waitFor("a real cycle to report it", function () {
             app.byId.btnScan.onclick();
-            return app.byId.mismatchCard.hidden === false && app.context.itemAt("b-rolls", "clip.mp4") !== null;
+            return /broken\.mp4/.test(needsYou(app)) && app.context.itemAt("b-rolls", "clip.mp4") !== null;
         });
 
-        var shown = app.byId.mismatch.text();
-        assert.ok(shown.indexOf("b-rolls/broken.mp4") >= 0, "the file is named: " + shown);
-        assert.ok(/looks broken or unfinished/i.test(shown), "in plain words: " + shown);
-        assert.ok(!/contains null data/i.test(shown), "no nonsense from the rename wording: " + shown);
+        /* screens.md section 5: a mismatched file whose real type is unknown. */
+        var shown = needsYou(app);
+        assert.ok(shown.indexOf("broken.mp4 isn't a file Premiere can open") >= 0, "the file is named: " + shown);
+        assert.ok(shown.indexOf("Its contents don't match its name, and Bin Sync can't tell what it really is.") >= 0, shown);
         assert.equal(app.context.itemAt("b-rolls", "broken.mp4"), null, "never handed to Premiere");
-        assert.equal(app.byId.flaggedCard.hidden, true, "not a failure to retry");
+        assert.ok(shown.indexOf("Couldn't import") < 0, "not a failure to retry");
     } finally {
         app.stop();
     }
@@ -134,17 +137,17 @@ test("a file whose name lies is reported with the fix, not retried", async funct
         /* The automatic Preview (D15) already shows the card; a real cycle has to run as well. */
         await waitFor("the mismatch to be reported by a real cycle", function () {
             app.byId.btnScan.onclick();
-            return app.byId.mismatchCard.hidden === false && app.context.itemAt("b-rolls", "clip.mp4") !== null;
+            return /wallet\.png/.test(needsYou(app)) && app.context.itemAt("b-rolls", "clip.mp4") !== null;
         });
 
-        var shown = app.byId.mismatch.text();
-        assert.ok(shown.indexOf("statics/wallet.png") >= 0, "the file is named: " + shown);
-        assert.ok(/contains jpeg data/i.test(shown), "what it really is: " + shown);
-        assert.ok(/Rename it to statics\/wallet\.jpg/.test(shown), "and the one-line fix: " + shown);
+        var shown = needsYou(app);
+        assert.ok(shown.indexOf("wallet.png is really a JPEG picture") >= 0, "the file is named, and what it really is: " + shown);
+        assert.ok(shown.indexOf("Premiere can't open it under this name. Renaming it to wallet.jpg fixes it, then it's added by itself.") >= 0,
+                  "and the one-line fix: " + shown);
 
         /* Nothing was attempted, so nothing failed and nothing was remembered as imported. */
         assert.equal(app.context.itemAt("statics", "wallet.png"), null);
-        assert.equal(app.byId.flaggedCard.hidden, true, "it is not a failure to retry - it is a name to fix");
+        assert.ok(shown.indexOf("Couldn't import") < 0, "it is not a failure to retry - it is a name to fix");
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "and the files that are fine still import");
     } finally {
         app.stop();
@@ -384,7 +387,7 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
             return app.context.itemAt("SFX", "new.wav") !== null;
         });
         assert.ok(/Footage.*offline/.test(app.byId.log.text()), "the log says which folder is offline: " + app.byId.log.text());
-        assert.equal(app.byId.approvals.text().indexOf("File gone"), -1, "and nothing of Footage is proposed for removal");
+        assert.equal(needsYou(app).indexOf("deleted from"), -1, "and nothing of Footage is proposed for removal");
 
         fs.renameSync(path.join(app.root, "Footage-away"), path.join(app.root, "Footage"));
         await waitFor("Footage to come back", function () {
@@ -429,57 +432,8 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
     }
 });
 
-test("the panel shows a question, and the button in the list gets the removal done", async function () {
-    var app = boot({ files: { "b-rolls/doomed.mp4": 50, "statics/keep.png": 20 } });
-    try {
-        await whenReady(app);
-        await waitFor("the first file to be imported", function () {
-            return app.context.itemAt("b-rolls", "doomed.mp4") !== null;
-        });
-
-        /* The file goes away. One cycle records the absence; the next one proposes the removal.
-           Clicking again inside the poll is harmless (a busy cycle answers "skipped") and removes
-           the race between the tick finishing and the next click. */
-        fs.unlinkSync(path.join(app.root, "b-rolls", "doomed.mp4"));
-        app.byId.btnScan.onclick();
-        await waitFor("the absence to be recorded", function () {
-            var recorded = readState(app);
-            return !!(recorded && recorded.absent && recorded.absent["b-rolls/doomed.mp4"]);
-        });
-
-        await waitFor("a question to appear in the approvals list", function () {
-            app.byId.btnScan.onclick();
-            return app.byId.approvals.text().indexOf("File gone from disk") >= 0;
-        });
-
-        var rendered = app.byId.approvals.text();
-        assert.ok(rendered.indexOf("File gone from disk: b-rolls/doomed.mp4") >= 0,
-            "the question explains itself: " + rendered);
-
-        /* Click the first button of the first question - "Remove from project". */
-        var item = app.byId.approvals.children[0];
-        var acts = item.children[item.children.length - 1];
-        assert.ok(acts.children.length >= 2, "a question offers a yes and a no");
-        acts.children[0].onclick();
-        /* A double-click, or a late click on the other button, must not answer a second time. */
-        acts.children[0].onclick();
-        acts.children[1].onclick();
-        acts.children.forEach(function (b) { assert.equal(b.disabled, true, "every button is off after one answer"); });
-        assert.equal(app.byId.log.text().split("Approved: b-rolls/doomed.mp4").length, 2, "answered once: " + app.byId.log.text());
-        assert.ok(app.byId.log.text().indexOf("Not doing it") < 0, "the second button did nothing");
-
-        await waitFor("the removal to happen", function () {
-            return app.context.itemAt("b-rolls", "doomed.mp4") === null;
-        });
-        await waitFor("the answered question to disappear", function () {
-            return app.byId.approvals.text().indexOf("doomed") < 0;
-        });
-        assert.ok(app.byId.preview.text().indexOf("doomed") < 0 || true,
-            "nothing else mentions the file");
-    } finally {
-        app.stop();
-    }
-});
+/* "the panel shows a question, and the button in the list gets the removal done" is now "Remove all removes
+   every item in the group in one go" in panel-needsyou.test.js (redesign phase 3), double-click check included. */
 
 test("a file moved on disk whose old item is offline: asked as Moved, and yes re-points the item", async function () {
     /* B2A4_26's case: the item was imported before the mirror ever ran, then its file was moved. */
@@ -491,18 +445,17 @@ test("a file moved on disk whose old item is offline: asked as Moved, and yes re
         await whenReady(app);
         await waitFor("the question to appear", function () {
             app.byId.btnScan.onclick();
-            return app.byId.approvals.text().indexOf("Moved:") >= 0;
+            return / moved from /.test(needsYou(app));
         });
-        var rendered = app.byId.approvals.text();
-        assert.ok(rendered.indexOf("Moved: refs/girl 1.mp4  ->  refs/extra/girl 1.mp4") >= 0, rendered);
-        assert.ok(/is offline/.test(rendered), "says why in plain words: " + rendered);
+        var rendered = needsYou(app);
+        assert.ok(rendered.indexOf("girl 1.mp4 moved from refs to extra in " + path.basename(app.root)) >= 0, rendered);
+        assert.ok(rendered.indexOf("Following the move keeps every clip in your sequences linked.") >= 0, "says why in plain words: " + rendered);
         function copies() {
             return app.context.allClips().filter(function (c) { return c.name === "girl 1.mp4"; }).length;
         }
         assert.equal(copies(), 1, "not imported a second time");
 
-        var item = app.byId.approvals.children[0];
-        item.children[item.children.length - 1].children[0].onclick();
+        panel.findButton(app.byId.needsYou, "Follow the move").onclick();
 
         await waitFor("the item to point at the new place", function () {
             var moved = app.context.itemAt("refs", "girl 1.mp4");
@@ -765,11 +718,10 @@ test("unwatch -> Keep everything: the folder leaves the sidecar, its memory goes
         var bins = app.context.allBins();
         stopWatching(app);
         await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
-        await waitFor("the question", function () { return /Stopped watching/.test(app.byId.approvals.text()); });
-        assert.equal(app.byId.needsCount.textContent, "1");
+        await waitFor("the question", function () { return /You stopped watching SFX/.test(needsYou(app)); });
 
-        buttonIn(app.byId.approvals, /^Keep everything/).onclick();
-        await waitFor("the question to go", function () { return !/Stopped watching/.test(app.byId.approvals.text()); });
+        buttonIn(app.byId.needsYou, /^Keep everything/).onclick();
+        await waitFor("the question to go", function () { return !/You stopped watching/.test(needsYou(app)); });
         var recorded = readMemory(app);
         assert.equal(recorded.folders["f-sfx001"], undefined, "the memory block is deleted");
         assert.deepEqual(recorded.pending.unwatch, {});
@@ -790,23 +742,23 @@ test("unwatch -> Remove: unused items go, an in-use one is refused with Remove a
         sfxBin.createBin("Mine");                                   /* made by hand inside the target */
 
         stopWatching(app);
-        await waitFor("the question", function () { return /Stopped watching/.test(app.byId.approvals.text()); });
-        var removeAll = buttonIn(app.byId.approvals, /^Remove 2 items and 2 bins/);
-        assert.ok(removeAll, "the question says what it removes: " + app.byId.approvals.text());
+        await waitFor("the question", function () { return /You stopped watching SFX/.test(needsYou(app)); });
+        var removeAll = buttonIn(app.byId.needsYou, /^Remove 2 items and 2 bins/);
+        assert.ok(removeAll, "the question says what it removes: " + needsYou(app));
         removeAll.onclick();
 
         await waitFor("the unused item to go", function () { return app.context.itemAt("SFX/Hits", "b.wav") === null; });
-        await waitFor("the refusal to be listed", function () { return /a\.wav/.test(app.byId.approvals.text()) &&
-                                                                       buttonIn(app.byId.approvals, /^Remove anyway/); });
+        await waitFor("the refusal to be listed", function () { return /a\.wav/.test(needsYou(app)) &&
+                                                                       buttonIn(app.byId.needsYou, /^Remove anyway: a\.wav/); });
         assert.ok(app.context.itemAt("SFX", "a.wav"), "the item on a timeline is still there");
         assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "the hand-made bin survives");
         assert.equal(app.context.allBins().indexOf("SFX/Hits"), -1, "the emptied mirror bin is gone");
-        assert.ok(/also takes it out of sequences/.test(buttonIn(app.byId.approvals, /^Remove anyway/).textContent),
-                  "the button says what Premiere does to the sequences");
+        assert.ok(needsYou(app).indexOf("Kept because they're used in a sequence: a.wav.") >= 0,
+                  "the card says why it was kept: " + needsYou(app));
 
-        buttonIn(app.byId.approvals, /^Remove anyway/).onclick();
+        buttonIn(app.byId.needsYou, /^Remove anyway: a\.wav/).onclick();
         await waitFor("the forced removal", function () { return app.context.itemAt("SFX", "a.wav") === null; });
-        await waitFor("the question to be finished", function () { return !/Stopped watching/.test(app.byId.approvals.text()); });
+        await waitFor("the question to be finished", function () { return !/You stopped watching/.test(needsYou(app)); });
         assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "still there");
         assert.ok(app.context.allBins().indexOf("SFX") >= 0, "and so is the bin that holds it");
         assert.deepEqual(readMemory(app).pending.unwatch, {});
@@ -863,14 +815,14 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
                   JSON.stringify(app.context.events));
 
         for (var m = 6; m <= 8; m++) { fs.writeFileSync(path.join(app.root, "Shots", "frame_00" + m + ".png"), "x"); }
-        await waitFor("the question", function () { return /grew from 5 to 8 frames/.test(app.byId.approvals.text()); });
+        await waitFor("the question", function () { return /grew from 5 to 8 frames/.test(needsYou(app)); });
         assert.equal(app.context.log.indexOf("changeMediaPath:frame_001.png"), -1, "nothing re-read before the yes");
-        buttonIn(app.byId.approvals, /^Re-read the longer range/).onclick();
+        buttonIn(app.byId.needsYou, /^Update the clip/).onclick();
         await waitFor("the re-read", function () { return app.context.log.indexOf("changeMediaPath:frame_001.png") >= 0; });
         await waitFor("the answer to be settled", function () {
             var block = readMemory(app).folders["f-shots1"];
             var seq = block.sequences[Object.keys(block.sequences)[0]];
-            return seq.importedFrames === 8 && !/grew from/.test(app.byId.approvals.text());
+            return seq.importedFrames === 8 && !/grew from/.test(needsYou(app));
         });
         assert.equal(app.context.allClips().length, 1);
         app.byId.btnPause.onclick();
@@ -920,14 +872,16 @@ test("a mirror bin you rename in Premiere is followed: the log says so and a new
         var block = readState(app);
         assert.deepEqual(block.binAliases, { "SFX": "Sound FX" });
         assert.equal(block.files["a.wav"].binPath, "Sound FX");
-        assert.equal(app.byId.conflicts.text().indexOf("moved-in-project"), -1, "no conflicts about the items that came along");
+        assert.equal(needsYou(app), "", "no questions about the items that came along");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
     }
 });
 
-test("a mirror bin you delete in Premiere pauses its folder with Recreate / Stop watching; Recreate brings the files back", async function () {
+/* Rewrites "a mirror bin you delete in Premiere pauses its folder with Recreate / Stop watching…"
+   (redesign phase 3): asked under Needs you, and the row says "Its bin was deleted", not Paused (Q2). */
+test("a folder whose bin was deleted is asked under Needs you with Recreate and Stop watching; Recreate brings the files back", async function () {
     var app = await runningSfx();
     try {
         app.context.binAt("SFX").deleteBin();
@@ -936,16 +890,23 @@ test("a mirror bin you delete in Premiere pauses its folder with Recreate / Stop
             var doc = sidecarOf(app);
             return doc.folders[0].enabled === false && doc.folders[0].pausedReason === "bin-deleted";
         });
-        await waitFor("the row to offer Recreate", function () { return buttonIn(app.byId.folders, /^Recreate/); });
-        assert.ok(/SFX was deleted in the project/.test(app.byId.folders.text()), app.byId.folders.text());
-        assert.ok(buttonIn(app.byId.folders, /^Stop watching$/), "and Stop watching");
+        await waitFor("Needs you to offer Recreate the bin", function () { return buttonIn(app.byId.needsYou, /^Recreate the bin$/); });
+        var asked = needsYou(app);
+        assert.ok(asked.indexOf("The bin \"SFX\" was deleted in your project") >= 0, asked);
+        assert.ok(asked.indexOf("Bin Sync stopped adding to it. Recreate the bin to bring its files back, or stop watching SFX.") >= 0, asked);
+        assert.ok(buttonIn(app.byId.needsYou, /^Stop watching…$/), "and Stop watching…");
+        assert.equal(statusOf(app), "1 thing needs you");
+        var row = textOf(app.byId.folders);
+        assert.ok(row.indexOf("Its bin was deleted") >= 0, "the row says why: " + row);
+        assert.ok(!/paused/i.test(row), "and does not call it Paused: " + row);
+        assert.equal(buttonIn(app.byId.folders, /^Recreate/), null, "the question is asked once, under Needs you");
         assert.ok(/deleted SFX in the project/.test(app.byId.log.text()), app.byId.log.text());
 
         app.byId.btnScan.onclick();
         await new Promise(function (resolve) { setTimeout(resolve, 200); });
         assert.equal(app.context.allClips().length, 0, "nothing reimported while it waits for you");
 
-        buttonIn(app.byId.folders, /^Recreate/).onclick();
+        buttonIn(app.byId.needsYou, /^Recreate the bin$/).onclick();
         await waitFor("the files back in a new SFX bin", function () {
             app.byId.btnScan.onclick();
             return app.context.itemAt("SFX", "a.wav") && app.context.itemAt("SFX/Hits", "b.wav");
@@ -965,8 +926,8 @@ test("after a deleted bin, Stop watching forgets the folder and keeps the projec
     try {
         app.context.binAt("SFX/Hits").deleteBin();
         app.byId.btnScan.onclick();
-        await waitFor("the row to offer Stop watching", function () { return buttonIn(app.byId.folders, /^Stop watching$/); });
-        buttonIn(app.byId.folders, /^Stop watching$/).onclick();
+        await waitFor("Needs you to offer Stop watching…", function () { return buttonIn(app.byId.needsYou, /^Stop watching…$/); });
+        buttonIn(app.byId.needsYou, /^Stop watching…$/).onclick();
         await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
         var recorded = readMemory(app);
         assert.equal(recorded.folders["f-sfx001"], undefined);
@@ -977,7 +938,7 @@ test("after a deleted bin, Stop watching forgets the folder and keeps the projec
     }
 });
 
-test("switching nest to flatten asks 'Re-file 1 item?'; no keeps it, and a new file lands in the flattened bin", async function () {
+test("switching nest to flatten asks 'This moves 1 item already in your project'; New files only keeps it, and a new file lands in the flattened bin", async function () {
     var app = await runningSfx();
     try {
         var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
@@ -987,12 +948,11 @@ test("switching nest to flatten asks 'Re-file 1 item?'; no keeps it, and a new f
         mode.onchange();
         await waitFor("the question", function () {
             app.byId.btnScan.onclick();
-            return /Re-file 1 item/.test(app.byId.approvals.text());
+            return /This moves 1 item already in your project/.test(needsYou(app));
         });
-        assert.ok(/Hits\/b\.wav/.test(app.byId.approvals.text()), "it names what would move: " + app.byId.approvals.text());
         assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "nothing moved before the answer");
 
-        buttonIn(app.byId.approvals, /^Leave them where they are/).onclick();
+        buttonIn(app.byId.needsYou, /^New files only/).onclick();
         await waitFor("the revision to be settled", function () { return readState(app).appliedRevision === 2; });
         newFile(app, "SFX/Hits/n.wav");
         await waitFor("the new file", function () {
@@ -1000,7 +960,7 @@ test("switching nest to flatten asks 'Re-file 1 item?'; no keeps it, and a new f
             return app.context.itemAt("SFX", "n.wav");
         });
         assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "the old item stays where it was");
-        assert.ok(!/Re-file/.test(app.byId.approvals.text()), "asked once");
+        assert.ok(!/This moves/.test(needsYou(app)), "asked once");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();

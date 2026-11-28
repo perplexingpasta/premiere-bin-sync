@@ -276,7 +276,7 @@ test("after a check with no changes, the panel's buttons are the same ones as be
         fs.unlinkSync(path.join(app.root, "SFX", "a.wav"));
         await waitFor("the removal question", function () {
             app.byId.btnScan.onclick();
-            return findButton(app.byId.approvals, "Remove from project");
+            return findButton(app.byId.needsYou, "Remove it");
         });
         var row = null;
         (function walk(node) {

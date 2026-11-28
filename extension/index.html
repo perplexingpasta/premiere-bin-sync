@@ -30,6 +30,16 @@
           background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
   .menu button { border: none; text-align: left; }
   .examples { background: #1b1b1b; border-radius: 3px; padding: 4px 6px; margin-bottom: 5px; }
+  /* The Needs you list (full styling in redesign phase 7). */
+  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin-bottom: 4px; }
+  .need { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; }
+  .need.bad { border-color: var(--bad); }
+  .need .what { font-weight: 600; }
+  .need .why { color: var(--dim); margin-top: 2px; }
+  .need .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .need .review .need { background: none; border: none; border-top: 1px solid var(--line); border-radius: 0; padding: 4px 0; margin: 0; }
+  .need .review .what { font-weight: normal; }
+  button.quiet { background: none; border-color: transparent; }
   /* The status at the top (full styling in redesign phase 7). */
   .statusHead { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
   .dot { width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--dim); }
@@ -141,36 +151,16 @@
   </ul>
 </section>
 
+<section id="needsYou" hidden>
+  <div class="label">Needs you</div>
+  <div id="needsYouList"></div>
+</section>
+
 <section class="card" id="foldersCard">
   <div class="cardhead"><span>Watch folders</span><button id="btnAddFolder" class="small" disabled>+ Add</button></div>
   <div id="folderNote" class="dim"></div>
   <div id="folders"></div>
   <div id="dropHint" class="dim" style="margin-top:4px">Drop a folder anywhere on this panel to watch it</div>
-</section>
-
-<section class="card">
-  <div class="cardhead"><span>Needs you</span><span id="needsCount" class="count">0</span></div>
-  <div id="approvals" class="dim">nothing waiting</div>
-</section>
-
-<section class="card">
-  <div class="cardhead"><span>Runs by itself</span><span id="autoSummary" class="count"></span></div>
-  <div id="preview" class="dim">nothing planned</div>
-</section>
-
-<section class="card" id="mismatchCard" hidden>
-  <div class="cardhead"><span>Not imported &mdash; Premiere cannot read these</span><span id="mismatchCount" class="count">0</span></div>
-  <div id="mismatch"></div>
-</section>
-
-<section class="card" id="flaggedCard" hidden>
-  <div class="cardhead"><span>Gave up</span><span id="flaggedCount" class="count">0</span></div>
-  <div id="flagged"></div>
-</section>
-
-<section class="card" id="conflictsCard" hidden>
-  <div class="cardhead"><span>Needs a look</span><span id="conflictsCount" class="count">0</span></div>
-  <div id="conflicts"></div>
 </section>
 
 <section id="logCard" hidden>
@@ -206,8 +196,8 @@
 </details>
 
 <script src="js/panel.js?v=7"></script>
-<script src="js/ui.js?v=8"></script>
-<script src="js/panel-host.js?v=11"></script>
+<script src="js/ui.js?v=9"></script>
+<script src="js/panel-host.js?v=12"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>
