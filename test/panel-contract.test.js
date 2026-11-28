@@ -484,65 +484,10 @@ function buttonIn(node, pattern) {
     return found[0] || null;
 }
 
-function fieldIn(node, name) {
-    var found = findAll(node, function (n) { return n.name === name; });
-    return found[0] || null;
-}
-
 function sidecarOf(app) {
     var file = watchconfig.sidecarPath(app.projectPath);
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 }
-
-test("the folder list shows each watch folder, and a row opens an editor that writes to the sidecar", async function () {
-    var app = bootWithSfx();
-    try {
-        await whenReady(app);
-        await waitFor("the folder row", function () { return /SFX/.test(app.byId.folders.text()); });
-        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
-        assert.ok(row, "the row carries its folder id");
-        assert.ok(/nest/.test(app.byId.folders.text()), "the subfolder mode is shown: " + app.byId.folders.text());
-
-        row.onclick();
-        var mode = fieldIn(app.byId.folders, "subfolders");
-        assert.ok(mode, "the editor has a subfolder control");
-        mode.value = "flatten";
-        mode.onchange();
-        await waitFor("the sidecar to hold the edit", function () {
-            var doc = sidecarOf(app);
-            return doc && doc.folders[0].subfolders === "flatten";
-        });
-        assert.equal(sidecarOf(app).folders[0].revision, 2, "a placement change is a new revision");
-
-        var label = fieldIn(app.byId.folders, "label");
-        label.value = "5";
-        label.onchange();
-        await waitFor("the label to be saved", function () { return sidecarOf(app).folders[0].label === 5; });
-    } finally {
-        app.stop();
-    }
-});
-
-test("adding an overlapping folder is refused and the sidecar is left as it was", async function () {
-    var app = bootWithSfx();
-    try {
-        await whenReady(app);
-        var before = fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8");
-        app.picker.next = app.root;                                 /* the parent of SFX */
-        app.byId.btnAddFolder.onclick();
-        await waitFor("the refusal", function () { return /overlaps/.test(app.byId.folderNote.textContent); });
-        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"), before);
-
-        app.picker.next = path.join(app.root, "SFX", "Hits");      /* a child of SFX */
-        app.byId.btnAddFolder.onclick();
-        await waitFor("the second refusal", function () {
-            return /overlaps/.test(app.byId.folderNote.textContent) && app.picker.calls === 2;
-        });
-        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"), before);
-    } finally {
-        app.stop();
-    }
-});
 
 test("a folder inside the project's folder is saved relative, one outside absolute (by button and by drop)", async function () {
     var outside = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-outside-"));
@@ -706,9 +651,11 @@ async function mirrorSfx(app) {
 function stopWatching(app) {
     var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
     row.onclick();
-    var remove = buttonIn(app.byId.folders, /^Stop watching/);
-    assert.ok(remove, "the editor offers Stop watching");
+    /* Redesign phase 5: started from the settings view's Stop watching…. */
+    var remove = panel.findButton(app.byId.folderSettings, "Stop watching…");
+    assert.ok(remove, "the settings view offers Stop watching…");
     remove.onclick();
+    assert.equal(panel.isShown(app.byId.folderSettings), false, "and goes back to the folder list");
 }
 
 test("unwatch -> Keep everything: the folder leaves the sidecar, its memory goes, the project is untouched", async function () {
@@ -933,35 +880,6 @@ test("after a deleted bin, Stop watching forgets the folder and keeps the projec
         assert.equal(recorded.folders["f-sfx001"], undefined);
         assert.deepEqual(recorded.pending.unwatch, {}, "nothing left to ask");
         assert.ok(app.context.itemAt("SFX", "a.wav"), "what is left in the project stays");
-    } finally {
-        app.stop();
-    }
-});
-
-test("switching nest to flatten asks 'This moves 1 item already in your project'; New files only keeps it, and a new file lands in the flattened bin", async function () {
-    var app = await runningSfx();
-    try {
-        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
-        row.onclick();
-        var mode = fieldIn(app.byId.folders, "subfolders");
-        mode.value = "flatten";
-        mode.onchange();
-        await waitFor("the question", function () {
-            app.byId.btnScan.onclick();
-            return /This moves 1 item already in your project/.test(needsYou(app));
-        });
-        assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "nothing moved before the answer");
-
-        buttonIn(app.byId.needsYou, /^New files only/).onclick();
-        await waitFor("the revision to be settled", function () { return readState(app).appliedRevision === 2; });
-        newFile(app, "SFX/Hits/n.wav");
-        await waitFor("the new file", function () {
-            app.byId.btnScan.onclick();
-            return app.context.itemAt("SFX", "n.wav");
-        });
-        assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "the old item stays where it was");
-        assert.ok(!/This moves/.test(needsYou(app)), "asked once");
-        app.byId.btnPause.onclick();
     } finally {
         app.stop();
     }

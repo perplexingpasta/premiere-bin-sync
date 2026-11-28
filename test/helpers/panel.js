@@ -19,7 +19,7 @@ var EXTENSION = path.join(__dirname, "..", "..", "extension");
 var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
 
 var VOID_TAGS = { meta: true, br: true, input: true, img: true, link: true, hr: true };
-var ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&rarr;": "→",
+var ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&rarr;": "→", "&larr;": "←",
                  "&mdash;": "—", "&middot;": "·", "&hellip;": "…", "&rsaquo;": "›", "&nbsp;": " " };
 
 function decode(text) {

@@ -95,6 +95,7 @@
             memory: nodeRequire(path.join(engineDir, "memory.js")),
             needsyou: nodeRequire(path.join(engineDir, "needsyou.js")),
             fixname: nodeRequire(path.join(engineDir, "fixname.js")),
+            mapping: nodeRequire(path.join(engineDir, "mapping.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
@@ -154,6 +155,10 @@
     function foldersForUi(status) {
         var offline = {};
         (status.folders || []).forEach(function (f) { if (f.state === "offline") { offline[f.id] = true; } });
+        /* A big import waiting for its OK (screens.md section 4): its row says so, with the count. */
+        var waiting = {};
+        var planView = currentPlanView();
+        ((planView && planView.held) || []).forEach(function (a) { if (a.type === "bigImport") { waiting[a.folderId] = a.count; } });
         var list = folderView.list.map(function (entry) {
             var copy = {};
             Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
@@ -161,6 +166,7 @@
             /* What the mirror has of this folder in the project (kept as it is while offline). */
             var block = memory && memory.folders ? memory.folders[copy.id] : null;
             copy.files = block && block.files ? Object.keys(block.files).length : 0;
+            if (waiting[copy.id]) { copy.waiting = waiting[copy.id]; }
             return copy;
         });
         var note = folderView.note;
@@ -253,9 +259,15 @@
         }
 
         var resolved = wc.resolve(read.doc, path.dirname(projectPath), config);
+        /* Q2, R2: a folder paused on this machine ("Pause this folder only") is left out, like one the
+           sidecar switches off. */
+        resolved.forEach(function (r) {
+            var block = memory && memory.folders ? memory.folders[r.id] : null;
+            if (block && block.pausedAt && !r.paused) { r.paused = true; r.pauseReason = "paused"; r.pausedHere = true; }
+        });
         var base = { all: resolved, editable: true, note: "", doc: read.doc };
         if (!resolved.length) { base.reason = "this project has no watch folders yet"; return base; }
-        resolved.filter(function (r) { return r.paused && r.enabled; }).forEach(function (r) {
+        resolved.filter(function (r) { return r.paused && r.enabled && !r.pausedHere; }).forEach(function (r) {
             logNoteOnce("Not mirroring " + modules.paths.toSlashes(r.root) + ": " + r.pauseReason);
         });
         var running = resolved.filter(function (r) { return !r.paused; });
@@ -273,9 +285,12 @@
     function folderRows(all) {
         return (all || []).map(function (r) {
             var binDeleted = !r.enabled && r.folder.pausedReason === "bin-deleted";
-            var status = binDeleted ? "binDeleted" : !r.enabled ? "paused" : (r.paused ? "error" : "watching");
+            var status = binDeleted ? "binDeleted" : !r.enabled || r.pausedHere ? "paused" : (r.paused ? "error" : "watching");
             var statusText = status === "watching" || binDeleted ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
+            /* "Not watched: it overlaps Footage" (the user, 2026-11-28). */
+            var other = all.filter(function (o) { return o !== r && modules.watchconfig.overlaps(o.root, r.root); })[0];
             return {
+                overlaps: other ? path.basename(other.root) : "",
                 id: r.id,
                 name: path.basename(r.root) || modules.paths.toSlashes(r.root),
                 path: r.folder.pathMode === "relative" ? r.folder.path : modules.paths.toSlashes(r.root),
@@ -292,14 +307,11 @@
     function useFolders(list) {
         var next = {};
         list.forEach(function (resolved) {
-            var merged = {};
-            Object.keys(config).forEach(function (key) { merged[key] = config[key]; });
-            if (resolved.rules.mediaExtensions) { merged.mediaExtensions = resolved.rules.mediaExtensions; }
             next[resolved.id] = {
                 resolved: resolved,
                 label: modules.paths.toSlashes(resolved.root),
                 block: modules.memory.folder(memory, resolved.id),
-                config: merged
+                config: configFor(resolved)
             };
         });
         contexts = next;
@@ -636,7 +648,6 @@
     function approvalKey(action) {
         if (action.type === "removeBin") { return "bin:" + action.binPath; }
         if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
-        if (action.type === "refile") { return "refile"; }
         if (action.type === "bigImport") { return "bigImport"; }
         return action.rel;
     }
@@ -648,8 +659,7 @@
         actions.forEach(function (action) {
             var ctx = contextFor(action.folderId);
             if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
-            var label = action.type === "refile" ? "re-file " + action.count + " item" + (action.count === 1 ? "" : "s")
-                                                 : action.rel || action.binPath || action.type;
+            var label = action.rel || action.binPath || action.type;
             modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
             log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
             answered++;
@@ -983,17 +993,145 @@
         return addFolderPath(path.dirname(binding.projectPath));
     }
 
+    /* The settings view's example file (the user, 2026-11-28): the first media file, A to Z, inside
+       a subfolder, so the Subfolders setting shows a difference; else the first one at the top;
+       none in the folder: no example. Read only while the settings view draws it. */
+    function exampleRel(root) {
+        var exts = config.mediaExtensions || [];
+        var visited = 0;
+        function entries(dir) {
+            try { return fs.readdirSync(dir, { withFileTypes: true }).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; }); }
+            catch (e) { return []; }
+        }
+        function isMedia(d) { return d.isFile() && exts.indexOf(path.extname(d.name).toLowerCase()) >= 0; }
+        function firstBelow(dir, rel) {
+            var list = entries(dir);
+            visited += list.length;
+            var file = list.filter(isMedia)[0];
+            if (file) { return rel + "/" + file.name; }
+            var subs = list.filter(function (d) { return d.isDirectory(); });
+            for (var i = 0; i < subs.length && visited < 2000; i++) {
+                var found = firstBelow(path.join(dir, subs[i].name), rel + "/" + subs[i].name);
+                if (found) { return found; }
+            }
+            return null;
+        }
+        var top = entries(root);
+        var dirs = top.filter(function (d) { return d.isDirectory(); });
+        for (var i = 0; i < dirs.length && visited < 2000; i++) {
+            var inSub = firstBelow(path.join(root, dirs[i].name), dirs[i].name);
+            if (inSub) { return inSub; }
+        }
+        var loose = top.filter(isMedia)[0];
+        return loose ? loose.name : null;
+    }
+
+    /* "Footage\Day1\A001.mov" and where the draft settings put it: "Footage ▸ Day1 ▸ A001.mov". */
+    function exampleFor(id, draft) {
+        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
+        var rel = row ? exampleRel(row.root) : null;
+        if (!rel) { return null; }
+        var settings = { target: draft.target, subfolders: draft.subfolders, looseFilesBin: row.settings.looseFilesBin };
+        var block = memory && memory.folders ? memory.folders[id] : null;
+        var bin = modules.mapping.binPathFor(settings, rel, block ? block.binAliases : null);
+        var name = rel.split("/").pop();
+        var where = bin === null ? "(skipped, " + rel.split("/")[0] + " is a subfolder)"
+            : (bin ? bin.split("/").join(" ▸ ") + " ▸ " : "") + name;
+        return { file: row.name + "\\" + rel.split("/").join("\\"), where: where };
+    }
+
     function folderLabel(id) {
         var row = folderView.list.filter(function (r) { return r.id === id; })[0];
         return row ? row.name : id;
     }
 
-    function editFolder(id, changes) {
+    /* The mirror's rules for one folder: the global ones plus its own file types (as useFolders). */
+    function configFor(resolved) {
+        var merged = {};
+        Object.keys(config).forEach(function (key) { merged[key] = config[key]; });
+        if (resolved.rules.mediaExtensions) { merged.mediaExtensions = resolved.rules.mediaExtensions; }
+        return merged;
+    }
+
+    /*
+     * L12: how many items already in the project the changed settings would move. The planner's own
+     * re-file count, for the folder as it would be with the changes, run as a preview: nothing is
+     * saved and nothing changes. 0 when the folder has nothing in the project yet.
+     */
+    function previewRefile(id, changes) {
+        var projectPath = binding.projectPath || "";
+        var wc = modules.watchconfig;
+        var read = projectPath ? wc.read(projectPath) : null;
+        if (!read || read.status !== "ok") { return Promise.resolve(0); }
+        var changed = wc.updateFolder(read.doc, id, changes);
+        var block = memory && memory.folders ? memory.folders[id] : null;
+        if (!changed.ok || !changed.placementChanged || !block || !Object.keys(block.files).length) { return Promise.resolve(0); }
+        var resolved = wc.resolve(read.doc, path.dirname(projectPath), config).filter(function (r) { return r.id === id; })[0];
+        if (!resolved) { return Promise.resolve(0); }
+        var rules = configFor(resolved);
+        return modules.scanner.scan(resolved.root, {
+            config: rules, subfolders: resolved.rules.subfolders, ignoreFolders: resolved.rules.ignoreFolders
+        }).then(function (snapshot) {
+            return host.index().then(function (project) {
+                var plan = modules.planner.plan({ snapshot: snapshot, previous: null, project: project, state: block,
+                                                  config: rules, folder: resolved, now: Date.now() });
+                var refile = plan.actions.filter(function (a) { return a.type === "refile"; })[0];
+                return refile ? refile.count : 0;
+            });
+        }).catch(function (error) {
+            log("Could not count what the change would move: " + error.message, "warn");
+            return 0;
+        });
+    }
+
+    /* The settings view's one way to save (plan phase 5). `refileDecision` answers the re-file the
+       change makes, at the moment of the change (L12): "approve" moves the items, "deny" leaves
+       them where they are. It is written down before the next check can ask it. */
+    function saveFolder(id, changes, refileDecision) {
         return editSidecar(function (doc) {
             return modules.watchconfig.updateFolder(doc, id, changes);
+        }, function () {
+            return "Saved " + folderLabel(id) + ": " + Object.keys(changes).join(", ");
         }, function (result) {
-            return "Saved " + folderLabel(id) + ": " + Object.keys(changes).join(", ") +
-                (result.placementChanged ? " - new files follow; if items already in the project would move, Needs you asks first" : "");
+            if (!refileDecision || !result.placementChanged || !memory) { return; }
+            modules.memory.setApproval(modules.memory.folder(memory, id), "refile", refileDecision,
+                                       String(result.folder.revision), "refile");
+            saveMemory("your answer");
+        }).then(function (result) {
+            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+            return result;
+        });
+    }
+
+    /* Q2, R2: "Pause this folder only" is saved on this machine, in the memory, never in the shared
+       sidecar. The other folders keep going. */
+    function pauseFolder(id) {
+        if (!memory) { return; }
+        modules.memory.folder(memory, id).pausedAt = Date.now();
+        saveMemory("Pause this folder only");
+        log("Paused " + folderLabel(id) + " only", "");
+        return checkBinding().then(renderNow);
+    }
+
+    function resumeFolder(id) {
+        if (!memory) { return; }
+        modules.memory.folder(memory, id).pausedAt = 0;
+        saveMemory("Resume this folder");
+        log("Resumed " + folderLabel(id), "good");
+        /* An older Bin Sync paused a folder by switching it off in the sidecar: switch it back on. */
+        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
+        if (row && row.settings.enabled === false && !row.settings.pausedReason) {
+            return editSidecar(function (doc) {
+                return modules.watchconfig.updateFolder(doc, id, { enabled: true });
+            }, function () {
+                return "Watching " + folderLabel(id) + " again";
+            }).then(function (result) {
+                if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+            });
+        }
+        return checkBinding().then(function () {
+            renderNow();
+            if (loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
         });
     }
 
@@ -1186,7 +1324,11 @@
             onAnswer: answerCard,
             onAddFolder: pickFolder,
             onWatchProjectFolder: watchProjectFolder,
-            onEditFolder: editFolder,
+            exampleFor: exampleFor,
+            onPreviewRefile: previewRefile,
+            onSaveFolder: saveFolder,
+            onPauseFolder: pauseFolder,
+            onResumeFolder: resumeFolder,
             onRemoveFolder: removeFolder
         });
         armDrop();

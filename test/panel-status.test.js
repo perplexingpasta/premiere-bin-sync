@@ -257,19 +257,10 @@ function allButtons(app) {
     return out;
 }
 
-function fieldNamed(node, name) {
-    if (node.name === name) { return node; }
-    var children = node.children || [];
-    for (var i = 0; i < children.length; i++) {
-        var found = fieldNamed(children[i], name);
-        if (found) { return found; }
-    }
-    return null;
-}
-
 /* Today every check clears and rebuilds every list, so a keyboard user loses their place and typing
    is cut off. */
-test("after a check with no changes, the panel's buttons are the same ones as before, and an open folder editor stays open with what was typed", async function () {
+/* The open-editor half moved to panel-folders.test.js, "unsaved changes in the settings view survive a check" (phase 5). */
+test("after a check with no changes, the panel's buttons are the same ones as before", async function () {
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
@@ -278,15 +269,6 @@ test("after a check with no changes, the panel's buttons are the same ones as be
             app.byId.btnScan.onclick();
             return findButton(app.byId.needsYou, "Remove it");
         });
-        var row = null;
-        (function walk(node) {
-            if (node.folderId === "f-sfx001") { row = node; }
-            panel.kidsOf(node).forEach(walk);
-        })(app.byId.folders);
-        row.onclick();
-        var typed = fieldNamed(app.byId.folders, "targetBin");
-        assert.ok(typed, "the editor is open");
-        typed.value = "Sound FX half-typ";               /* typed, not yet committed */
 
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
         var before = allButtons(app);
@@ -297,8 +279,6 @@ test("after a check with no changes, the panel's buttons are the same ones as be
         var after = allButtons(app);
         assert.equal(after.length, before.length, "the same number of buttons");
         after.forEach(function (b, at) { assert.ok(b === before[at], "button " + JSON.stringify(b.textContent) + " was rebuilt"); });
-        assert.ok(fieldNamed(app.byId.folders, "targetBin") === typed, "the editor is still open");
-        assert.equal(typed.value, "Sound FX half-typ", "with what was typed");
     } finally {
         app.stop();
     }

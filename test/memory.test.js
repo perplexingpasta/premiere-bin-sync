@@ -514,3 +514,22 @@ test("memory: a memory file written before pausedAt existed loads as not paused"
         assert.equal(loaded.lastStartedAt, 1764000000000, "lastStartedAt is kept");
     } finally { cleanup(dir); }
 });
+
+/* Redesign phase 5 (Q2, R2): "Pause this folder only" lives in the folder's memory block. */
+test("a memory file written before folder pausedAt existed loads every folder as not paused", function () {
+    var stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-pausedat-"));
+    try {
+        var project = "C:\\Edits\\Old.prproj";
+        var m = memory.emptyMemory(project);
+        m.folders["f-a"] = memory.emptyFolder();
+        m.folders["f-b"] = memory.emptyFolder();
+        delete m.folders["f-a"].pausedAt;
+        delete m.folders["f-b"].pausedAt;
+        memory.save(stateDir, m);
+        var loaded = memory.load(stateDir, project).memory;
+        assert.equal(loaded.folders["f-a"].pausedAt, 0);
+        assert.equal(loaded.folders["f-b"].pausedAt, 0);
+    } finally {
+        fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+});

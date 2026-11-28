@@ -103,57 +103,9 @@
 
         /* ---------- watch folders ---------- */
 
-        var STATUS_MARK = { watching: "●", paused: "⏸", offline: "○", error: "✖", binDeleted: "!" };
-
-        function targetSummary(f) {
-            var t = f.target || {};
-            if (t.kind === "wrapper") { return "→ bin " + t.binName; }
-            if (t.kind === "bin") { return "→ bin " + t.binPath; }
-            return "→ project root" + (f.looseFilesBin ? " (loose files in " + f.looseFilesBin + ")" : "");
-        }
-
         function lastSegment(text) {
             var parts = String(text || "").split(/[\\\/]+/).filter(function (p) { return p.length > 0; });
             return parts.length ? parts[parts.length - 1] : String(text || "");
-        }
-
-        function control(tag, name, onChange) {
-            var node = el(tag, "");
-            node.name = name;
-            node.onchange = function () { onChange(node); };
-            return node;
-        }
-
-        function select(name, options, current, onChange) {
-            var node = control("select", name, onChange);
-            options.forEach(function (opt) {
-                var option = el("option", "", opt.text);
-                option.value = opt.value;
-                node.appendChild(option);
-            });
-            node.value = current;                /* after the options exist, or the browser ignores it */
-            return node;
-        }
-
-        function input(name, value, onChange) {
-            var node = control("input", name, onChange);
-            node.type = "text";
-            node.value = value === undefined || value === null ? "" : String(value);
-            return node;
-        }
-
-        function checkbox(name, checked, onChange) {
-            var node = control("input", name, onChange);
-            node.type = "checkbox";
-            node.checked = !!checked;
-            return node;
-        }
-
-        function field(labelText, node) {
-            var line = el("div", "row field");
-            line.appendChild(el("span", "dim flabel", labelText));
-            line.appendChild(node);
-            return line;
         }
 
         function splitList(text, pattern) {
@@ -161,81 +113,261 @@
                 .filter(function (s) { return s.length > 0; });
         }
 
-        /* Every control writes its one change straight away (the panel saves it to the sidecar). */
-        function editorFor(entry) {
-            var f = entry.settings;
-            var t = f.target || {};
-            var save = function (changes) { handlers.onEditFolder(entry.id, changes); };
-            var box = el("div", "editor");
+        /* ---------- a folder's settings (screens.md section 6) ---------- */
 
-            var kind = null;
-            var binText = null;
-            function targetFromInputs() {
-                var text = String(binText.value || "").trim().replace(/^\/+|\/+$/g, "");
-                if (kind.value === "wrapper") { return { kind: "wrapper", binName: text || lastSegment(entry.path) }; }
-                if (kind.value === "bin") { return { kind: "bin", binPath: text }; }
-                return { kind: "root" };
+        var STATE_WORDS = { watching: "Watching", paused: "Paused", offline: "Offline", error: "Not watched",
+                            binDeleted: "Its bin was deleted" };
+        var fs$ = {
+            view: document.getElementById("folderSettings"),
+            main: document.getElementById("mainView"),
+            back: document.getElementById("btnBack"),
+            name: document.getElementById("fsName"),
+            dot: document.getElementById("fsDot"),
+            state: document.getElementById("fsState"),
+            path: document.getElementById("fsPath"),
+            target: document.getElementById("fsTarget"),
+            wrapperOption: document.getElementById("fsTargetWrapper"),
+            binLine: document.getElementById("fsBinLine"),
+            binPath: document.getElementById("fsBinPath"),
+            subfolders: document.getElementById("fsSubfolders"),
+            example: document.getElementById("fsExample"),
+            exampleFile: document.getElementById("fsExampleFile"),
+            exampleWhere: document.getElementById("fsExampleWhere")
+        };
+        /* The settings shown, not saved yet: { target, subfolders }. Kept across redraws (R1). */
+        var draft = null;
+        var wrapperName = "";
+
+        function copyOf(value) { return JSON.parse(JSON.stringify(value)); }
+
+        /* The draft from the controls. A wrapper keeps the bin name it had (or the folder's name). */
+        function targetFromControls() {
+            if (fs$.target.value === "wrapper") { return { kind: "wrapper", binName: wrapperName }; }
+            if (fs$.target.value === "bin") {
+                return { kind: "bin", binPath: String(fs$.binPath.value || "").trim().replace(/^\/+|\/+$/g, "") };
             }
-            kind = select("targetKind", [
-                { value: "wrapper", text: "a bin named after the folder" },
-                { value: "root", text: "the project root" },
-                { value: "bin", text: "an existing bin" }
-            ], t.kind || "wrapper", function () { save({ target: targetFromInputs() }); });
-            binText = input("targetBin", t.kind === "bin" ? t.binPath : (t.kind === "wrapper" ? t.binName : ""),
-                function () { save({ target: targetFromInputs() }); });
-            box.appendChild(field("Put it in", kind));
-            var binLine = field(t.kind === "bin" ? "Bin path (a/b)" : "Bin name", binText);
-            binLine.hidden = t.kind === "root";
-            box.appendChild(binLine);
-            var loose = field("Loose files bin", input("looseFilesBin", f.looseFilesBin, function (node) {
-                var text = String(node.value || "").trim();
-                save({ looseFilesBin: text || null });
-            }));
-            loose.hidden = t.kind !== "root";
-            box.appendChild(loose);
-
-            box.appendChild(field("Subfolders", select("subfolders", [
-                { value: "nest", text: "nest (one bin per subfolder)" },
-                { value: "flatten", text: "flatten (all into one bin)" },
-                { value: "ignore", text: "ignore (top level only)" }
-            ], f.subfolders || "nest", function (node) { save({ subfolders: node.value }); })));
-
-            var labels = [{ value: "", text: "none" }];
-            for (var i = 0; i <= 15; i++) { labels.push({ value: String(i), text: "label " + i }); }
-            box.appendChild(field("Colour label", select("label", labels,
-                f.label === null || f.label === undefined ? "" : String(f.label),
-                function (node) { save({ label: node.value === "" ? null : parseInt(node.value, 10) }); })));
-
-            box.appendChild(field("Image sequences", checkbox("imageSequences", f.imageSequences, function (node) {
-                save({ imageSequences: !!node.checked });
-            })));
-            box.appendChild(field("File types", input("allowedExtensions",
-                f.allowedExtensions ? f.allowedExtensions.join(", ") : "", function (node) {
-                    var list = splitList(node.value, /[,\s]+/);
-                    save({ allowedExtensions: list.length ? list : null });
-                })));
-            box.appendChild(el("div", "dim hint", "empty = the usual media types"));
-            box.appendChild(field("Skip folders", input("ignoreFolders", (f.ignoreFolders || []).join(", "), function (node) {
-                save({ ignoreFolders: splitList(node.value, /,/) });
-            })));
-            box.appendChild(el("div", "dim hint", "names, comma-separated; /pattern/ for a pattern"));
-            box.appendChild(field("Watching", checkbox("enabled", f.enabled !== false, function (node) {
-                save({ enabled: !!node.checked });
-            })));
-
-            var acts = el("div", "acts");
-            acts.appendChild(button("Stop watching this folder", "small", function () {
-                openFolderId = null;
-                handlers.onRemoveFolder(entry.id);
-            }));
-            box.appendChild(acts);
-            return box;
+            return { kind: "root" };
         }
 
-        /* "Change settings first" (screens.md section 4): open that folder's settings. */
+        function fillControls(entry) {
+            var t = draft.target || {};
+            wrapperName = t.kind === "wrapper" ? t.binName : entry.name;
+            if (fs$.wrapperOption) { fs$.wrapperOption.textContent = "A bin named \"" + wrapperName + "\""; }
+            fs$.target.value = t.kind || "wrapper";
+            fs$.binPath.value = t.kind === "bin" ? t.binPath : "";
+            fs$.subfolders.value = draft.subfolders || "nest";
+            fs$.binLine.hidden = fs$.target.value !== "bin";
+        }
+
+        /* "For example" (screens.md section 6): a real file, and where the draft puts it. */
+        function drawExample(id) {
+            var shown = handlers.exampleFor ? handlers.exampleFor(id, draft) : null;
+            fs$.example.hidden = !shown;
+            if (!shown) { return; }
+            fs$.exampleFile.textContent = shown.file;
+            fs$.exampleWhere.textContent = "→ " + shown.where;
+        }
+
+        function placementOf(s) { return JSON.stringify([s.target || null, s.subfolders || "nest"]); }
+
+        /* A placement change saves at once, unless it would move items already in the project: then
+           it is held right here until Apply and move / New files only / Cancel (L12). */
+        function draftChanged() {
+            var id = openFolderId;
+            var entry = entryOf(lastView, id);
+            draft = { target: targetFromControls(), subfolders: fs$.subfolders.value };
+            fs$.binLine.hidden = fs$.target.value !== "bin";
+            drawExample(id);
+            if (!entry) { return; }
+            if (placementOf(draft) === placementOf(entry.settings)) { return; }
+            if (draft.target.kind === "bin" && !draft.target.binPath) { return; }     /* no path typed yet */
+            var asked = draft;
+            var changes = { target: draft.target, subfolders: draft.subfolders };
+            Promise.resolve(handlers.onPreviewRefile(id, changes)).then(function (count) {
+                if (draft !== asked || openFolderId !== id) { return; }               /* changed again since */
+                if (count > 0) { setHold({ id: id, changes: changes, count: count }); }
+                else { setHold(null); save(id, changes, "deny"); }
+            });
+        }
+
+        /* Every save from the settings view. A refusal (another folder fills that bin, a bad pattern)
+           is said right here, since the folder list is hidden, and the saved values come back. */
+        var noteEl = document.getElementById("fsNote");
+        function setNote(text) {
+            if (!noteEl) { return; }
+            noteEl.textContent = text || "";
+            noteEl.hidden = !text;
+        }
+        function save(id, changes, decision) {
+            setNote("");
+            return Promise.resolve(handlers.onSaveFolder(id, changes, decision)).then(function (result) {
+                if (!result || result.ok !== false || openFolderId !== id) { return; }
+                resetDraft();
+                var entry = entryOf(lastView, id);
+                if (entry) { fillMore(entry.settings); }
+                setNote("Not saved: " + sentence(result.error));
+            });
+        }
+
+        /* The re-file hold (screens.md section 6): { id, changes, count } while it is asked. */
+        var held = null;
+        var holdEl = document.getElementById("fsHold");
+        var holdTitle = document.getElementById("fsHoldTitle");
+        function setHold(next) {
+            held = next;
+            if (holdEl) { holdEl.hidden = !held; }
+            if (held && holdTitle) {
+                holdTitle.textContent = "This moves " + thousands(held.count) + (held.count === 1 ? " item" : " items") +
+                                        " already in your project";
+            }
+        }
+        function answerHold(decision) {
+            if (!held) { return; }
+            var asked = held;
+            setHold(null);
+            save(asked.id, asked.changes, decision);
+        }
+        /* Opening the view, Cancel, and Back while held (the user, 2026-11-28): the saved values. */
+        function resetDraft() {
+            setHold(null);
+            var entry = entryOf(lastView, openFolderId);
+            if (!entry) { return; }
+            draft = { target: copyOf(entry.settings.target || { kind: "wrapper", binName: entry.name }),
+                      subfolders: entry.settings.subfolders || "nest" };
+            fillControls(entry);
+            drawExample(entry.id);
+        }
+        var applyMove = document.getElementById("btnApplyMove");
+        var newOnly = document.getElementById("btnNewOnly");
+        var cancelHold = document.getElementById("btnCancelHold");
+        if (applyMove) { applyMove.onclick = function () { answerHold("approve"); }; }
+        if (newOnly) { newOnly.onclick = function () { answerHold("deny"); }; }
+        if (cancelHold) { cancelHold.onclick = resetDraft; }
+
+        /* More options (screens.md section 6). None of these moves items, so each saves at once. */
+        var more = {
+            toggle: document.getElementById("btnMoreOptions"),
+            box: document.getElementById("fsMore"),
+            label: document.getElementById("fsLabel"),
+            types: document.getElementById("fsTypes"),
+            skip: document.getElementById("fsSkip"),
+            sequences: document.getElementById("fsSequences")
+        };
+        function setMore(open) {
+            if (more.box) { more.box.hidden = !open; }
+            if (more.toggle) { more.toggle.setAttribute("aria-expanded", open ? "true" : "false"); }
+        }
+        if (more.toggle) { more.toggle.onclick = function () { setMore(more.box.hidden); }; }
+
+        function fillMore(f) {
+            more.label.value = f.label === null || f.label === undefined ? "" : String(f.label);
+            more.types.value = f.allowedExtensions ? f.allowedExtensions.join(", ") : "";
+            more.skip.value = (f.ignoreFolders || []).join(", ");
+            more.sequences.checked = !!f.imageSequences;
+        }
+        function saveNow(changes) { if (openFolderId) { save(openFolderId, changes, null); } }
+        if (more.label) {
+            more.label.onchange = function () { saveNow({ label: more.label.value === "" ? null : parseInt(more.label.value, 10) }); };
+            more.types.onchange = function () {
+                var list = splitList(more.types.value, /[,\s]+/).map(function (e) { return e.replace(/^\./, ""); });
+                saveNow({ allowedExtensions: list.length ? list : null });
+            };
+            more.skip.onchange = function () { saveNow({ ignoreFolders: splitList(more.skip.value, /,/) }); };
+            more.sequences.onchange = function () { saveNow({ imageSequences: !!more.sequences.checked }); };
+        }
+        if (fs$.target) { fs$.target.onchange = draftChanged; }
+        if (fs$.subfolders) { fs$.subfolders.onchange = draftChanged; }
+        if (fs$.binPath) { fs$.binPath.onchange = draftChanged; }
+
+        function entryOf(view, id) {
+            return ((view.folders && view.folders.list) || []).filter(function (e) { return e.id === id; })[0] || null;
+        }
+
+        /* Only one view shows at a time; Back returns to Main. */
+        function showSettings(open) {
+            if (fs$.view) { fs$.view.hidden = !open; }
+            if (fs$.main) { fs$.main.hidden = !!open; }
+        }
+
+        function renderSettings(view) {
+            var entry = openFolderId ? entryOf(view, openFolderId) : null;
+            if (openFolderId && !entry) { openFolderId = null; }    /* the folder is gone */
+            showSettings(!!entry);
+            if (!entry) { return; }
+            var state = rowState(entry, !!view.pausedAt);
+            if (fs$.name) { fs$.name.textContent = entry.name; }
+            if (fs$.dot) { fs$.dot.className = "dot" + (state.dot ? " " + state.dot : ""); }
+            if (fs$.state) { fs$.state.textContent = entry.waiting ? "Waiting for your OK" : STATE_WORDS[entry.status] || ""; }
+            if (fs$.path) { fs$.path.textContent = entry.root + " · " + files(entry.files || 0); }
+            if (pauseFolderBtn) {
+                pauseFolderBtn.textContent = entry.status === "paused" ? "Resume this folder" : "Pause this folder only";
+                /* A deleted bin is answered under Needs you (Recreate), not here. */
+                pauseFolderBtn.hidden = !!entry.binDeleted;
+            }
+        }
+
+        /* Stop watching… asks what to do with its items, under Needs you (D11), so back to Main. */
+        var stopWatchingBtn = document.getElementById("btnStopWatching");
+        if (stopWatchingBtn) {
+            stopWatchingBtn.onclick = function () {
+                var id = openFolderId;
+                if (!id) { return; }
+                resetDraft();
+                openFolderId = null;
+                renderSettings(lastView);
+                handlers.onRemoveFolder(id);
+            };
+        }
+
+        /* Q2: one folder paused, on this machine. */
+        var pauseFolderBtn = document.getElementById("btnPauseFolder");
+        if (pauseFolderBtn) {
+            pauseFolderBtn.onclick = function () {
+                var entry = entryOf(lastView, openFolderId);
+                if (!entry) { return; }
+                if (entry.status === "paused") { handlers.onResumeFolder(entry.id); } else { handlers.onPauseFolder(entry.id); }
+            };
+        }
+
+        /* "Change settings first" (screens.md section 4), or a row: open that folder's settings. */
         function openFolder(id) {
             openFolderId = id;
-            renderFolders(lastView);
+            setNote("");
+            resetDraft();
+            var entry = entryOf(lastView, id);
+            if (entry) { fillMore(entry.settings); }
+            setMore(false);
+            renderSettings(lastView);
+        }
+        if (fs$.back) {
+            fs$.back.onclick = function () {
+                resetDraft();
+                openFolderId = null;
+                renderSettings(lastView);
+            };
+        }
+
+        function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+        function files(n) { return thousands(n) + (n === 1 ? " file" : " files"); }
+
+        /* Where a folder's files go, in the row's words (screens.md section 3; the user, 2026-11-28). */
+        function whereInto(f) {
+            var t = f.target || {};
+            if (t.kind === "wrapper") { return "Into bin \"" + t.binName + "\""; }
+            if (t.kind === "bin") { return "Into bin \"" + String(t.binPath).split("/").join(" ▸ ") + "\""; }
+            return "Into the top of the project";
+        }
+
+        /* A row's dot and dim line. The whole mirror paused: grey dots and plain counts (section 7). */
+        function rowState(entry, mirrorPaused) {
+            if (entry.binDeleted) { return { dot: "amber", line: "Its bin was deleted" }; }
+            if (entry.status === "error" && entry.overlaps) { return { dot: "red", line: "Not watched: it overlaps " + entry.overlaps }; }
+            if (entry.status === "paused") { return { dot: "", line: "Paused · " + files(entry.files || 0) }; }
+            if (mirrorPaused) { return { dot: "", line: whereInto(entry.settings) + " · " + files(entry.files || 0) }; }
+            if (entry.waiting) { return { dot: "ring", line: "Waiting for your OK · " + files(entry.waiting) }; }
+            if (entry.status === "offline") { return { dot: "amber", line: "Offline · " + files(entry.files || 0) + " kept as they are" }; }
+            if (entry.status === "error") { return { dot: "red", line: "Not watched: " + (entry.statusText || "") }; }
+            return { dot: "green", line: whereInto(entry.settings) + " · " + files(entry.files || 0) };
         }
 
         function renderFolders(view) {
@@ -245,7 +377,8 @@
                 els.folderNote.className = folders.noteKind || "dim";
             }
             if (!els.folders) { return; }
-            var signature = JSON.stringify(folders.list) + "|" + openFolderId;
+            var mirrorPaused = !!view.pausedAt;
+            var signature = JSON.stringify(folders.list) + "|" + mirrorPaused;
             if (signature === foldersSignature) { return; }       /* keeps an open editor's typing intact */
             foldersSignature = signature;
 
@@ -255,26 +388,18 @@
                 return;
             }
             folders.list.forEach(function (entry) {
-                var f = entry.settings;
-                var row = el("div", "item folder");
+                /* One clickable control per folder (screens.md section 3). */
+                var row = el("button", "folderRow");
                 row.folderId = entry.id;
-                row.onclick = function () {
-                    openFolderId = openFolderId === entry.id ? null : entry.id;
-                    renderFolders(view);
-                };
-                row.appendChild(el("div", "what wrap", (STATUS_MARK[entry.status] || "") + " " + entry.name));
-                var bits = [entry.path, targetSummary(f), f.subfolders || "nest"];
-                if (f.label !== null && f.label !== undefined) { bits.push("label " + f.label); }
-                row.appendChild(el("div", "why mono wrap", bits.join(" · ")));
-                /* D13: a mirror bin was deleted in the project. It is asked under Needs you; the row
-                   only says why the folder stopped, and it is not Paused (Q2). */
-                if (entry.binDeleted) {
-                    row.appendChild(el("div", "why wrap", "Its bin was deleted"));
-                } else if (entry.status !== "watching") {
-                    row.appendChild(el("div", "why wrap", entry.status + (entry.statusText ? ": " + entry.statusText : "")));
-                }
+                row.onclick = function () { openFolder(entry.id); };
+                var state = rowState(entry, mirrorPaused);
+                row.appendChild(el("span", "dot" + (state.dot ? " " + state.dot : "")));
+                var words = el("span", "words");
+                words.appendChild(el("span", "name wrap", entry.name));
+                words.appendChild(el("span", "line dim wrap", state.line));
+                row.appendChild(words);
+                row.appendChild(el("span", "chev", "›"));
                 els.folders.appendChild(row);
-                if (openFolderId === entry.id) { els.folders.appendChild(editorFor(entry)); }
             });
         }
 
@@ -525,6 +650,7 @@
             renderStatus(safe);
             renderAgo(safe);
             renderFolders(safe);
+            renderSettings(safe);
             renderNeedsYou(safe);
             renderButtons(safe);
         }

@@ -99,21 +99,28 @@
 
   details summary { color: var(--dim); cursor: pointer; }
 
-  .item.folder { cursor: pointer; }
-  .editor { border-left: 2px solid var(--line); margin: 0 0 6px 4px; padding: 4px 0 4px 8px; }
-  .editor .field { margin-bottom: 4px; flex-wrap: nowrap; }
-  .editor .flabel { min-width: 92px; }
-  .editor input[type=text] {
-    flex: 1; min-width: 0; padding: 4px 6px; background: var(--panel); color: var(--text);
+  /* A folder row: one clickable control (full styling in redesign phase 7). */
+  .folderRow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-bottom: 4px; }
+  .folderRow .words { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .folderRow .name { font-weight: 600; }
+  .folderRow .chev { color: var(--dim); }
+  .dot.ring { background: none; border: 1.5px solid var(--warn); }
+  /* Views: only one shows at a time. */
+  .view { display: flex; flex-direction: column; gap: 8px; }
+  #folderSettings .f { display: flex; flex-direction: column; gap: 3px; }
+  #folderSettings input[type=text] {
+    padding: 4px 6px; background: #1e1e1e; color: var(--text);
     border: 1px solid var(--line); border-radius: 3px; font: inherit;
   }
-  .editor .hint { font-size: 10px; margin: -2px 0 4px 100px; }
+  .need.hold { border-color: var(--accent); }
+  button.danger { color: #f08a80; }
   #folderNote.bad { color: var(--bad); }
   #folderNote.warn { color: var(--warn); }
 </style>
 </head>
 <body>
 
+<div id="mainView" class="view">
 <header>
   <h1>Bin Sync</h1>
   <div class="row">
@@ -162,6 +169,93 @@
   <div id="folders"></div>
   <div id="dropHint" class="dim" style="margin-top:4px">Drop a folder anywhere on this panel to watch it</div>
 </section>
+</div>
+
+<!-- A folder's settings (screens.md section 6). Shown instead of the main view. -->
+<section id="folderSettings" class="view" hidden>
+  <header>
+    <div class="row">
+      <button id="btnBack" class="quiet" aria-label="Back to folders">&larr;</button>
+      <h1 id="fsName"></h1>
+    </div>
+    <span class="row"><span id="fsDot" class="dot"></span><span id="fsState"></span></span>
+  </header>
+  <div id="fsPath" class="mono dim wrap"></div>
+  <div class="f">
+    <label for="fsTarget">Put its files in</label>
+    <select id="fsTarget">
+      <option id="fsTargetWrapper" value="wrapper"></option>
+      <option value="root">The top of the project</option>
+      <option value="bin">A bin that's already there…</option>
+    </select>
+  </div>
+  <div id="fsBinLine" class="f" hidden>
+    <label for="fsBinPath">Bin path (a/b)</label>
+    <input id="fsBinPath" type="text">
+  </div>
+  <div class="f">
+    <label for="fsSubfolders">Subfolders</label>
+    <select id="fsSubfolders">
+      <option value="nest">Become bins inside it</option>
+      <option value="flatten">All go into the same bin</option>
+      <option value="ignore">Are skipped</option>
+    </select>
+  </div>
+  <div id="fsExample" class="examples" hidden>
+    <div class="dim">For example</div>
+    <div id="fsExampleFile" class="mono"></div>
+    <div id="fsExampleWhere" class="mono"></div>
+  </div>
+  <div id="fsHold" class="need hold" role="alert" hidden>
+    <div id="fsHoldTitle" class="what"></div>
+    <div class="why">Clips in your sequences are not affected, only which bin they sit in.</div>
+    <div class="acts">
+      <button id="btnApplyMove" class="small primary">Apply and move</button>
+      <button id="btnNewOnly" class="small">New files only</button>
+      <button id="btnCancelHold" class="small quiet">Cancel</button>
+    </div>
+  </div>
+  <div id="fsNote" class="note warn" hidden></div>
+  <button id="btnMoreOptions" class="quiet" aria-expanded="false">More options</button>
+  <div id="fsMore" hidden>
+    <div class="f">
+      <label for="fsLabel">Colour label for new items</label>
+      <select id="fsLabel">
+        <option value="">None</option>
+        <option value="0">Violet</option>
+        <option value="1">Iris</option>
+        <option value="2">Caribbean</option>
+        <option value="3">Lavender</option>
+        <option value="4">Cerulean</option>
+        <option value="5">Forest</option>
+        <option value="6">Rose</option>
+        <option value="7">Mango</option>
+        <option value="8">Purple</option>
+        <option value="9">Blue</option>
+        <option value="10">Teal</option>
+        <option value="11">Magenta</option>
+        <option value="12">Tan</option>
+        <option value="13">Green</option>
+        <option value="14">Brown</option>
+        <option value="15">Yellow</option>
+      </select>
+    </div>
+    <div class="f">
+      <label for="fsTypes">Only these file types</label>
+      <input id="fsTypes" type="text" placeholder="All media files (leave empty)">
+      <span class="dim">For example: mov, mp4, wav</span>
+    </div>
+    <div class="f">
+      <label for="fsSkip">Skip folders named</label>
+      <input id="fsSkip" type="text" placeholder="e.g. Proxies, _old">
+    </div>
+    <div class="row"><input id="fsSequences" type="checkbox"><label for="fsSequences">Treat numbered images as one clip (image sequences)</label></div>
+  </div>
+  <div class="row" style="justify-content:space-between">
+    <button id="btnPauseFolder">Pause this folder only</button>
+    <button id="btnStopWatching" class="quiet danger">Stop watching…</button>
+  </div>
+</section>
 
 <section id="logCard" hidden>
   <div class="row" style="justify-content:space-between; color:var(--dim)">
@@ -196,8 +290,8 @@
 </details>
 
 <script src="js/panel.js?v=7"></script>
-<script src="js/ui.js?v=11"></script>
-<script src="js/panel-host.js?v=13"></script>
+<script src="js/ui.js?v=12"></script>
+<script src="js/panel-host.js?v=14"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>

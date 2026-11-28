@@ -90,12 +90,7 @@ function single(action, folders) {
                 "already in a sequence keep their length.",
             yesNo("Update the clip", "Leave it"));
     }
-    if (action.type === "refile") {
-        return card("refile", "", action, "This moves " + plural(action.count, "item") + " already in your project",
-            "You changed where " + where + " puts its files. Clips in your sequences are not affected, only which bin " +
-                "they sit in.",
-            yesNo("Apply and move", "New files only"));
-    }
+    /* A re-file is asked in the folder's settings, at the moment of the change (L12), never here. */
     if (action.type === "bigImport") {
         var folder = (folders || []).filter(function (f) { return f.id === action.folderId; })[0] || {};
         var big = card("bigImport", "", action, "Import " + thousands(action.count) + " files from " + where + "?",

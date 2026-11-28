@@ -192,12 +192,9 @@ test("an unwatch question after Premiere kept some offers Remove anyway for each
     assert.deepEqual(labels(card), ["Keep everything", "Remove 1 item and 1 bin", "Remove anyway: A001.mov", "Remove anyway: A002.mov"]);
 });
 
-/* Until phase 5 asks it in the folder's settings (user's wording, 2026-11-28). */
-test("a re-file is one entry", function () {
-    var card = one({ plan: { held: [{ type: "refile", count: 42, revision: 3, folderId: "f-foot", needsApproval: true }] } });
-    assert.equal(card.title, "This moves 42 items already in your project");
-    assert.equal(card.detail, "You changed where Footage puts its files. Clips in your sequences are not affected, only which bin they sit in.");
-    assert.deepEqual(labels(card), ["Apply and move", "New files only"]);
+/* Rewrites "a re-file is one entry": phase 5 asks it in the folder's settings, at the moment of the change (L12). */
+test("a re-file is never an entry", function () {
+    assert.deepEqual(build({ plan: { held: [{ type: "refile", count: 42, revision: 3, folderId: "f-foot", needsApproval: true }] } }), []);
 });
 
 /* screens.md section 5, "Grouping": every kind that groups, with its title and buttons. */
@@ -245,8 +242,8 @@ test("two or more cards of the same kind from the same folder are grouped, in th
     assert.deepEqual(labels(failed.items[0]), ["Try again", "Copy details", "Show in Explorer"]);
 });
 
-test("a big import, a deleted bin, stop watching and a re-file are never grouped", function () {
-    var entries = build({ plan: { held: [{ type: "refile", count: 2, folderId: "f-foot" }, { type: "refile", count: 3, folderId: "f-foot" }] } });
+test("a big import, a deleted bin and stop watching are never grouped", function () {
+    var entries = build({ plan: { held: [{ type: "bigImport", count: 201, examples: [], folderId: "f-foot" }, { type: "bigImport", count: 300, examples: [], folderId: "f-foot" }] } });
     assert.equal(entries.length, 2);
 });
 
@@ -270,7 +267,6 @@ test("every entry of every kind has at least one answer", function () {
                    { type: "changePath", rel: "n.mov", fromRel: "o.mov", folderId: "f-foot" },
                    { type: "removeBin", binPath: "Footage/D", folderId: "f-foot" },
                    { type: "extendSequence", name: "s_##.png", fromFrames: 1, frames: 2, seqKey: "s", folderId: "f-foot" },
-                   { type: "refile", count: 1, folderId: "f-foot" },
                    { type: "bigImport", count: 201, examples: [], folderId: "f-foot" }],
             mismatched: [{ rel: "m.png", folderId: "f-foot", detected: "jpeg" }],
             conflicts: [{ kind: "removed-in-project", rel: "x.mp4", folderId: "f-foot" }],
@@ -279,7 +275,7 @@ test("every entry of every kind has at least one answer", function () {
     });
     var kinds = entries.map(function (e) { return e.kind; }).sort();
     assert.deepEqual(kinds, ["bigImport", "binDeleted", "deletedFolder", "error", "gaveUp", "grownSequence", "mismatched",
-                             "refile", "removal", "removeRefused", "removedInProject", "rename", "unwatch"]);
+                             "removal", "removeRefused", "removedInProject", "rename", "unwatch"]);
     entries.forEach(function (e) { assert.ok(e.answers.length >= 1, e.kind + " has an answer"); });
 });
 

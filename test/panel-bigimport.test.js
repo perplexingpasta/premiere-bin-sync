@@ -52,6 +52,9 @@ test("a new folder of 201 files says \"Import 201 files from <folder>?\" and imp
         assert.ok(importBtn, "Import is offered");
         assert.equal(importBtn.className.split(" ").indexOf("primary") >= 0, true, "Import is the primary button");
         assert.ok(findButton(app.byId.needsYou, "Change settings first"), "Change settings first is offered");
+        /* screens.md section 4: the folder's row (built in phase 5). */
+        var row = textOf(app.byId.folders);
+        assert.ok(row.indexOf("Waiting for your OK · 201 files") >= 0, row);
 
         await quietly(3500);                 /* past one full check (3 s here) */
         assert.equal(app.context.allClips().length, 0, "nothing imported before the answer");
@@ -66,25 +69,15 @@ test("a new folder of 201 files says \"Import 201 files from <folder>?\" and imp
     }
 });
 
-/* Until phase 5 the settings view is the old folder editor: this checks only that it opened. */
-function fieldNamed(node, name) {
-    if (!node) { return null; }
-    if (node.name === name) { return node; }
-    var children = node.children || [];
-    for (var i = 0; i < children.length; i++) {
-        var found = fieldNamed(children[i], name);
-        if (found) { return found; }
-    }
-    return null;
-}
-
 test("\"Change settings first\" opens that folder's settings and still imports nothing", async function () {
     var app = bootWithShoot(201);
     try {
         await addShoot(app);
-        assert.equal(fieldNamed(app.byId.folders, "subfolders"), null, "the settings are closed");
+        assert.equal(panel.isShown(app.byId.folderSettings), false, "the settings are closed");
         findButton(app.byId.needsYou, "Change settings first").onclick();
-        assert.ok(fieldNamed(app.byId.folders, "subfolders"), "the folder's settings are open");
+        assert.ok(panel.isShown(app.byId.folderSettings), "the folder's settings are open");
+        assert.equal(textOf(app.byId.fsName), "Shoot", "for that folder");
+        assert.equal(textOf(app.byId.fsState), "Waiting for your OK");
 
         await new Promise(function (resolve) { setTimeout(resolve, 3500); });
         assert.equal(app.context.allClips().length, 0, "nothing imported");

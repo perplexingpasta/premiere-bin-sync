@@ -41,6 +41,8 @@
  *                     Leave it out to. The same rule: a file that changed is asked about again.
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
+ *   pausedAt          when someone pressed "Pause this folder only"; 0 = not paused. Kept here, on this
+ *                     machine, not in the shared sidecar (plan R2).
  *
  * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
  *
@@ -76,7 +78,8 @@ function emptyFolder() {
         deletedBins: {},
         ignored: {},
         leftOut: {},
-        appliedRevision: 1
+        appliedRevision: 1,
+        pausedAt: 0                 /* "Pause this folder only", on this machine; 0 = not paused */
     };
 }
 
