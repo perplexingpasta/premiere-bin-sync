@@ -461,16 +461,21 @@
                 }
 
                 var acts = el("div", "acts");
-                acts.appendChild(button(spec.yes.label, "small", function () {
-                    handlers.onApproval(action, spec.yes.decision);
-                }));
-                acts.appendChild(button(spec.no.label, "small", function () {
-                    handlers.onApproval(action, spec.no.decision);
-                }));
+                /* One answer per question: a double-click, or a late click on the other button
+                   before the list redraws, must not answer it a second time. */
+                var answered = false;
+                function answerWith(decision) {
+                    return function () {
+                        if (answered) { return; }
+                        answered = true;
+                        for (var i = 0; i < acts.children.length; i++) { acts.children[i].disabled = true; }
+                        handlers.onApproval(action, decision);
+                    };
+                }
+                acts.appendChild(button(spec.yes.label, "small", answerWith(spec.yes.decision)));
+                acts.appendChild(button(spec.no.label, "small", answerWith(spec.no.decision)));
                 if (spec.force && view.failureFor && view.failureFor(action)) {
-                    acts.appendChild(button(spec.force.label, "small", function () {
-                        handlers.onApproval(action, spec.force.decision);
-                    }));
+                    acts.appendChild(button(spec.force.label, "small", answerWith(spec.force.decision)));
                 }
                 row.appendChild(acts);
                 els.approvals.appendChild(row);

@@ -125,17 +125,23 @@ function mergePlans(entries) {
 
 /*
  * The one line a cycle sends to Premiere's Events panel (D17), or null when there is nothing worth
- * saying: "Bin Sync: 12 imported into SFX, 3 into Shoot; 2 failed - see the panel". Only imports
- * (an image sequence counts as one) and failures are news; bins and colours are not.
+ * saying: "Bin Sync: 12 imported into SFX, 3 into Shoot, 1 re-pointed; 2 failed - see the panel".
+ * Imports (an image sequence counts as one), re-points, removals and failures are news; bins and
+ * colours are not.
  */
 function notifyMessage(slice, results) {
     var perBin = {};
     var order = [];
     var failed = 0;
+    var repointed = 0;
+    var removed = 0;
     (slice || []).forEach(function (action, index) {
         var status = results && results[index] ? results[index].status : "unknown";
         if (status === "fail" || status === "refuse" || status === "unknown") { failed++; return; }
-        if (status !== "ok" || (action.type !== "import" && action.type !== "importSequence")) { return; }
+        if (status !== "ok") { return; }
+        if (action.type === "changePath") { repointed++; return; }
+        if (action.type === "remove") { removed++; return; }
+        if (action.type !== "import" && action.type !== "importSequence") { return; }
         var bin = action.binPath || "";
         if (perBin[bin] === undefined) { perBin[bin] = 0; order.push(bin); }
         perBin[bin]++;
@@ -143,6 +149,8 @@ function notifyMessage(slice, results) {
     var parts = order.map(function (bin, i) {
         return perBin[bin] + (i === 0 ? " imported into " : " into ") + (bin || "the project root");
     });
+    if (repointed) { parts.push(repointed + " re-pointed"); }
+    if (removed) { parts.push(removed + " removed from the project"); }
     var text = parts.join(", ");
     if (failed) { text += (text ? "; " : "") + failed + " failed - see the panel"; }
     return text ? "Bin Sync: " + text : null;

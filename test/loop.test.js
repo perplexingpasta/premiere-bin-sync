@@ -634,6 +634,19 @@ test("the Events line counts what landed per bin, and the failures, and says not
     assert.equal(loopModule.notifyMessage([], {}), null);
 });
 
+test("the Events line also says what your answers did: re-pointed and removed items", function () {
+    var slice = [
+        { type: "import", rel: "a.wav", binPath: "SFX" },
+        { type: "changePath", rel: "extra/b.png", fromRel: "b.png" },
+        { type: "changePath", rel: "extra/c.png", fromRel: "c.png" },
+        { type: "remove", rel: "gone.mp4" }
+    ];
+    var results = { 0: { status: "ok" }, 1: { status: "ok" }, 2: { status: "ok" }, 3: { status: "ok" } };
+    assert.equal(loopModule.notifyMessage(slice, results),
+                 "Bin Sync: 1 imported into SFX, 2 re-pointed, 1 removed from the project");
+    assert.equal(loopModule.notifyMessage([slice[1]], { 0: { status: "ok" } }), "Bin Sync: 1 re-pointed");
+});
+
 test("the loop sends one Events line per cycle that applied imports, and none on a quiet one", async function () {
     var h = harness({ plans: [planOf([action("import", { binPath: "SFX" }), action("import", { rel: "b.mp4", binPath: "SFX" })])] });
     await h.loop.tick();

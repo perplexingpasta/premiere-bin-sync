@@ -735,10 +735,12 @@ function plan(input) {
     /* ---------- 4. bins that no longer correspond to anything on disk ---------- */
     var liveBins = removalsBlocked ? {} : binsOnDisk(snapshot, settings, aliases);
     /* A bin still holding the mirror's own items whose files are on disk is not orphaned - after a
-       "no" to re-filing, the old bins keep their items, and the host would only refuse to delete them. */
+       "no" to re-filing, the old bins keep their items, and the host would only refuse to delete them.
+       Nor is a bin holding an item whose file is gone but which you chose to keep (Keep it). */
     Object.keys(state.files).forEach(function (rel) {
         var record = state.files[rel];
-        if (record && record.binPath && snapshot.files[rel]) {
+        var kept = approvals[rel] && approvals[rel].decision === "deny";
+        if (record && record.binPath && (snapshot.files[rel] || kept)) {
             paths.binAncestors(record.binPath).forEach(function (b) { liveBins[b] = true; });
         }
     });

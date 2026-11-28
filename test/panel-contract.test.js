@@ -671,6 +671,12 @@ test("the panel shows a question, and the button in the list gets the removal do
         var acts = item.children[item.children.length - 1];
         assert.ok(acts.children.length >= 2, "a question offers a yes and a no");
         acts.children[0].onclick();
+        /* A double-click, or a late click on the other button, must not answer a second time. */
+        acts.children[0].onclick();
+        acts.children[1].onclick();
+        acts.children.forEach(function (b) { assert.equal(b.disabled, true, "every button is off after one answer"); });
+        assert.equal(app.byId.log.text().split("Approved: b-rolls/doomed.mp4").length, 2, "answered once: " + app.byId.log.text());
+        assert.ok(app.byId.log.text().indexOf("Not doing it") < 0, "the second button did nothing");
 
         await waitFor("the removal to happen", function () {
             return app.context.itemAt("b-rolls", "doomed.mp4") === null;

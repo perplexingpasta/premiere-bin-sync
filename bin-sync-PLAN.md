@@ -781,7 +781,7 @@ Tasks:
 Run in this order and record the results in section 14.8 (tick only
 what was actually watched):
 
-1. [x] `node --test test/*.test.js` → all pass. Record the count. 284 pass, 2026-11-28.
+1. [x] `node --test test/*.test.js` → all pass. Record the count. 286 pass, 2026-11-28.
 2. [x] Fresh copy-install on this PC (`install.cmd`, not `-Dev`), restart Premiere, and the panel's
        self-test passes. 2026-11-28 07:52: loaded from the AppData copy (a real folder, not a
        link), "Escape self-test: 9 vectors agree".

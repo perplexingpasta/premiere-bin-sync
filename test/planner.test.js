@@ -320,6 +320,24 @@ test("a bin the mirror created is removed once its folder is gone - after remova
     assert.equal(result.stats.binsToRemove, 2);
 });
 
+test("a bin holding an item you chose to keep is not offered for deletion", function () {
+    /* Seen in Premiere: Keep it on a deleted file, then a question to delete the bin it sits in. */
+    var state = withLiveFile(stateModule.emptyFolder());
+    state.binsCreated = ["b-rolls", "projects/A/clips"];
+    state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
+    markAbsent(state, "b-rolls/x.mp4");
+    stateModule.setApproval(state, "b-rolls/x.mp4", "deny", planner.sizeTimeKey(10, OLD), "test");
+    var project = {
+        items: [liveItem(), { nodeId: "n1", name: "x.mp4", binPath: "b-rolls", mediaPath: path.join(ROOT, "b-rolls/x.mp4") }],
+        bins: ["b-rolls", "projects", "projects/A", "projects/A/clips"]
+    };
+
+    var result = run({ previous: snapWithLiveFile(), snapshot: snapWithLiveFile(), project: project, state: state });
+
+    assert.deepEqual(result.actions.map(function (a) { return a.type + ":" + (a.binPath || a.rel); }),
+                     ["removeBin:projects/A/clips"], "the kept item's bin stays; an empty one is still asked about");
+});
+
 test("an item you deleted in the project is a question, not a silent re-import", function () {
     var state = stateModule.emptyFolder();
     state.files["b-rolls/x.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1" };
