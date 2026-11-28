@@ -96,6 +96,27 @@ this split: **`panel-host.js` decides, `ui.js` draws.**
    request without the user's explicit yes. At the end of each phase, show the user one short list
    (repo, branch, action) and wait. Suggested: one branch for the redesign, one commit per phase.
 10. **Talk to the user simply.** Plain words, short sentences, no jargon (the user's standing rule).
+11. **If the spec does not say, ask.** Wording comes from `screens.md`. Behaviour comes from this
+    plan and `CONTEXT.md`. If neither covers a case, stop and ask the user. Do not invent wording
+    or behaviour and carry on.
+
+### Working across chats
+
+The whole plan does not fit in one conversation. Plan on **one phase per chat**.
+
+- **Starting a chat:** read this file top to bottom, then the Progress table. The first phase not
+  marked "done" is the one to work on. If it says "in progress", read its Notes, run the suite, and
+  carry on from the first test in that phase's list that is not written yet.
+- **Ending a chat, or a phase:** update the Progress table: status, test counts, the commit if
+  there is one, and in Notes anything the next agent must know. That means tests reordered or
+  rewritten (and which old test each one replaced), surprises, and open questions for the user. The
+  table is the only handover. Nothing else carries over between chats.
+- **Mid-phase handover:** leave the suite green, or write down exactly which test is red and why.
+  Never hand over with uncommitted, unexplained changes. Ask the user to commit first, or list the
+  changed files in Notes.
+- **Premiere checks:** if the agent cannot drive Premiere, it writes the steps for the user, waits
+  for them to run, then reads the log file to confirm. It never marks a Premiere check passed
+  without having seen the result.
 
 ### Running the tests
 
@@ -137,8 +158,8 @@ Defaults taken without asking (the user saw these with the mockup and did not ob
 - Activity keeps the **last 200 lines**. The log file keeps everything.
 - The panel gets an **icon** in the manifest.
 - Buttons are **28 px** tall, like Premiere's own panels.
-- Folder settings gets **"Pause this folder only"**, using the per-folder `enabled` setting that
-  exists today.
+- Folder settings gets **"Pause this folder only"**. It is saved on this machine, in the memory
+  (see R2), not in the sidecar's shared `enabled` setting.
 
 ### Settled after the plan was written (user, 2026-11-28: "go with your recommendations")
 
@@ -148,6 +169,7 @@ Defaults taken without asking (the user saw these with the mockup and did not ob
 | Q2 | "Pause this folder only" uses the word **Paused** for one folder, but `CONTEXT.md` said Paused is the whole mirror. | **The glossary is widened** (already done in `CONTEXT.md`): Paused is the mirror, or one watch folder, stopped because someone pressed Pause. A folder stopped because its bin was deleted is **not** Paused. Its row says "Its bin was deleted", and it is a Needs you item with Recreate / Stop watching. |
 | Q3 | README says `%LOCALAPPDATA%\PremiereBinSync\settings.json` holds machine-wide defaults, but **no code reads that file today**. `config.defaults()` only takes overrides from the test seam (`window.__binsyncConfig`, `panel-host.js:953`). L4 (scan timing) and L15 (the `dev` switch) both rely on this file. | **Phase 6 adds a small reader.** It reads the file if it is there, checks each value, ignores the ones it does not know and says so in Activity. A missing file means plain defaults. |
 | R1 | A senior review of this plan (user, 2026-11-28: "yes"). | Six changes, written into the phases below: **(1)** the panel redraws a part only when what it shows changed, so focus, open lists and unsaved settings survive a check (phases 1, 3, 5). Today every check clears and rebuilds every list. **(2)** No flashing "Checking…": the status changes only when there is real work (phase 1). The status area is read aloud, so a flicker would be announced every time. **(3)** Short Premiere checks at the end of phases 2 and 4, not only in phase 8. **(4)** The review list shows no "used in N sequences" note: the panel only learns that after Premiere refuses a removal, and finding out earlier means scanning every sequence. **(5)** "N things need you" counts cards, not files. **(6)** A "could ship here" mark after phase 5. Also cut: no new list of every bin for "A bin that's already there…" (keep the old editor's text box), Premiere's version comes from CEP's host info (no new ExtendScript), and the old pill waits in the tests move to one helper in phase 0 instead of one failing test each. |
+| R2 | A check that a fresh agent could build this without guessing (user, 2026-11-28: "go"). | **(1)** `screens.md` section 5 now has the wording for every kind of card and every group, so no card text is invented. **(2)** `screens.md` section 8 now lists which events get an Activity line. Everything else goes to the log file only. **(3)** `loop.js` may report how many files it is adding (phase 1), so the status can say "Adding 12 files…". Today it only says "busy". **(4)** `boot()` hands the panel the real `require`, so phase 0 adds a way to swap in fakes for Explorer and the clipboard. **(5)** The new module is `engine/needsyou.js`, not `inbox.js`, because `CONTEXT.md` lists "inbox" as a word to avoid. **(6)** **"Pause this folder only" is saved on this machine**, in the memory (`memory.folders[id].pausedAt`), like the main Pause. The sidecar's `enabled` is shared with anyone who opens the project, so it is kept only for "its bin was deleted" (`pausedReason: "bin-deleted"`). This matches `CONTEXT.md`: Paused is "remembered for that project on that machine". |
 | — | The mockup's HTML files are not Markdown and do not open on their own. | **[`docs/design/screens.md`](design/screens.md) is the reference**: every screen's text, buttons and layout, plus a link to the live mockup. **[`docs/design/screens/`](design/screens/) holds plain HTML copies** that open in any browser, for looking. |
 
 ---
@@ -159,13 +181,15 @@ A seam is the public edge a test works through. Tests go only here.
 | Seam | What a test does | Why here |
 |---|---|---|
 | **S1. The booted panel**: the real `index.html` scripts, loaded the way Premiere loads them, with the mock Premiere, a temp folder on disk and a temp memory folder. The harness `boot()` is in `test/panel-contract.test.js`. | It reads what the user would read (the status text, Needs you entries, folder rows, Activity) and presses what the user would press (`onclick` on a button found **by its label**). It checks the result in the mock project, on disk, in the sidecar and in the memory file. | This is the product as a user meets it. It catches wiring mistakes that unit tests miss, and every one of those happened at least once during v2. Most tests in this plan live here. |
-| **S2. Engine modules through their exports**: `planner.plan()`, `memory.load/save`, `watchconfig`, `config.defaults()`, and two new small modules: `engine/inbox.js` and `engine/fixname.js`. | It calls the function with plain inputs and checks the plain output, or the files it wrote in a temp folder. | Grouping rules have many cases, and the rename has dangerous edge cases. Testing every case through the DOM stub would be slow and fragile. These cases get unit tests, plus **one** panel test each to prove the wiring. |
+| **S2. Engine modules through their exports**: `planner.plan()`, `memory.load/save`, `watchconfig`, `config.defaults()`, and two new small modules: `engine/needsyou.js` and `engine/fixname.js`. | It calls the function with plain inputs and checks the plain output, or the files it wrote in a temp folder. | Grouping rules have many cases, and the rename has dangerous edge cases. Testing every case through the DOM stub would be slow and fragile. These cases get unit tests, plus **one** panel test each to prove the wiring. |
 | **S3. Static checks of the shipped files**: `index.html`, `manifest.xml`, and `ui.js` as text. | It reads the files and checks rules: every field has a label, the status area has `aria-live`, icon buttons have names, the manifest's icon files exist, there is no `innerHTML`. | Accessibility rules are properties of the markup. A static check is exact and cheap. |
 
 **Mocked only at the system edge:** Premiere (the existing mock), and three Windows calls the panel
 makes: opening Explorer, opening the log file, and the clipboard. These go through one
-`openExternal` / `copyText` helper in `panel-host.js` that uses `require("child_process")`. Tests
-pass a fake through the `require` that `boot()` already injects. Nothing inside the engine is mocked.
+`openExternal` / `copyText` helper in `panel-host.js` that uses `require("child_process")`. Today
+`boot()` hands the panel Node's real `require`, so it cannot fake these yet. Phase 0 adds a
+`boot({ fakes: { child_process: … } })` option that wraps `require` and returns the fake for that one
+name. Nothing inside the engine is mocked.
 
 **What these seams cannot prove:** how the panel looks, real focus order, and real CEP behaviour
 (clipboard, Explorer, drag and drop). Those are checked by eye in Premiere in phase 8.
@@ -212,7 +236,10 @@ do either yet. Changing the harness while product code also changes would hide w
    `pill.textContent === "watching"` wait in the suite to it. For now it reads the pill, so the
    suite stays green. Phase 1 changes only this helper to read the status sentence. This is a test
    tidy-up with no behaviour change, so it gets no failing test of its own.
-5. The seams (Q1) are already confirmed: no step here.
+5. Add a `fakes` option to `boot()`: `boot({ fakes: { child_process: fakeChildProcess } })`. The
+   panel gets a `require` that returns the fake for a named module and the real one for everything
+   else (section 2). Nothing uses it until phase 4.
+6. The seams (Q1) are already confirmed: no step here.
 
 **Verify (agent runs these):**
 
@@ -267,6 +294,12 @@ Pause button (L13).
   phase 2), working, needs you (in phase 3), error, offline, up to date. **The order of those checks
   is the spec**: an error beats offline, and offline beats up to date. "Working" means the check
   has files to add or change, never only that a check is running.
+- `loop.js` (the one engine change in this phase, R2): just before it applies a chunk, publish the
+  status once more with `adding: N`, where N is the number of import actions still to run in this
+  check. It is 0 or missing otherwise. Today the loop publishes only when a check ends, with
+  `busy`, which is not enough to say "Adding 12 files…". Add one S2 test in
+  `test/loop.test.js`: `the loop reports how many files it is
+  about to add`.
 - `ui.js`: redraw a section only when what it would draw has changed. Keep it simple: build a
   short text signature of the section's content, and skip the redraw if it matches the last one.
   Later phases rely on this for open lists and unsaved settings.
@@ -369,27 +402,28 @@ one button, and questions of the same kind from the same folder are asked togeth
 `renderUnwatch`. `panel-host.js` `answer`, `retry`, `approvalKey`, `answerUnwatch`,
 `recreateFolder`, `stopAfterDelete`.
 
-**New module `extension/engine/inbox.js`** (pure, no DOM). It has one export,
+**New module `extension/engine/needsyou.js`** (pure, no DOM). It has one export,
 `build({ plan, unwatch, folders, memory, lastError }) → entries`. Each entry is
 `{ key, kind, folderId, title, detail, items: [...], answers: [{ label, decision }] }`. The words
 live here, not in `ui.js`, so they can be tested without the DOM. `ui.js` only draws entries.
 
 **Red → green, in this order:**
 
-1. S2 `inbox`: `one removal is one entry that names the file`.
-2. S2 `inbox`: `12 removals from Footage are one entry: "12 files were deleted from Footage"`
+1. S2 `needsyou`: `one removal is one entry that names the file`.
+2. S2 `needsyou`: `12 removals from Footage are one entry: "12 files were deleted from Footage"`
    with the answers Remove all 12 / Keep all / Review each…
-3. S2 `inbox`: `removals from two folders are two entries`.
-4. S2 `inbox`: `a removal Premiere refused offers "Remove anyway (also takes it out of sequences)"`.
-5. S2 `inbox`: `a gave-up file is an entry with Try again and Copy details`.
-6. S2 `inbox`: `a mismatched file is an entry with Show in Explorer and Ignore`
+3. S2 `needsyou`: `removals from two folders are two entries`.
+4. S2 `needsyou`: `a removal Premiere refused becomes "Premiere kept A001.mov because it's used in a sequence" with Remove anyway and Keep it`.
+5. S2 `needsyou`: `a gave-up file is an entry with Try again and Copy details`.
+6. S2 `needsyou`: `a mismatched file is an entry with Show in Explorer and Ignore`
    (Rename it for me arrives in phase 4).
-7. S2 `inbox`: `a removed-in-project file is an entry`. `a moved-in-project item is not`.
-8. S2 `inbox`: `an unwatch question, a renamed file, a bin gone from disk, a grown image sequence, a big import and a folder whose bin was deleted are each one entry`.
-   Wording comes from `REQUIRES` today, rewritten in the style of `screens.md` section 5: what happened, then what the
-   answer does.
-9. S2 `inbox`: `a loop error is an entry with Try again and Copy details`.
-10. S2 `inbox`: `every entry of every kind has at least one answer` (a table of one example per kind).
+7. S2 `needsyou`: `a removed-in-project file is an entry`. `a moved-in-project item is not`.
+8. S2 `needsyou`: `an unwatch question, a renamed file, a bin gone from disk, a grown image sequence, a big import and a folder whose bin was deleted are each one entry`.
+   **All card and group wording comes from `screens.md` section 5** ("The other kinds of card" and
+   "Grouping"). Copy it as literals into the tests. If a case comes up that section 5 does not
+   cover, stop and ask the user for the wording. Do not invent it.
+9. S2 `needsyou`: `a loop error is an entry with Try again and Copy details`.
+10. S2 `needsyou`: `every entry of every kind has at least one answer` (a table of one example per kind).
 11. S1: `Remove all removes every item in the group in one go` (rewrites "the panel shows a
     question, and the button in the list gets the removal done"). Keep its double-click check:
     one click answers once, and every button in that entry turns off.
@@ -410,7 +444,7 @@ live here, not in `ui.js`, so they can be tested without the DOM. `ui.js` only d
 - `ui.js`: one `renderNeedsYou(entries)`. Remove the `approvals`, `flagged`, `mismatch` and
   `conflicts` cards and their render functions. Remove the Preview card from the main view
   (Preview changes in the ⋯ menu shows its result in Activity; see phase 6).
-- `panel-host.js`: build the view's `needsYou` with `inbox.build`. A group answer calls the
+- `panel-host.js`: build the view's `needsYou` with `needsyou.build`. A group answer calls the
   existing `answer(action, decision)` once per action in the group. **No new answer path.** The
   removal machinery is proven in Premiere, so it is not rebuilt.
 - `index.html`: one `needsYou` section (hidden when empty), with a section label.
@@ -419,7 +453,7 @@ live here, not in `ui.js`, so they can be tested without the DOM. `ui.js` only d
 
 - [ ] Full suite green. Every rewritten test is listed with the one it replaced.
 - [ ] `grep -n 'flaggedCard\|mismatchCard\|conflictsCard\|"approvals"' extension test` prints nothing.
-- [ ] Test 10 covers every `kind` that `inbox.build` can return. Check by reading `inbox.js`.
+- [ ] Test 10 covers every `kind` that `needsyou.build` can return. Check by reading `needsyou.js`.
 - [ ] ADR 0004 still holds: no test or code path removes, re-points or deletes without an answer.
       Check by reading `git diff` for `approved: true` and `decision` defaults.
 - [ ] Contract test, `innerHTML` grep, diff read. Ask about a commit.
@@ -464,7 +498,7 @@ It returns `{ ok: true, newPath }` or `{ ok: false, reason }`.
 
 - `memory.js`: per folder, `ignored` and `leftOut`, each `{ rel: fingerprint }`, plus repair code
   for old files.
-- `inbox.js`: skip entries whose rel and fingerprint match `ignored` / `leftOut`. Add Rename it for
+- `needsyou.js`: skip entries whose rel and fingerprint match `ignored` / `leftOut`. Add Rename it for
   me to mismatched entries (only when `suggestExtension` is known) and Import it again / Leave it
   out to removed-in-project entries.
 - `panel-host.js`: the handlers, and one `openExternal(kind, path)` and one `copyText(text)` at the
@@ -521,10 +555,18 @@ mode**, **Re-file**, **Unwatch**. `ui.js` `editorFor`, `renderFolders`. `panel-h
     No new list of every bin: big projects have hundreds (R1).
 12. `unsaved changes in the settings view survive a check` (R1, using phase 1's redraw rule).
 13. `Pause this folder only stops just that folder; its row says Paused and the others keep going`
-    (Q2: Paused here means someone pressed this folder's Pause).
-14. `Stop watching… asks the unwatch question` (the existing unwatch tests keep passing, started
+    (Q2: Paused here means someone pressed this folder's Pause). Check that the sidecar is
+    **unchanged** and the memory file holds `folders[id].pausedAt` (R2: a folder pause is saved on
+    this machine only).
+14. `a paused folder stays paused when the panel opens again, and Resume this folder brings in
+    what arrived meanwhile`.
+15. S2 `memory`: `a memory file written before folder pausedAt existed loads every folder as not paused`.
+16. `a sidecar from an older version with enabled: false and no reason shows that folder as Paused,
+    and Resume sets enabled back to true`. The old panel's Pause wrote to the sidecar, so old
+    projects can have this.
+17. `Stop watching… asks the unwatch question` (the existing unwatch tests keep passing, started
     from the new button).
-15. `a folder that overlaps another is refused with a sentence, and the sidecar is left as it was`
+18. `a folder that overlaps another is refused with a sentence, and the sidecar is left as it was`
     (existing test, new place).
 
 **Build:**
@@ -535,6 +577,12 @@ mode**, **Re-file**, **Unwatch**. `ui.js` `editorFor`, `renderFolders`. `panel-h
 - `panel-host.js`: `previewRefile(id, changes)` runs `planFolder` with the changed settings and
   reads the refile count. Apply and move / New files only save through `editSidecar`, then answer
   that revision's refile approve / deny with the existing answer mechanism.
+- `memory.js`: `pausedAt` per folder in `memory.folders[id]` (0 = not paused), plus repair code
+  for old files.
+- `panel-host.js`: a folder paused in the memory is left out of the folders handed to the loop,
+  the same way a sidecar `enabled: false` folder is today. "Pause this folder only" never writes
+  `enabled: false` to the sidecar. Only a deleted mirror bin does that, with
+  `pausedReason: "bin-deleted"`, as today.
 - `index.html`: a `folderSettings` view section. Remove the inline editor markup.
 
 **Verify:**
@@ -565,13 +613,16 @@ in `startup`. `config.js`. README "The files it keeps". Q3 (add the reader).
 2. S1: `the developer buttons are hidden unless dev is on`.
 3. S1: `with dev on, the developer buttons work as before` (the existing self-test and export
    index tests, booted with `dev: true`).
-4. S1: `Activity lists what happened, newest first`.
+4. S1: `Activity lists what happened, newest first`. Which events get a line, and their wording,
+   come from `screens.md` section 8, "What gets an Activity line". Add one test per event row as
+   the code for it is wired, plus `timings, the project index and start-up lines never reach
+   Activity`.
 5. S1: `Activity keeps the last 200 lines; the log file keeps every line`
    (rewrites "every log line also lands in the day's panel log file…").
 6. S1: `no Activity line shows an internal word`. The words come from an independent list:
    `ensureBin`, `changePath`, `removeBin`, `refile`, `extendSequence`, `bigImport`, `nodeId`,
-   `undefined`, `[object`. Rewrite the lines that fail, one at a time, in plain words, and update
-   the log-wording assertions that depended on them.
+   `undefined`, `[object`. Run it against every event row in `screens.md` section 8. The log file's
+   own wording does not change, so the existing log-wording tests stay as they are.
 7. S1: `Preview changes adds one Activity line saying what the mirror would do, and changes nothing`.
 8. S1 (edge mocked): `Open log file opens today's log`.
 9. S1 (edge mocked): `Copy details for a bug report copies the panel version, Premiere's version and the last 50 lines`.
@@ -582,6 +633,10 @@ in `startup`. `config.js`. README "The files it keeps". Q3 (add the reader).
 
 - `ui.js`: `renderActivity(lines)`, a view section with Back, a list of lines and the two buttons.
   The log helper keeps writing every line to the log file exactly as today.
+- `panel-host.js`: a separate `activity(text, kind)` helper, called only at the events in
+  `screens.md` section 8. It keeps the last 200 lines in memory for the view (not on disk) and also
+  writes the line to the log file. Activity is **not** a filter over `log()`: the old log lines
+  stay as they are, and the plain sentences are written fresh.
 - `index.html`: an `activity` view. The developer `<details>` gets `hidden` unless `dev` is on.
   The old `log` card and `btnClear` go away.
 - `config.js`: a `readSettings(stateDir)` that `panel-host.js` passes into `config.defaults()`
@@ -682,6 +737,7 @@ file afterwards. A check passes only when its log line or project state has actu
 
 ## Out of scope
 
-UXP port, macOS, light theme, custom keyboard shortcuts, and any engine change beyond the
-`bigImport` hold (phase 2), `pausedAt` / `ignored` / `leftOut` in memory, `fixname.js`,
-`inbox.js`, and the settings file reader (phase 6).
+UXP port, macOS, light theme, custom keyboard shortcuts, and any engine change beyond these:
+the `adding: N` count in the loop's status (phase 1), the `bigImport` hold (phase 2), `pausedAt`
+for the project and per folder plus `ignored` / `leftOut` in memory, `fixname.js`, `needsyou.js`,
+and the settings file reader (phase 6). Anything else: stop and ask (rule 11).

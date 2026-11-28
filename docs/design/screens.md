@@ -116,6 +116,41 @@ empty, the status goes back to green **Up to date** with the detail "Nothing nee
 | Removed in project | **You removed interview_02.mp4 from the project**. "The file is still in Footage. Bin Sync won't add it back unless you say so." | **Import it again**, **Leave it out** |
 | Gave up / error (red border, red dot) | **Couldn't import drone_04.mov**. "Premiere said "The file format is not supported." Tried 3 times, now waiting for you." | **Try again**, **Copy details**, **Show in Explorer** (quiet) |
 
+**The other kinds of card.** These are not drawn in the mockup. Their wording is written here so
+the build does not have to invent it (added 2026-11-28, after the plan review). The same pattern
+applies: a bold "what happened" line, a dim "what the answer does" line, then the buttons. The first
+button is primary.
+
+| Card | Text | Buttons |
+|---|---|---|
+| A file renamed on disk | **A001.mov was renamed to A001_v2.mov in Footage**. "Following the rename keeps every clip in your sequences linked. Otherwise it's added as a new clip and the old one goes offline." | **Follow the rename**, **Add as a new clip** |
+| A file moved on disk (found by its name) | **A001.mov moved from Day1 to Day2 in Footage**. Same dim line, with "move" in place of "rename". | **Follow the move**, **Add as a new clip** |
+| A folder deleted on disk, its bin still in the project | **The folder Day3 was deleted from Footage**. "Its bin "Footage ▸ Day3" is still in your project. Delete the bin too?" | **Delete the bin**, **Keep it** |
+| An image sequence that grew | **render_####.png grew from 120 to 240 frames**. "The clip in your project still has 120 frames. Updating it keeps the same clip. Clips already in a sequence keep their length." | **Update the clip**, **Leave it** |
+| A removal Premiere refused | **Premiere kept A001.mov because it's used in a sequence**. "Removing it anyway also takes its clips out of every sequence that uses it." | **Remove anyway**, **Keep it** |
+| A mirror bin deleted in the project | **The bin "Footage" was deleted in your project**. "Bin Sync stopped adding to it. Recreate the bin to bring its files back, or stop watching Footage." | **Recreate the bin**, **Stop watching…** |
+| Stop watching | **You stopped watching Footage**. "Its 168 items and 14 bins are still in your project. Keep them, or remove them. Clips used in a sequence are kept and asked about again." | **Keep everything**, **Remove 168 items and 14 bins** |
+| … after Premiere kept some | An extra dim line: "Kept because they're used in a sequence: A001.mov, A002.mov." | One **Remove anyway: A001.mov** per kept file |
+| A mismatched file whose real type is unknown | **clip.mov isn't a file Premiere can open**. "Its contents don't match its name, and Bin Sync can't tell what it really is." | **Show in Explorer**, **Ignore** |
+| An error while checking | **Something went wrong while checking**. "<the reason, in Premiere's or the system's words>. Bin Sync tries again on the next check." | **Try again**, **Copy details** |
+
+**Grouping.** Two or more cards of the same kind from the same watch folder become one card. Its
+title counts them, and its buttons act on all of them. **Review each…** opens the single cards,
+with their own buttons, in the review list.
+
+| Kind | Group title | Group buttons |
+|---|---|---|
+| Deleted files | **12 files were deleted from Footage** | **Remove all 12**, **Keep all**, **Review each…** |
+| Renamed or moved files | **5 files were renamed or moved in Footage** | **Follow all 5**, **Add all as new clips**, **Review each…** |
+| Deleted folders | **3 folders were deleted from Footage** | **Delete all 3 bins**, **Keep them**, **Review each…** |
+| Grown image sequences | **2 image sequences grew in Renders** | **Update both** (3 or more: **Update all 3**), **Leave them**, **Review each…** |
+| Mismatched files | **4 files in Footage have the wrong extension** | **Rename all 4 for me** (only when every one has a known fix), **Review each…** |
+| Removed in project | **You removed 6 files of Footage from the project** | **Import them again**, **Leave them out**, **Review each…** |
+| Gave up | **Couldn't import 3 files from Footage** | **Try again**, **Copy details**, **Review each…** |
+
+Never grouped: a big import, a deleted mirror bin, stop watching and an error. There is only ever
+one of each per folder.
+
 - Footer on this screen: "Folders" (back to Main) and "Activity ›".
 
 ## 6. Folder settings
@@ -186,3 +221,26 @@ Opened from the footer link or the ⋯ menu.
 
 - Footer: **Open log file**, **Copy details for a bug report**.
 - Keeps the last 200 lines. The log file keeps everything.
+
+**What gets an Activity line.** Activity is not a copy of the log. A line is added only when one of
+these happens, and the same line also goes to the log file:
+
+| Event | Example line | Dot |
+|---|---|---|
+| Files imported in a check (one line per bin) | Added 3 files to Footage ▸ Day2 | green |
+| Bins created | Made 2 new bins in Footage | green |
+| Changed files re-read | Refreshed 2 clips whose files changed | green |
+| A rename or move followed, a bin renamed to match | Followed your rename: SFX → Sound FX | green |
+| Removals done after a yes | Removed 12 items from the project (you said yes) | green |
+| An item moved to another bin in Premiere | You moved A003_C002.mov to bin "Selects". It stays there. | grey |
+| A watch folder added or stopped | Started watching Footage (168 files) / Stopped watching Footage | green / grey |
+| Pause, Resume (mirror or one folder) | Paused / Resumed / Paused Renders only | grey |
+| A folder offline, and back | Renders went offline. Nothing was removed. / Renders is back | amber / green |
+| A file renamed by "Rename it for me" | Renamed logo.png to logo.jpg | green |
+| Gave up on a file | Couldn't import drone_04.mov after 3 tries | red |
+| An error while checking | Couldn't check the project: <reason> | red |
+| Preview changes | Preview: would add 14 files and make 2 bins. Nothing was changed. | grey |
+| A settings file value ignored | Ignored "colour" in settings.json: not a setting Bin Sync knows | amber |
+
+Everything else goes to the log file only: timings, the project index, start-up, the host layer,
+self-tests, developer buttons and memory notes.
