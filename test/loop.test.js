@@ -760,6 +760,27 @@ test("a file still settling, work left over, or a waiting image sequence is look
     }
 });
 
+test("a manual cycle that leaves work over carries on after settleMs, not at the next safety scan", async function () {
+    /* Seen in Premiere: after Import on a big folder, the first 20 came in and the rest waited a
+       whole minute, because the answer ran its own cycle and the timer was still the safety scan. */
+    var h = harness({ safetyScanMs: 60000, budgetActions: 20, plans: [planOf([]), planOf(someImports(30))] });
+    h.loop.start();
+    await fire(h);
+    assert.equal(h.calls.timer.ms, 60000, "quiet: the safety scan");
+    await h.loop.tick();                            /* an answer (Import) runs a cycle at once */
+    assert.equal(h.calls.apply[0].length, 20);
+    assert.equal(h.calls.timer.ms, h.config.settleMs, "the 10 left over come after settleMs");
+    await fire(h);
+    assert.equal(h.calls.timer.ms, 60000, "done, so back to the safety scan");
+    h.loop.stop();
+});
+
+test("a manual cycle while the mirror is stopped arms no timer", async function () {
+    var h = harness({ plans: [planOf(someImports(30))] });
+    await h.loop.tick();
+    assert.equal(h.calls.timer, null);
+});
+
 test("a watcher error is said once, the folder is polled every few seconds, and the watcher is re-armed on the next safety scan", async function () {
     var fw = fakeWatcher();
     var h = harness({ safetyScanMs: 60000, watch: fw.watch });

@@ -769,8 +769,19 @@ function createLoop(options) {
         return flushed;
     }
 
-    /* One manual cycle, whether or not the timer is running. Used by "Scan now" and by tests. */
-    function once() { stats.cyclesBy.manual++; lastTick = tick(); return lastTick; }
+    /* One manual cycle, whether or not the timer is running. Used by "Scan now", by answers and by
+       tests. While running, it re-arms the timer the way a timed cycle does, so work it left over
+       carries on after settleMs instead of waiting for the next safety scan. */
+    function once() {
+        stats.cyclesBy.manual++;
+        lastTick = tick();
+        lastTick.then(function (result) {
+            if (!running || cycling || (result && result.skipped)) { return; }
+            var next = nextDelay();
+            arm(next.ms, next.reason);
+        });
+        return lastTick;
+    }
 
     function setSafetyScanMs(ms) {
         var next = Math.max(1000, ms || safetyScanMs);

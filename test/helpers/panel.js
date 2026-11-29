@@ -1,7 +1,7 @@
 /*
  * panel.js - the booted panel for tests: the real panel files, loaded the way Premiere loads them,
  * with the mock Premiere, a DOM stub, a temp folder on disk and a temp memory folder (seam S1 of
- * docs/ui-redesign-PLAN.md).
+ * docs/archive/ui-redesign-PLAN.md).
  *
  * Moved here from panel-contract.test.js so other test files can boot the panel too.
  */

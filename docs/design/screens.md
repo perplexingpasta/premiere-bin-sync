@@ -2,7 +2,7 @@
 
 The user approved this redesign as a clickable mockup on 2026-11-28. This file records each screen's
 text, buttons and layout, so the build can be checked against it without the mockup tool. The plan
-that builds it is [`docs/ui-redesign-PLAN.md`](../ui-redesign-PLAN.md). The words follow
+that builds it is [`docs/archive/ui-redesign-PLAN.md`](../archive/ui-redesign-PLAN.md). The words follow
 [`CONTEXT.md`](../../CONTEXT.md).
 
 To **see** a screen, open its file in [`screens/`](screens/) in any browser (`Main.html`,

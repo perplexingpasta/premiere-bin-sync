@@ -4,7 +4,7 @@ What a session looks like, what the panel's words mean, and what to do when some
 How to install it and what each setting does is in [README.md](README.md); the design and the
 verification record are in the archived plan,
 [docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md) (section 14), and the redesign plan,
-[docs/ui-redesign-PLAN.md](docs/ui-redesign-PLAN.md).
+[docs/archive/ui-redesign-PLAN.md](docs/archive/ui-redesign-PLAN.md).
 
 ## Before
 
