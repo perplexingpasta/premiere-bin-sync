@@ -17,6 +17,10 @@ _Avoid_: watched root, root, source folder
 The file `<Project>.binsync.json` beside a project, naming that project's watch folders and their settings.
 _Avoid_: config, settings file
 
+**Settings file**:
+The optional `settings.json` in `%LOCALAPPDATA%\PremiereBinSync`, for one PC: timings, media types, and whether the developer tools show. Never a folder path, and never a reason to remove or move anything.
+_Avoid_: config, preferences
+
 **Target**:
 Where a watch folder's media goes in the project: a wrapper bin, the project root, or an existing bin.
 _Avoid_: destination
@@ -63,7 +67,7 @@ A project item with no media file behind it, such as a sequence, a caption or a 
 A file whose size and modification time were the same in two scans in a row, and so is safe to touch.
 
 **Mismatched file**:
-A file whose contents contradict its extension (a JPEG named `.png`). Never imported; reported with the rename that fixes it.
+A file whose contents contradict its extension (a JPEG named `.png`). Never imported; asked under Needs you, with Rename it for me when its real type is known.
 _Avoid_: corrupt file
 
 **Offline folder**:

@@ -1,76 +1,96 @@
 # Runbook: running the mirror
 
-What a session looks like, what the numbers mean, and what to do when something looks wrong. How to
-install it and what each setting does is in [README.md](README.md); the design and the verification
-record are in the archived plan, [docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md)
-(section 14).
+What a session looks like, what the panel's words mean, and what to do when something looks wrong.
+How to install it and what each setting does is in [README.md](README.md); the design and the
+verification record are in the archived plan,
+[docs/archive/bin-sync-PLAN.md](docs/archive/bin-sync-PLAN.md) (section 14), and the redesign plan,
+[docs/ui-redesign-PLAN.md](docs/ui-redesign-PLAN.md).
 
 ## Before
 
 1. **Restart Premiere if the panel was updated.** The panel's code is loaded once, when Premiere
    starts, so a change needs a restart. The install itself never needs repeating.
-2. **Open a saved project**, then `Window > Extensions > Bin Sync`. The panel runs its self-tests
-   first, and does nothing at all until they pass.
+2. **Open a saved project**, then `Window > Extensions > Bin Sync`. The panel says **Starting…**
+   while it checks that it and Premiere understand each other, and does nothing at all until they do.
 3. **Give it a watch folder** if the project has none (README, "Using it").
 
-The pill top right says what it is doing: **stopped · watching · working · paused · error**.
+## The status line
 
-## Preview first, for a project the mirror has not seen
+The top of the panel says, in one line, what the mirror is doing. The dim line under it gives the
+detail.
 
-A project the mirror has never run on gets a **Preview** automatically: it reads every watch folder
-and the project, plans everything, and applies none of it. **Preview only** runs it again by hand.
-The line looks like this (the real v1 numbers for `B2A4_26.prproj`, 01-10-2026, its first run):
-
-```
-Preview (nothing applied): 268 files on disk · 195 automatic · 0 waiting for you ·
-170 imports · 0 refreshes · 0 removals · 25 bins to create ·
-98 already in the project and left alone
-```
-
-Read four numbers:
-
-| Number | What it means |
-|---|---|
-| `files on disk` | what the watch folders hold. If it is 0, a folder cannot be read, and its row says so. |
-| `bins to create` | the bins this project does not have yet. Bins you already made by hand are reused. |
-| `imports` | **the real cost of the first run**: this many new items appear in the project. |
-| `already in the project and left alone` | items you imported yourself. The mirror records them where they are; it never moves, duplicates or asks about them. |
-
-`imports + already there` should equal `files on disk`. When it does, nothing on disk is unaccounted
-for. If it looks right, press **Start mirror**. From then on this project starts by itself when opened.
+| Line | Dot | What it means |
+|---|---|---|
+| **Starting…** | grey | Waiting for Premiere, or for the first check to finish. |
+| **Save your project to start** | grey | The project has never been saved. Press Ctrl + S; the panel updates by itself. |
+| **Not set up** | amber | The project has no watch folders yet. |
+| **Adding 12 files…** | blue | Bringing files in. A check with nothing to do leaves the line as it was. |
+| **Up to date** | green | Nothing to do. Detail: `214 files from 3 folders · last change 2 min ago`. |
+| **Up to date**, with a note | amber | A folder is offline: "Renders is offline. It will carry on when the drive is back. Nothing is removed meanwhile." |
+| **1 thing needs you** / **4 things need you** | amber | Questions are waiting under **Needs you**. The number counts cards, not files. |
+| **Paused** | amber | Someone pressed Pause. Nothing new is added until Resume, even after closing Premiere. |
+| **Something went wrong while checking** | red | The reason is in the detail and in a card. It tries again on the next check. |
+| **Not mirroring** | amber | It cannot mirror this project; the detail says why. |
 
 ## A normal run
 
-1. **Bins first, then imports.** A batch is at most 20 actions, so the first batch or two can hold
+1. **It starts on its own.** No Start button, no Preview to approve. A folder with more than 200
+   files to bring in asks once (**Import 1,840 files from Shoot_Day2?**), with three examples of
+   where files will land. Nothing of that folder comes in until **Import**; the other folders carry
+   on.
+2. **Bins first, then imports.** A batch is at most 20 changes, so the first batch or two can hold
    zero imports.
-2. **A batch blocks Premiere for 1 to 3 seconds** (20 imports measured 1.9 to 3.1 s). If a batch runs
+3. **A batch blocks Premiere for 1 to 3 seconds** (20 imports measured 1.9 to 3.1 s). If a batch runs
    long, the next one shrinks (20 → 10 → 5) and grows back when the machine keeps up. That is the
    mirror pacing itself, not a fault.
-3. **A file you drop in appears within a few seconds.** The log shows `Change in <folder> - looking
-   now.` and then `Bin Sync: 1 imported into <bin>`, and the same line goes to `Window > Events`.
-4. **A full check runs every 60 s anyway** (the `safety scan` dropdown), in case a change was missed.
-   The numbers line counts what started each check: `checks 4: 1 start · 3 safety`.
-5. **The project is saved after two quiet minutes:** `Project saved (quiet for 120s after the last
-   change)`. Not on every batch, on purpose.
-6. **Stop saves at once** if the mirror made changes it has not saved yet. *Tested, not yet watched
-   in Premiere.*
+4. **A file you drop in appears within a few seconds.** Activity says `Added 1 file to Footage`, and
+   `Window > Events` gets `Bin Sync: 1 imported into Footage`.
+5. **A full check runs every minute anyway**, in case a change was missed. **Scan now** in the ⋯
+   menu runs one at once.
+6. **The project is saved after two quiet minutes:** `Project saved (quiet for 120s after the last
+   change)` in the log file. Not on every batch, on purpose.
+7. **Pause saves the project first** if the mirror changed it, then stops. The pause is remembered
+   for this project on this PC.
 
-Switching to a project with no watch folders, or an unsaved one, makes the mirror go quiet and say
-why once.
+**Preview changes** (⋯ menu) says what the next check would do and changes nothing:
+`Preview: would add 14 files and make 2 bins. Nothing was changed.` in Activity, with the full
+numbers in the log file.
 
-## What it asks, and what each answer does
+**Activity** (footer, or ⋯ menu) lists what the mirror did, in plain sentences, newest first. It
+keeps the last 200 lines for this session. The log file (**Open log file**) keeps everything, and
+**Copy details for a bug report** copies the versions and the last 50 lines of today's log.
 
-All of these wait under **Needs you**. Nothing is lost whichever way you answer.
+## Needs you: what it asks, and what each answer does
 
-| You did | It asks | Yes | No |
-|---|---|---|---|
-| Deleted a file on disk (it waits until the file has been missing for 5 checks **and** 60 s) | remove it from the project? | removed, unless it is on a timeline: then **Remove anyway** (also takes it out of sequences) | the item stays, and it is not asked again |
-| Renamed a file on disk (same size and timestamp) | point the item at the new file? | re-pointed, timeline uses kept | the new file comes in as a new item |
-| Moved a file on disk whose item is now offline (same name, old file gone) | point the item at the new place? | re-pointed and back online, timeline uses kept; it stays in its bin | the new file comes in as a new item |
-| Deleted a folder whose bin the mirror made | delete the bin? | deleted, if empty | the bin stays |
-| Changed a folder's **Put it in** or **Subfolders** | re-file N items? | items move to the new place | items stay; new files still follow the new setting |
-| Added frames to an image sequence already in | re-read the longer range? | the same clip, re-read | left as it is |
-| Clicked **Stop watching this folder** | keep or remove what it brought in? | removes unused items and its empty bins | the project stays as it is |
+All of these wait under **Needs you**, one card each. Questions of the same kind from the same
+folder are one card, with **Review each…** to answer them one by one. Nothing is lost whichever way
+you answer.
+
+| You did | The card | Answers |
+|---|---|---|
+| Deleted files on disk (each one missing for 5 checks **and** 60 s) | **12 files were deleted from Footage** | **Remove all 12** · **Keep all** (not asked again) · **Review each…** |
+| Renamed a file on disk (same size and time) | **A001.mov was renamed to A001_v2.mov in Footage** | **Follow the rename** (clips in sequences stay linked) · **Add as a new clip** |
+| Moved a file on disk (found by its name) | **A001.mov moved from Day1 to Day2 in Footage** | **Follow the move** · **Add as a new clip** |
+| Deleted a folder whose bin the mirror made | **The folder Day3 was deleted from Footage** | **Delete the bin** · **Keep it** |
+| Added frames to an image sequence already in | **render_####.png grew from 120 to 240 frames** | **Update the clip** · **Leave it** |
+| Removed an item the mirror brought in | **You removed interview_02.mp4 from the project** | **Import it again** · **Leave it out** (stays out, even after reopening) |
+| Deleted a bin the mirror made, with its items | **The bin "Footage" was deleted in your project** | **Recreate the bin** · **Stop watching…** |
+| Pressed **Stop watching…** on a folder | **You stopped watching Footage** | **Keep everything** · **Remove 168 items and 14 bins** |
+| Added a folder with more than 200 files | **Import 1,840 files from Shoot_Day2?** | **Import** · **Change settings first** |
+
+And the ones that are not your doing:
+
+| What happened | The card | Answers |
+|---|---|---|
+| A file's name lies about its contents (a JPEG named `.png`) | **logo.png is really a JPEG picture** | **Rename it for me** (renames that one file; refused if the new name is taken) · **Show in Explorer** · **Ignore** |
+| A file that looks broken, or whose real type is unknown | **clip.mov isn't a file Premiere can open** | **Show in Explorer** · **Ignore** |
+| Premiere refused a removal because the item is in a sequence | **Premiere kept A001.mov because it's used in a sequence** | **Remove anyway** (also takes its clips out of every sequence) · **Keep it** |
+| An import failed 3 times | **Couldn't import drone_04.mov** (red) | **Try again** · **Copy details** · **Show in Explorer** |
+| A check failed | **Something went wrong while checking** (red) | **Try again** · **Copy details** |
+
+Changing where a folder's items go is not a card: it is asked in the folder's settings, the moment
+you change it (**This moves 42 items already in your project**: **Apply and move**, **New files
+only**, **Cancel**).
 
 Two things happen without a question, because nothing is lost:
 
@@ -78,44 +98,45 @@ Two things happen without a question, because nothing is lost:
   survive.
 - **A bin the mirror made, renamed by you in Premiere**, is followed: new files go into it.
 
-And one pauses instead of asking: **a bin the mirror made, deleted by you with its items**, pauses
-that folder. Its row offers **Recreate** (the files come back in) or **Stop watching**.
-
 ## If something looks wrong
 
 | What you see | What it is |
 |---|---|
-| First batch: `0 imports`, many bins to create | correct. Bins come before imports. |
-| Batch sizes shrinking from 20 to 5 | correct. The mirror slows down when a batch blocks Premiere for more than about 2 s. |
-| **Not imported**: the file contains X data, but its name says Y | the name lies (a WebP called `.jpg`). Premiere picks its importer from the name, so it can only fail. Rename it as the card says; it comes in on the next check. |
-| **Not imported**: this file looks broken or unfinished | its contents do not start like any file of that type (junk, an empty file, an error page saved as `.mp4`). Replace it with a good copy. |
-| **Gave up** | an import failed 3 times. It is retried only when you ask. |
-| A folder's row says **offline** | the drive is unplugged or the folder moved. Nothing of that folder is removed while it is offline; the other folders carry on, and it resumes by itself. |
-| A folder's row says its bin was deleted | you deleted the mirror's bin in Premiere. **Recreate** or **Stop watching**. |
-| `refuse: item is used in a sequence` in the log | the deletion guard. The item stays; the panel then offers **Remove anyway**. |
-| Premiere stops responding during a batch | a Premiere dialog is open (most likely **File Import Failure**: a file that starts like a real file but is broken further in). Click OK, then press Stop and note which file it named. |
-| `Escape self-test FAILED` | every button stays disabled on purpose: the panel and Premiere disagree about how text is passed, so no command can be trusted. |
+| First batch: no imports, only bins | correct. Bins come before imports. |
+| Batch sizes shrinking from 20 to 5 (log file) | correct. The mirror slows down when a batch blocks Premiere for more than about 2 s. |
+| A folder's row says **Offline · 5 files kept as they are** | the drive is unplugged or the folder moved. Nothing of that folder is removed while it is offline; the other folders carry on, and it comes back by itself. |
+| A folder's row says **Waiting for your OK** | a big import is waiting for **Import** under Needs you. |
+| A folder's row says **Not watched: it overlaps Footage** | two watch folders sit inside each other. Stop watching one of them. |
+| Nothing new comes in, and the line says **Paused** | someone pressed Pause, maybe in an earlier session. Press **Resume**. |
+| `refuse: item is used in a sequence` in the log file | the deletion guard. The item stays, and a card offers **Remove anyway**. |
+| Premiere stops responding during a batch | a Premiere dialog is open (most likely **File Import Failure**: a file that starts like a real file but is broken further in). Click OK, then press Pause and note which file it named. |
+| **Starting…** never goes away | open the log file. `Escape self-test FAILED` means the panel and Premiere disagree about how text is passed, so it refuses every command on purpose. |
+| `Ignored "…" in settings.json` in Activity | a value in the settings file is the wrong kind or unknown. The built-in value is used instead (README, "settings.json"). |
 
 ## Proven in Premiere, and not yet
 
-Watched in Premiere 26.5.1 (dates and exact results in the plan's progress table and section 14.8):
-imports into the right bins, adoption of items you already had, ignored files, restart with no
-duplicates, several folders at once, an offline folder, the folder list and its editor, auto-start
-and Preview, **Stop watching** with Remove (including the in-use guard and Remove anyway), colour
-labels, Import Date, Events lines, image sequences, reacting to changes on disk, the quiet save,
-following a renamed bin, pausing on a deleted bin and Recreate, the re-file question, broken
-files listed instead of imported, and a file moved on disk re-pointed in place.
+Watched in Premiere 26.5.1 before the redesign (dates and exact results in the archived plan's
+progress table and section 14.8): imports into the right bins, adoption of items you already had,
+ignored files, restart with no duplicates, several folders at once, an offline folder, **Stop
+watching** with Remove (including the in-use guard and Remove anyway), colour labels, Import Date,
+Events lines, image sequences, reacting to changes on disk, the quiet save, following a renamed bin,
+pausing on a deleted bin and Recreate, broken files held back instead of imported, a file moved on
+disk re-pointed in place, and a file deleted on disk (the question came 5 minutes after the delete,
+Remove took the item out, Keep kept it with no repeat).
 
-A file deleted on disk has also been watched: the question came 5 minutes after the delete, Remove
-took the item out, and Keep it kept it with no repeat.
+Watched in Premiere for the redesign (the redesign plan's progress table): starting on its own, the
+big import question, Pause remembered after closing Premiere, 3 deleted files removed with one
+answer, Rename it for me (and its refusal when
+the name is taken), Leave it out staying out after reopening, the folder settings and the "This
+moves N items" hold.
 
 **Not yet watched in Premiere:** a file renamed on disk, a file replaced in place, a deleted
-folder's bin, and Stop saving at once. All of them are questions or harmless, and each is covered
-by tests.
+folder's bin. All of them are questions or harmless, and each is covered by tests.
 
 ## Rollback
 
-**Forget the mirror's memory** (developer row) makes the mirror treat the open project as new: the
-next cycle adopts whatever is already there and imports only what is missing. It deletes nothing.
+**Forget the mirror's memory** (developer tools, shown with `"dev": true` in settings.json) makes the
+mirror treat the open project as new: the next check adopts whatever is already there and imports
+only what is missing. It deletes nothing.
 
-To stop it for good: untick **Watching** on each folder, or uninstall (README).
+To stop it for good: **Pause**, or **Stop watching…** on each folder, or uninstall (README).
