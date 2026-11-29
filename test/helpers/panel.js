@@ -236,7 +236,9 @@ function boot(options) {
             removalGrace: { scans: 1, ms: 0 },
             /* Likewise the quiet window of an image sequence (sequences.test.js covers it). */
             sequenceQuietMs: 0,
-            loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 }
+            loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 },
+            /* L15: the developer buttons, hidden unless a test asks for them. */
+            dev: !!opts.dev
         },
         cep: {
             fs: {
@@ -378,6 +380,29 @@ function waitForStatus(env, predicate, description) {
     return waitFor(description || "the status to change", function () { return predicate(statusOf(env)); });
 }
 
+/* Today's log file (every line the panel logs), or "" before it exists. */
+function logFileText(env) {
+    var d = new Date();
+    function p(n) { return (n < 10 ? "0" : "") + n; }
+    var file = path.join(env.stateDir, "logs", "panel-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + ".log");
+    try { return fs.readFileSync(file, "utf8"); } catch (e) { return ""; }
+}
+
+/* The Activity view's lines, top to bottom: { dot, text, when }. Opens Activity to read them, and
+   goes Back again if it was closed. */
+function activityOf(env) {
+    var wasOpen = !env.byId.activityView.hidden;
+    env.byId.btnFooterActivity.onclick();
+    var lines = kidsOf(env.byId.activityList).map(function (row) {
+        var kids = kidsOf(row);
+        var words = kidsOf(kids[1]);
+        return { dot: kids[0].className, text: textOf(words[0]), when: textOf(words[1]) };
+    });
+    if (!wasOpen) { env.byId.btnActivityBack.onclick(); }
+    return lines;
+}
+function activityTexts(env) { return activityOf(env).map(function (l) { return l.text; }); }
+
 /* All the text inside a node, with runs of whitespace made one space. */
 function textOf(node) {
     var raw = node.text ? node.text() : node.textContent;
@@ -493,6 +518,9 @@ module.exports = {
     statusOf: statusOf,
     waitForStatus: waitForStatus,
     textOf: textOf,
+    logFileText: logFileText,
+    activityOf: activityOf,
+    activityTexts: activityTexts,
     findButton: findButton,
     isShown: isShown
 };

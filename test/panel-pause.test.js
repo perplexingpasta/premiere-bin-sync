@@ -62,7 +62,7 @@ test("Pause saves the project first when the mirror changed it", async function 
         app.byId.btnPause.onclick();
         await waitFor("the project to be saved", function () { return (app.context.project.saved || 0) === 1; });
         assert.equal(line(app), "Paused");
-        assert.ok(!/are not saved/.test(app.byId.log.text()), "no \"not saved\" warning");
+        assert.ok(!/are not saved/.test(panel.logFileText(app)), "no \"not saved\" warning");
     } finally {
         app.stop();
     }
@@ -155,10 +155,10 @@ test("the ⋯ menu offers Scan now, Preview changes, Activity and Open log file,
         var day = d.getFullYear() + "-" + (d.getMonth() < 9 ? "0" : "") + (d.getMonth() + 1) + "-" + (d.getDate() < 10 ? "0" : "") + d.getDate();
         assert.deepEqual(opened, [["explorer.exe", [path.join(app.stateDir, "logs", "panel-" + day + ".log")]]]);
 
-        var before = app.byId.log.text().split("Scanning now").length;
+        var before = panel.logFileText(app).split("Scanning now").length;
         more.onclick();
         panel.findButton(menu, "Scan now").onclick();
-        await waitFor("a cycle", function () { return app.byId.log.text().split("Scanning now").length > before; });
+        await waitFor("a cycle", function () { return panel.logFileText(app).split("Scanning now").length > before; });
         newFile(app, "SFX/scanned.wav");
         more.onclick();
         panel.findButton(menu, "Scan now").onclick();

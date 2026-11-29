@@ -39,7 +39,7 @@ test("Rename it for me renames the file, and it is imported on the next check", 
         await waitFor("logo.jpg in the project", function () { return app.context.itemAt("Footage", "logo.jpg"); });
         assert.equal(fs.existsSync(path.join(app.root, "Footage", "logo.png")), false, "the old name is gone");
         assert.deepEqual(fs.readFileSync(path.join(app.root, "Footage", "logo.jpg")), JPEG, "the same bytes, renamed");
-        assert.ok(app.byId.log.text().indexOf("Renamed logo.png to logo.jpg") >= 0, app.byId.log.text());
+        assert.ok(panel.logFileText(app).indexOf("Renamed logo.png to logo.jpg") >= 0, panel.logFileText(app));
         await waitFor("the card to go", function () { return needsYou(app).indexOf("logo.png") < 0; });
     } finally {
         app.stop();
@@ -61,7 +61,7 @@ test("Rename it for me when the new name is taken says so in the entry and chang
         assert.ok(needsYou(app).indexOf("logo.png is really a JPEG picture") >= 0, "still asked");
         assert.deepEqual(fs.readFileSync(path.join(app.root, "Footage", "logo.png")), JPEG);
         assert.deepEqual(fs.readFileSync(path.join(app.root, "Footage", "logo.jpg")), taken);
-        assert.equal(app.byId.log.text().indexOf("Renamed logo.png"), -1);
+        assert.equal(panel.logFileText(app).indexOf("Renamed logo.png"), -1);
     } finally {
         app.stop();
     }
@@ -76,7 +76,7 @@ test("Ignore removes the entry, and reopening the panel does not bring it back",
         await waitFor("the card to go", function () { return needsYou(app).indexOf("logo.png") < 0; });
         for (var i = 0; i < 3; i++) { app.byId.btnScan.onclick(); await quietly(80); }
         assert.equal(needsYou(app).indexOf("logo.png"), -1, "not asked again: " + needsYou(app));
-        assert.ok(app.byId.log.text().indexOf("Ignoring logo.png") >= 0, app.byId.log.text());
+        assert.ok(panel.logFileText(app).indexOf("Ignoring logo.png") >= 0, panel.logFileText(app));
 
         app = await panel.reopen(app);
         await panel.whenReady(app);
@@ -153,10 +153,10 @@ test("an item moved to another bin in Premiere adds one Activity line and no ent
         var line = "You moved a.mov to bin \"Selects\". It stays there.";
         await waitFor("the Activity line", function () {
             app.byId.btnScan.onclick();
-            return app.byId.log.text().indexOf(line) >= 0;
+            return panel.logFileText(app).indexOf(line) >= 0;
         });
         for (var i = 0; i < 3; i++) { app.byId.btnScan.onclick(); await quietly(80); }
-        assert.equal(app.byId.log.text().split(line).length, 2, "said once: " + app.byId.log.text());
+        assert.equal(panel.logFileText(app).split(line).length, 2, "said once: " + panel.logFileText(app));
         assert.equal(needsYou(app).indexOf("a.mov"), -1, "no entry: " + needsYou(app));
         assert.equal(panel.statusOf(app), "Up to date");
         assert.ok(app.context.itemAt("Selects", "a.mov"), "it stays where it was put");
@@ -227,7 +227,7 @@ test("Copy details copies the file path, the error and the panel version", async
             "Bin Sync " + version + ", Premiere 26.5.1\r\n" +
             "File: " + path.join(app.root, "Footage", "drone.mov") + "\r\n" +
             "Error: imported but no project item points at that path. Tried 3 times.");
-        assert.ok(app.byId.log.text().indexOf("Copied the details") >= 0);
+        assert.ok(panel.logFileText(app).indexOf("Copied the details") >= 0);
         assert.equal(findButton(app.byId.needsYou, "Copy details").disabled, false, "the card is still there to answer");
     } finally {
         app.stop();

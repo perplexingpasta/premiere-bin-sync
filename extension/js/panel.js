@@ -23,16 +23,8 @@
     /* Safe to eval at any time: answers NOTREADY instead of throwing while the bridge is absent. */
     var READY_EXPR = '(typeof $._BSN_ !== "undefined") ? $._BSN_.ping() : "NOTREADY"';
 
-    var logEl = document.getElementById("log");
-
-    function stamp() {
-        var d = new Date();
-        function p(n) { return (n < 10 ? "0" : "") + n; }
-        return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
-    }
-
     /*
-     * The log file: every line the panel shows is also appended to
+     * The log file: every line the panel logs is appended to
      * <logDir>\panel-YYYY-MM-DD.log, so a check done in Premiere leaves evidence that can be read
      * afterwards. panel-host.js says where (setLogDir) once it knows; lines logged before that are
      * held and written then, so the startup lines are never missing from the file.
@@ -58,9 +50,9 @@
             nodeFs.appendFileSync(nodePath.join(logDir, "panel-" + s.day + ".log"),
                 s.day + " " + s.time + " " + (entry.kind ? "[" + entry.kind + "] " : "") + entry.line + "\n", "utf8");
         } catch (e) {
-            /* Never let the evidence channel break the panel - say so once, on screen only. */
+            /* Never let the evidence channel break the panel - say so once, in the CEP debugger. */
             logFileBroken = true;
-            show("Could not write the panel log file in " + logDir + ": " + e.message, "warn");
+            if (typeof console !== "undefined") { console.warn("Could not write the panel log file in " + logDir + ": " + e.message); }
         }
     }
 
@@ -72,17 +64,8 @@
         held.forEach(writeToFile);
     }
 
-    function show(line, kind) {
-        if (!logEl) { return; }
-        var div = document.createElement("div");
-        div.className = "line" + (kind ? " " + kind : "");
-        div.textContent = "[" + stamp() + "] " + line;
-        logEl.appendChild(div);
-        logEl.scrollTop = logEl.scrollHeight;
-    }
-
+    /* The log file only: what the user reads is Activity (panel-host.js, screens.md section 8). */
     function log(line, kind) {
-        show(line, kind);
         var entry = { at: new Date(), line: String(line), kind: kind || "" };
         if (logDir) { writeToFile(entry); }
         else if (heldLines.length < 1000) { heldLines.push(entry); }

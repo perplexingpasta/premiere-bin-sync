@@ -45,7 +45,6 @@
             previewBtn: document.getElementById("btnPreview"),
             activity: document.getElementById("btnActivity"),
             openLog: document.getElementById("btnOpenLog"),
-            clear: document.getElementById("btnClear"),
             folders: document.getElementById("folders"),
             folderNote: document.getElementById("folderNote"),
             addFolder: document.getElementById("btnAddFolder"),
@@ -64,10 +63,6 @@
         var lastView = {};                  /* what the panel was last drawn from */
         var foldersSignature = null;        /* what the folder list was last drawn from */
 
-        var logEl = document.getElementById("log");
-        if (els.clear && logEl) {
-            els.clear.onclick = function () { clear(logEl); };
-        }
         /* The ⋯ menu (screens.md section 3). Escape, a click outside, or a choice closes it. */
         function setMenu(open) {
             if (!els.more || !els.menu) { return; }
@@ -93,13 +88,23 @@
         if (els.chooseFolder) { els.chooseFolder.onclick = function () { handlers.onAddFolder(); }; }
         var paused = false;
         if (els.pause) { els.pause.onclick = function () { if (paused) { handlers.onResume(); } else { handlers.onPause(); } }; }
-        /* Until the Activity view exists (plan phase 6), Activity › shows and hides the log. */
-        var footerActivity = document.getElementById("btnFooterActivity");
-        var logCard = document.getElementById("logCard");
-        if (footerActivity && logCard) {
-            footerActivity.onclick = function () { logCard.hidden = !logCard.hidden; };
+        /* Activity (screens.md section 8): from the footer or the ⋯ menu; Back returns to Main. */
+        var activityOpen = false;
+        var activity$ = { view: document.getElementById("activityView"), list: document.getElementById("activityList"),
+                          back: document.getElementById("btnActivityBack") };
+        function setActivity(open) {
+            activityOpen = open;
+            renderSettings(lastView);
+            renderActivity(lastView);
         }
-        menuItem(els.activity, function () { if (logCard) { logCard.hidden = !logCard.hidden; } });
+        var footerActivity = document.getElementById("btnFooterActivity");
+        if (footerActivity) { footerActivity.onclick = function () { setActivity(true); }; }
+        menuItem(els.activity, function () { setActivity(true); });
+        if (activity$.back) { activity$.back.onclick = function () { setActivity(false); }; }
+        var activityOpenLog = document.getElementById("btnActivityOpenLog");
+        if (activityOpenLog) { activityOpenLog.onclick = function () { handlers.onOpenLog(); }; }
+        var copyReport = document.getElementById("btnCopyReport");
+        if (copyReport) { copyReport.onclick = function () { handlers.onCopyReport(); }; }
 
         /* ---------- watch folders ---------- */
 
@@ -285,8 +290,9 @@
 
         /* Only one view shows at a time; Back returns to Main. */
         function showSettings(open) {
-            if (fs$.view) { fs$.view.hidden = !open; }
-            if (fs$.main) { fs$.main.hidden = !!open; }
+            if (fs$.view) { fs$.view.hidden = !open || activityOpen; }
+            if (fs$.main) { fs$.main.hidden = !!open || activityOpen; }
+            if (activity$.view) { activity$.view.hidden = !activityOpen; }
         }
 
         function renderSettings(view) {
@@ -644,6 +650,25 @@
             if (els.chooseFolder) { els.chooseFolder.disabled = !foldersOn; }
         }
 
+        /* Each line: a coloured dot, one plain sentence, a dim time under it. Newest first. */
+        var ACTIVITY_DOTS = { good: "green", warn: "amber", bad: "red" };
+        function renderActivity(view) {
+            if (!activity$.list || !activityOpen) { return; }
+            var lines = (view.activity || []).map(function (l) { return { kind: l.kind, text: l.text, when: ago(l.at) }; });
+            if (!changed("activity", JSON.stringify(lines))) { return; }
+            clear(activity$.list);
+            lines.forEach(function (l) {
+                var row = el("div", "act");
+                row.appendChild(el("span", "dot" + (ACTIVITY_DOTS[l.kind] ? " " + ACTIVITY_DOTS[l.kind] : "")));
+                var words = el("div", "words");
+                words.appendChild(el("div", "", l.text));
+                words.appendChild(el("div", "dim", l.when));
+                row.appendChild(words);
+                activity$.list.appendChild(row);
+            });
+        }
+
+        var devTools = document.getElementById("devTools");
         function render(view) {
             var safe = view || {};
             lastView = safe;
@@ -652,7 +677,9 @@
             renderFolders(safe);
             renderSettings(safe);
             renderNeedsYou(safe);
+            renderActivity(safe);
             renderButtons(safe);
+            if (devTools) { devTools.hidden = !safe.dev; }
         }
 
         return { render: render };

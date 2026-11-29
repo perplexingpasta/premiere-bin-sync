@@ -331,7 +331,7 @@ test("\"A bin that's already there…\" shows a text box for the bin's path, as 
         assert.equal(textOf(label), "Bin path (a/b)");
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
         assert.equal(sidecarOf(app).folders[0].target.kind, "wrapper", "nothing saved before a path is typed");
-        assert.ok(!/Not saved/.test(app.byId.log.text()), "and no refusal for an empty box: " + app.byId.log.text());
+        assert.ok(!/Not saved/.test(panel.logFileText(app)), "and no refusal for an empty box: " + panel.logFileText(app));
         app.byId.fsBinPath.value = "Selects/Day1";
         app.byId.fsBinPath.onchange();
         await waitFor("the bin to be saved", function () {
@@ -407,7 +407,7 @@ test("Pause this folder only stops just that folder; its row says Paused and the
         assert.equal(app.context.itemAt("SFX", "new.wav"), null, "nothing new from the paused folder");
         assert.equal(sidecarText(app), before, "the sidecar is unchanged (R2)");
         assert.ok(panel.readMemory(app).folders["f-sfx001"].pausedAt > 0, "the pause is in this machine's memory");
-        assert.ok(/Paused SFX only/.test(app.byId.log.text()), "the log says so");
+        assert.ok(/Paused SFX only/.test(panel.logFileText(app)), "the log says so");
     } finally {
         app.stop();
     }

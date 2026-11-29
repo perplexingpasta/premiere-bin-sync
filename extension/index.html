@@ -54,7 +54,6 @@
   }
   .dropzone .big { font-size: 14px; font-weight: 600; }
   footer { display: flex; justify-content: space-between; align-items: center; color: var(--dim); }
-  #logCard { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   [hidden] { display: none !important; }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
@@ -86,16 +85,10 @@
   .item .why { color: var(--dim); font-size: 11px; margin-bottom: 5px; }
   .item .acts { display: flex; flex-wrap: wrap; gap: 5px; }
 
-  #log {
-    flex: 1; min-height: 110px; margin: 0; overflow: auto;
-    background: #1b1b1b; border: 1px solid var(--line); border-radius: 3px;
-    padding: 6px; font: 11px/1.5 ui-monospace, Consolas, monospace;
-    white-space: pre-wrap; word-break: break-word;
-  }
-  #log .line { color: var(--text); }
-  #log .good { color: var(--good); }
-  #log .warn { color: var(--warn); }
-  #log .bad  { color: var(--bad); }
+  /* An Activity line: a dot, one sentence, a dim time under it. */
+  .act { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  .act:first-child { border-top: none; }
+  .act .dot { flex: none; }
 
   details summary { color: var(--dim); cursor: pointer; }
 
@@ -257,12 +250,19 @@
   </div>
 </section>
 
-<section id="logCard" hidden>
-  <div class="row" style="justify-content:space-between; color:var(--dim)">
-    <span>Log</span>
-    <button id="btnClear" class="link">clear</button>
+<!-- Activity (screens.md section 8): newest first, the last 200 lines. Shown instead of the main view. -->
+<section id="activityView" class="view" hidden>
+  <header>
+    <div class="row">
+      <button id="btnActivityBack" class="quiet" aria-label="Back">&larr;</button>
+      <h1>Activity</h1>
+    </div>
+  </header>
+  <div id="activityList"></div>
+  <div class="row">
+    <button id="btnActivityOpenLog">Open log file</button>
+    <button id="btnCopyReport">Copy details for a bug report</button>
   </div>
-  <pre id="log"></pre>
 </section>
 
 <footer>
@@ -270,7 +270,8 @@
   <button id="btnFooterActivity" class="link">Activity &rsaquo;</button>
 </footer>
 
-<details>
+<!-- L15: only with "dev": true in settings.json. -->
+<details id="devTools" hidden>
   <summary>developer</summary>
   <div class="row" style="margin-top:6px">
     <button id="btnSelfTest" class="small">Self-test</button>
@@ -289,9 +290,9 @@
   </div>
 </details>
 
-<script src="js/panel.js?v=7"></script>
-<script src="js/ui.js?v=12"></script>
-<script src="js/panel-host.js?v=14"></script>
+<script src="js/panel.js?v=8"></script>
+<script src="js/ui.js?v=13"></script>
+<script src="js/panel-host.js?v=15"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>
 </html>

@@ -61,9 +61,9 @@ test("Remove all removes every item in the group in one go", async function () {
         findButton(card, "Keep all").onclick();
         buttonsIn(card).forEach(function (b) { assert.equal(b.disabled, true, textOf(b) + " is off after one answer"); });
         ["a.mov", "b.mov", "c.mov"].forEach(function (name) {
-            assert.equal(app.byId.log.text().split("Approved: " + name).length, 2, "answered once: " + name);
+            assert.equal(panel.logFileText(app).split("Approved: " + name).length, 2, "answered once: " + name);
         });
-        assert.ok(app.byId.log.text().indexOf("Not doing it") < 0, "Keep all did nothing");
+        assert.ok(panel.logFileText(app).indexOf("Not doing it") < 0, "Keep all did nothing");
 
         await waitFor("all three to be removed", function () { return app.context.allClips().length === 1; });
         await waitFor("the card to go", function () { return needsYou(app).indexOf("deleted from Footage") < 0; });

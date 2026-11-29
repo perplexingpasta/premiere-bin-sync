@@ -110,6 +110,9 @@ function defaults(overrides) {
         ignoredSuffixes: IGNORED_SUFFIXES.slice(),
         ignoredFolderPrefixes: IGNORED_FOLDER_PREFIXES.slice(),
 
+        /* L15: the developer buttons show only when settings.json says "dev": true. */
+        dev: false,
+
         /* Where the memory (projects/), the logs and exported indexes live. Outside the extension and
            outside git. */
         stateDir: defaultStateDir()
@@ -121,6 +124,50 @@ function defaults(overrides) {
         });
     }
     return config;
+}
+
+/* What settings.json may change (Q3; the user, 2026-11-29): timings, media types and dev. Never what
+   the mirror may do on its own (autoApply), so a settings file cannot make it remove without asking. */
+var SETTING_KINDS = {
+    safetyScanMs: "number", watchDebounceMs: "number", watchFallbackPollMs: "number",
+    bigImportFiles: "number", settleMs: "number", batchSize: "number", maxAttempts: "number",
+    sequenceMinFrames: "number", sequenceQuietMs: "number",
+    mediaExtensions: "types",
+    dev: "boolean"
+};
+
+var KIND_WORDS = {
+    number: "it must be a number",
+    types: "it must be a list of file types like \".mov\"",
+    boolean: "it must be true or false"
+};
+
+function usable(kind, value) {
+    if (kind === "number") { return typeof value === "number" && isFinite(value) && value > 0; }
+    if (kind === "boolean") { return typeof value === "boolean"; }
+    return Array.isArray(value) && value.every(function (t) { return typeof t === "string" && /^\.[^.\\\/]+$/.test(t); });
+}
+
+/* <stateDir>\settings.json, if it is there: { values, notes }. `values` go into defaults(); each
+   note is one plain sentence for Activity (screens.md section 8). A missing file is no note. */
+function readSettings(stateDir) {
+    var out = { values: {}, notes: [] };
+    var text;
+    try { text = require("fs").readFileSync(path.join(stateDir, "settings.json"), "utf8"); }
+    catch (e) { return out; }
+    var doc;
+    try { doc = JSON.parse(text.replace(/^﻿/, "")); } catch (e) { doc = null; }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+        out.notes.push("Ignored settings.json: it is not valid JSON. Using the built-in settings.");
+        return out;
+    }
+    Object.keys(doc).forEach(function (key) {
+        var kind = Object.prototype.hasOwnProperty.call(SETTING_KINDS, key) ? SETTING_KINDS[key] : null;
+        if (!kind) { out.notes.push("Ignored \"" + key + "\" in settings.json: not a setting Bin Sync knows"); return; }
+        if (!usable(kind, doc[key])) { out.notes.push("Ignored \"" + key + "\" in settings.json: " + KIND_WORDS[kind]); return; }
+        out.values[key] = kind === "types" ? doc[key].map(lower) : doc[key];
+    });
+    return out;
 }
 
 function lower(s) { return String(s).toLowerCase(); }
@@ -158,6 +205,7 @@ function isIgnoredFolder(name, config) {
 
 module.exports = {
     defaults: defaults,
+    readSettings: readSettings,
     classify: classify,
     isIgnoredFolder: isIgnoredFolder,
     MEDIA_EXTENSIONS: MEDIA_EXTENSIONS,

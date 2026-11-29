@@ -65,6 +65,7 @@
     var binding = { ok: false, reason: "not checked yet" };
     var lastReasonLogged = null;
     var notesLogged = {};
+    var activityLines = [];         /* Activity, newest first, the last 200 (screens.md section 8) */
     var previewPlan = null;
     var safetyScanMs = 60000;
     var lastChangeAt = 0;           /* when a check last changed the project, in this session */
@@ -121,6 +122,88 @@
         } catch (e) {
             log("Could not write the mirror's memory (" + why + "): " + e.message, "warn");
         }
+    }
+
+    /* screens.md section 8: an Activity line, only at the events listed there. Not a filter over
+       log(): the plain sentence is written fresh, and goes to the log file too. */
+    function activity(text, kind) {
+        activityLines.unshift({ at: Date.now(), text: text, kind: kind || "" });
+        if (activityLines.length > 200) { activityLines.length = 200; }
+        log(text, kind || "");
+    }
+
+    /* "Footage/Day2" -> "Footage ▸ Day2"; no bin -> the top of the project (the user, 2026-11-29). */
+    function binWords(binPath) {
+        return binPath ? String(binPath).split("/").join(" ▸ ") : "the top of the project";
+    }
+    var activitySaid = {};
+    function activityOnce(text, kind) {
+        if (activitySaid[text]) { return; }
+        activitySaid[text] = true;
+        activity(text, kind);
+    }
+
+    /* Gave up (screens.md section 8): said once per file and session. The verb follows the work. */
+    var GAVE_UP_VERBS = { "import keeps failing": "import", "image sequence import keeps failing": "import",
+                          "refresh keeps failing": "refresh", "re-filing keeps failing": "move",
+                          "removal keeps being refused": "remove" };
+    function reportGaveUp(flagged) {
+        (flagged || []).forEach(function (f) {
+            activityOnce("Couldn't " + (GAVE_UP_VERBS[f.reason] || "import") + " " + path.basename(f.rel) + " after " +
+                         plural(f.attempts, "try", "tries"), "bad");
+        });
+    }
+
+    /* A folder offline, and back; an error while checking: said when it starts, not every check. */
+    var offlineSaid = {};
+    var errorSaid = null;
+    function reportStatus(status) {
+        (status.folders || []).forEach(function (f) {
+            var offline = f.state === "offline";
+            if (offline === !!offlineSaid[f.id]) { return; }
+            offlineSaid[f.id] = offline;
+            var name = path.basename(f.label) || f.label;
+            if (offline) { activity(name + " went offline. Nothing was removed.", "warn"); }
+            else { activity(name + " is back", "good"); }
+        });
+        if (status.error && status.error !== errorSaid) {
+            errorSaid = status.error;
+            activity("Couldn't check the project: " + String(status.error).replace(/\.\s*$/, ""), "bad");
+        } else if (!status.error && status.outcome) {
+            errorSaid = null;
+        }
+    }
+
+    function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+
+    /* What a check did, as Activity lines: files added (one line per bin) and bins made. */
+    function reportCheck(ctx, actions, results) {
+        var added = {}, bins = 0, refreshed = 0, removed = 0;
+        actions.forEach(function (action, i) {
+            var result = results ? results[i] : null;
+            if (!result || result.status !== "ok") { return; }
+            if (action.type === "import" || action.type === "importSequence") {
+                if (!result.payload) { return; }        /* no item reported: it did not land (memory.js) */
+                added[action.binPath || ""] = (added[action.binPath || ""] || 0) + 1;
+            } else if (action.type === "ensureBin") {
+                bins++;
+            } else if (action.type === "refresh") {
+                refreshed++;
+            } else if (action.type === "remove") {
+                removed++;                              /* removals only ever run after a yes (ADR 0004) */
+            } else if (action.type === "changePath") {
+                activity("Followed your rename: " + path.basename(action.fromRel) + " → " + path.basename(action.rel), "good");
+            }
+        });
+        var name = path.basename(ctx.resolved.root) || ctx.label;
+        if (bins) { activity("Made " + plural(bins, "new bin", "new bins") + " in " + name, "good"); }
+        Object.keys(added).forEach(function (bin) {
+            activity("Added " + plural(added[bin], "file", "files") + " to " + binWords(bin), "good");
+        });
+        if (refreshed) {
+            activity("Refreshed " + (refreshed === 1 ? "1 clip whose file changed" : refreshed + " clips whose files changed"), "good");
+        }
+        if (removed) { activity("Removed " + plural(removed, "item", "items") + " from the project (you said yes)", "good"); }
     }
 
     /* A note about a file (corrupt, newer version, collision) is worth saying once, not every cycle. */
@@ -191,6 +274,8 @@
         var folders = foldersForUi(status);
         ui.render({
             ready: ready && escapeVerified,
+            dev: !!(config && config.dev),
+            activity: activityLines,
             running: running,
             pausedAt: pausingAt || (memory ? memory.pausedAt || 0 : 0),
             lastChangeAt: lastChangeAt,
@@ -453,7 +538,7 @@
         var at = Date.now();
         var paused = memory;
         pausingAt = at;
-        log("Paused", "");
+        activity("Paused", "");
         renderNow();
         return Promise.resolve(loop ? loop.stop() : null).then(function () {
             if (pausingAt !== at) { return; }           /* Resume was pressed meanwhile */
@@ -469,7 +554,7 @@
         pausingAt = 0;
         memory.pausedAt = 0;
         saveMemory("Resume");
-        log("Resumed", "good");
+        activity("Resumed", "");
         if (binding.ok) { consented = true; createTheLoop().start(); }
         renderNow();
     }
@@ -523,8 +608,11 @@
               sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
+        reportCheck(ctx, actions, results);
+        reportGaveUp(plan.flagged);
         (plan.binRenames || []).forEach(function (r) {
             log("Following your rename: " + r.from + " → " + r.to + (Object.keys(contexts).length > 1 ? " (" + ctx.label + ")" : ""), "good");
+            activity("Followed your rename: " + r.from.split("/").pop() + " → " + r.to.split("/").pop(), "good");
         });
         /* Adoptions, the absence clock, the image sequences' quiet clocks, a followed rename and a
            settled re-file have to survive a restart, so they are written down even on a cycle that
@@ -539,8 +627,8 @@
            per session (the user, 2026-11-28). */
         (plan.conflicts || []).forEach(function (c) {
             if (c.kind !== "moved-in-project") { return; }
-            logNoteOnce("You moved " + path.basename(c.rel) + " to bin \"" + String(c.currentBin || "").split("/").join(" ▸ ") +
-                        "\". It stays there.", "");
+            activityOnce("You moved " + path.basename(c.rel) + " to bin \"" + String(c.currentBin || "").split("/").join(" ▸ ") +
+                         "\". It stays there.", "");
         });
         if (plan.deletedBins && plan.deletedBins.length) { pauseForDeletedBins(folder.id, ctx, plan.deletedBins); }
         return { changed: applied.actions, failed: applied.failed };
@@ -607,6 +695,7 @@
         }, function () {
             return "Stopped watching " + label + ". Everything still in the project stays as it is.";
         }, function () {
+            activity("Stopped watching " + label, "");
             if (!memory) { return; }
             delete memory.folders[id];
             modules.unwatch.finish(memory, id);
@@ -625,6 +714,7 @@
                    the preview's numbers, and the preview's plan, while the loop is actually working. */
                 previewPlan = null;
                 if (status && status.outcome && status.outcome.applied > 0) { lastChangeAt = Date.now(); }
+                if (status) { reportStatus(status); }
                 renderNow();
             },
             steps: {
@@ -703,7 +793,7 @@
                 return;
             }
             delete refused[entry.rel];
-            log("Renamed " + path.basename(from) + " to " + path.basename(result.newPath), "good");
+            activity("Renamed " + path.basename(from) + " to " + path.basename(result.newPath), "good");
             renamed++;
         });
         if (!renamed) { renderNow(); return false; }
@@ -756,6 +846,18 @@
         });
         if (copyText(lines.join("\r\n"))) { log("Copied the details", ""); }
         return false;
+    }
+
+    /* L15: for a bug report, the versions and the last 50 lines of today's log file (the user,
+       2026-11-29: the log, not Activity - it has the detail whoever fixes it needs). */
+    function copyReport() {
+        var lines = [];
+        try {
+            lines = fs.readFileSync(bridge.logFile(), "utf8").split("\n")
+                .map(function (l) { return l.replace(/\r$/, ""); })
+                .filter(function (l) { return l.length > 0; });
+        } catch (e) { /* no log yet: the versions alone */ }
+        if (copyText([versions()].concat(lines.slice(-50)).join("\r\n"))) { log("Copied the details for a bug report", ""); }
     }
 
     /* L9: a mismatched file you said Ignore to is not asked about again until it changes (its size
@@ -891,6 +993,9 @@
                             (plan.stats.adopts || 0) + " already in the project and left alone" +
                             (plan.stats.mismatched ? " · " + plan.stats.mismatched +
                                 " whose contents do not match their name" : ""), "good");
+                        activity("Preview: would add " +
+                                 plural((plan.stats.imports || 0) + (plan.stats.sequenceImports || 0), "file", "files") +
+                                 " and make " + plural(plan.stats.binsToCreate || 0, "bin", "bins") + ". Nothing was changed.", "");
                         if (entries.length > 1) {
                             entries.forEach(function (e) {
                                 var st = e.plan.stats;
@@ -970,10 +1075,25 @@
         }, function (result) {
             return "Watching " + modules.paths.toSlashes(abs) + " -> bin " + result.folder.target.binName;
         }).then(function (result) {
+            if (result && result.ok !== false) { reportStarted(abs); }
             /* A running mirror looks at the new folder now, not at the next full check. */
             if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
             return result;
         });
+    }
+
+    /* "Started watching Footage (168 files)": its media files, counted with its own rules. */
+    function reportStarted(abs) {
+        var key = modules.paths.normalizeForCompare(abs);
+        var ctx = Object.keys(contexts).map(function (id) { return contexts[id]; })
+            .filter(function (c) { return modules.paths.normalizeForCompare(c.resolved.root) === key; })[0];
+        var name = path.basename(abs);
+        if (!ctx) { activity("Started watching " + name, "good"); renderNow(); return; }
+        scanFolder({ id: ctx.resolved.id }).then(function (snapshot) {
+            activity("Started watching " + name + " (" + plural(Object.keys(snapshot.files || {}).length, "file", "files") + ")", "good");
+        }, function () {
+            activity("Started watching " + name, "good");
+        }).then(renderNow);
     }
 
     /* S8: window.cep.fs.showOpenDialogEx(false, true, title, dir) -> { err, data: [path] }; Cancel -> []. */
@@ -1109,7 +1229,7 @@
         if (!memory) { return; }
         modules.memory.folder(memory, id).pausedAt = Date.now();
         saveMemory("Pause this folder only");
-        log("Paused " + folderLabel(id) + " only", "");
+        activity("Paused " + folderLabel(id) + " only", "");
         return checkBinding().then(renderNow);
     }
 
@@ -1117,7 +1237,7 @@
         if (!memory) { return; }
         modules.memory.folder(memory, id).pausedAt = 0;
         saveMemory("Resume this folder");
-        log("Resumed " + folderLabel(id), "good");
+        activity("Resumed " + folderLabel(id), "");
         /* An older Bin Sync paused a folder by switching it off in the sidecar: switch it back on. */
         var row = folderView.list.filter(function (r) { return r.id === id; })[0];
         if (row && row.settings.enabled === false && !row.settings.pausedReason) {
@@ -1144,6 +1264,7 @@
         }, function () {
             return "Stopped watching " + label + ".";
         }, function () {
+            activity("Stopped watching " + label, "");
             if (!memory) { return; }
             var entry = modules.unwatch.begin(memory, id, { label: label, root: row ? row.root : "" });
             var counts = modules.unwatch.counts(entry);
@@ -1175,6 +1296,7 @@
             var s = out.summary;
             log("Removed " + s.removed + " item" + (s.removed === 1 ? "" : "s") + " and " + s.binsRemoved + " bin" +
                 (s.binsRemoved === 1 ? "" : "s") + " of " + entry.label + ".", "good");
+            if (s.removed) { activity("Removed " + plural(s.removed, "item", "items") + " from the project (you said yes)", "good"); }
             s.refused.forEach(function (r) {
                 log("  kept " + r + ": it is used in a sequence (Remove anyway is under Needs you)", "warn");
             });
@@ -1309,8 +1431,16 @@
             Object.keys(seam).forEach(function (key) { if (key !== "legacyAdsRoot") { overrides[key] = seam[key]; } });
             if (seam.legacyAdsRoot) { legacyRoot = seam.legacyAdsRoot; }
         }
-        config = modules.config.defaults(overrides);
+        /* Q3: settings.json in the state folder, under the test seam's values (tests never read a
+           real settings file: their state folder is a temp one). */
+        var stateDir = overrides.stateDir || modules.config.defaults().stateDir;
+        var settings = modules.config.readSettings(stateDir);
+        var merged = {};
+        Object.keys(settings.values).forEach(function (key) { merged[key] = settings.values[key]; });
+        Object.keys(overrides).forEach(function (key) { merged[key] = overrides[key]; });
+        config = modules.config.defaults(merged);
         if (bridge.setLogDir) { bridge.setLogDir(path.join(config.stateDir, "logs")); }
+        settings.notes.forEach(function (note) { activity(note, "warn"); });
 
         /* L4: no interval picker. The settings file can change this (plan phase 6). */
         safetyScanMs = config.safetyScanMs;
@@ -1321,6 +1451,7 @@
             onScanNow: scanNow,
             onPreview: previewOnly,
             onOpenLog: function () { openExternal("open", bridge.logFile()); },
+            onCopyReport: copyReport,
             onAnswer: answerCard,
             onAddFolder: pickFolder,
             onWatchProjectFolder: watchProjectFolder,

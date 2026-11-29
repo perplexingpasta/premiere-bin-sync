@@ -97,7 +97,7 @@ test("opening another project mirrors the folder into it too, and each keeps its
             return recorded && Object.keys(recorded.files).length === 2;
         });
         assert.equal(Object.keys(readState(app).files).length, 2, "the first project's memory is untouched");
-        assert.ok(app.byId.log.text().indexOf("start fresh") < 0, "nothing was wiped: " + app.byId.log.text());
+        assert.ok(panel.logFileText(app).indexOf("start fresh") < 0, "nothing was wiped: " + panel.logFileText(app));
     } finally {
         app.stop();
     }
@@ -155,15 +155,15 @@ test("a file whose name lies is reported with the fix, not retried", async funct
 });
 
 function lastPreviewLine(app) {
-    var lines = app.byId.log.text().split("Preview (nothing applied):");
+    var lines = panel.logFileText(app).split("Preview (nothing applied):");
     return lines.length > 1 ? lines[lines.length - 1] : "";
 }
 
 async function previewNow(app) {
-    var before = app.byId.log.text().split("Preview (nothing applied):").length;
+    var before = panel.logFileText(app).split("Preview (nothing applied):").length;
     app.byId.btnPreview.onclick();
     await waitFor("the preview to finish", function () {
-        return app.byId.log.text().split("Preview (nothing applied):").length > before;
+        return panel.logFileText(app).split("Preview (nothing applied):").length > before;
     });
     return lastPreviewLine(app);
 }
@@ -254,7 +254,7 @@ test("opening a project with no watch folders leaves the mirror's memory alone, 
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
 
         assert.ok(readState(app).files["b-rolls/clip.mp4"], "the record survives on disk");
-        assert.ok(/no watch folders/.test(app.byId.log.text()), "the log says why: " + app.byId.log.text());
+        assert.ok(/no watch folders/.test(panel.logFileText(app)), "the log says why: " + panel.logFileText(app));
         assert.deepEqual(fs.readdirSync(elsewhere), [], "nothing was written next to that project");
         assert.equal(readMemory(app, other), null, "and no memory was made up for it");
     } finally {
@@ -274,8 +274,8 @@ test("a project inside ads/ gets its sidecar on first sight, and the log says so
         assert.equal(doc.folders.length, 1);
         assert.deepEqual(doc.folders[0].target, { kind: "root" });
         assert.equal(doc.folders[0].looseFilesBin, "ads");
-        assert.ok(app.byId.log.text().indexOf("Created test.binsync.json from the old ads/ setup") >= 0,
-            app.byId.log.text());
+        assert.ok(panel.logFileText(app).indexOf("Created test.binsync.json from the old ads/ setup") >= 0,
+            panel.logFileText(app));
     } finally {
         app.stop();
     }
@@ -314,28 +314,12 @@ test("a project anywhere with its own sidecar mirrors the folder it names", asyn
     }
 });
 
-test("every log line also lands in the day's panel log file, including the ones before startup", async function () {
-    var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
-    try {
-        await whenReady(app);
-        var d = new Date();
-        function p(n) { return (n < 10 ? "0" : "") + n; }
-        var file = path.join(app.stateDir, "logs",
-            "panel-" + d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + ".log");
-        await waitFor("the log file to hold the startup lines", function () {
-            if (!fs.existsSync(file)) { return false; }
-            var text = fs.readFileSync(file, "utf8");
-            return text.indexOf("Bridge ready") >= 0 && text.indexOf("Escape self-test") >= 0;
-        });
-        var first = fs.readFileSync(file, "utf8").split("\n")[0];
-        assert.match(first, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /, "each line is timestamped: " + first);
-    } finally {
-        app.stop();
-    }
-});
+/* "every log line also lands in the day's panel log file, including the ones before startup" is now
+   "Activity keeps the last 200 lines; the log file keeps every line" in panel-activity.test.js (phase 6). */
 
-test("Export index writes the project index in the dry run's format", async function () {
+test("with dev on, Export index writes the project index in the dry run's format", async function () {
     var app = boot({
+        dev: true,
         files: { "b-rolls/clip.mp4": 50 },
         items: [{ rel: "b-rolls/clip.mp4", binPath: "b-rolls" }]
     });
@@ -386,13 +370,13 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
             app.byId.btnScan.onclick();
             return app.context.itemAt("SFX", "new.wav") !== null;
         });
-        assert.ok(/Footage.*offline/.test(app.byId.log.text()), "the log says which folder is offline: " + app.byId.log.text());
+        assert.ok(/Footage.*offline/.test(panel.logFileText(app)), "the log says which folder is offline: " + panel.logFileText(app));
         assert.equal(needsYou(app).indexOf("deleted from"), -1, "and nothing of Footage is proposed for removal");
 
         fs.renameSync(path.join(app.root, "Footage-away"), path.join(app.root, "Footage"));
         await waitFor("Footage to come back", function () {
             app.byId.btnScan.onclick();
-            return /Footage.*back/.test(app.byId.log.text());
+            return /Footage.*back/.test(panel.logFileText(app));
         });
         await new Promise(function (resolve) { setTimeout(resolve, 300); });
         assert.equal(app.context.allClips().length, 5, "no duplicates after it comes back");
@@ -563,8 +547,8 @@ test("a project the mirror has run on before starts by itself after the supervis
     try {
         await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
-        assert.ok(/Mirror started/.test(app.byId.log.text()));
-        assert.ok(!/Preview \(nothing applied\)/.test(app.byId.log.text()), "no Preview first");
+        assert.ok(/Mirror started/.test(panel.logFileText(app)));
+        assert.ok(!/Preview \(nothing applied\)/.test(panel.logFileText(app)), "no Preview first");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
@@ -579,7 +563,7 @@ test("a project with watch folders starts by itself when opened, even if the mir
         assert.equal(fs.existsSync(memory.memoryPath(app.stateDir, app.projectPath)), false, "never run on before");
         await waitFor("the files to arrive by themselves", function () { return app.context.allClips().length === 2; });
         await waitForStatus(app, function (s) { return s === "Up to date"; }, "Up to date");
-        assert.ok(!/Preview \(nothing applied\)/.test(app.byId.log.text()), "no Preview first");
+        assert.ok(!/Preview \(nothing applied\)/.test(panel.logFileText(app)), "no Preview first");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
@@ -702,6 +686,9 @@ test("unwatch -> Remove: unused items go, an in-use one is refused with Remove a
         assert.equal(app.context.allBins().indexOf("SFX/Hits"), -1, "the emptied mirror bin is gone");
         assert.ok(needsYou(app).indexOf("Kept because they're used in a sequence: a.wav.") >= 0,
                   "the card says why it was kept: " + needsYou(app));
+        /* screens.md section 8: removals done after a yes get an Activity line. */
+        assert.ok(panel.activityTexts(app).indexOf("Removed 1 item from the project (you said yes)") >= 0,
+                  panel.activityTexts(app).join(" | "));
 
         buttonIn(app.byId.needsYou, /^Remove anyway: a\.wav/).onclick();
         await waitFor("the forced removal", function () { return app.context.itemAt("SFX", "a.wav") === null; });
@@ -814,7 +801,7 @@ test("a mirror bin you rename in Premiere is followed: the log says so and a new
             app.byId.btnScan.onclick();
             return app.context.itemAt("Sound FX/Hits", "c.wav");
         });
-        assert.ok(/Following your rename: SFX → Sound FX/.test(app.byId.log.text()), app.byId.log.text());
+        assert.ok(/Following your rename: SFX → Sound FX/.test(panel.logFileText(app)), panel.logFileText(app));
         assert.equal(app.context.allBins().indexOf("SFX"), -1, "the old name is not rebuilt");
         var block = readState(app);
         assert.deepEqual(block.binAliases, { "SFX": "Sound FX" });
@@ -847,7 +834,7 @@ test("a folder whose bin was deleted is asked under Needs you with Recreate and 
         assert.ok(row.indexOf("Its bin was deleted") >= 0, "the row says why: " + row);
         assert.ok(!/paused/i.test(row), "and does not call it Paused: " + row);
         assert.equal(buttonIn(app.byId.folders, /^Recreate/), null, "the question is asked once, under Needs you");
-        assert.ok(/deleted SFX in the project/.test(app.byId.log.text()), app.byId.log.text());
+        assert.ok(/deleted SFX in the project/.test(panel.logFileText(app)), panel.logFileText(app));
 
         app.byId.btnScan.onclick();
         await new Promise(function (resolve) { setTimeout(resolve, 200); });
