@@ -55,6 +55,7 @@
             statusLine: document.getElementById("statusLine"),
             statusText: document.getElementById("statusText"),
             statusAgo: document.getElementById("statusAgo"),
+            status: document.getElementById("status"),
             notSetUp: document.getElementById("notSetUp"),
             foldersCard: document.getElementById("foldersCard")
         };
@@ -432,7 +433,7 @@
                 return { dot: "amber", line: "Not set up", detail: "This project isn't watching any folders yet.", notSetUp: true };
             }
             if (view.pausedAt) {
-                return { dot: "amber", line: "Paused", hint: "Paused since " + clockTime(view.pausedAt),
+                return { dot: "amber", line: "Paused", paused: true, hint: "Paused since " + clockTime(view.pausedAt),
                          detail: "Nothing new is added while paused. It stays paused for this project until you press " +
                                  "Resume, even after closing Premiere." };
             }
@@ -503,6 +504,8 @@
             if (els.statusLine) { els.statusLine.textContent = s.line; }
             if (els.statusText) { els.statusText.textContent = s.detail; }
             if (els.statusDot) { els.statusDot.className = "dot" + (s.dot ? " " + s.dot : ""); }
+            /* Paused: a warm background and a pause sign in place of the dot (screens.md section 7). */
+            if (els.status) { els.status.className = s.paused ? "paused" : ""; }
             var hint = document.getElementById("statusHint");
             if (hint) { hint.textContent = s.hint || ""; hint.hidden = !s.hint; }
             var note = document.getElementById("statusNote");

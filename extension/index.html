@@ -4,111 +4,205 @@
 <meta charset="utf-8">
 <title>Bin Sync</title>
 <style>
+  /* Colours and sizes: docs/design/screens.md, "Shared layout and style". Dark only (L16). */
   :root {
     --bg: #232323;
-    --panel: #2b2b2b;
-    --card: #272727;
-    --line: #383838;
-    --text: #d6d6d6;
-    --dim: #8a8a8a;
-    --good: #4ea86b;
-    --warn: #d9a441;
-    --bad: #cf5b56;
-    --accent: #4a90d9;
+    --raised: #2b2b2b;
+    --card-line: #3d3d3d;
+    --field: #1e1e1e;
+    --line: #353535;
+    --line-strong: #4a4a4a;
+    --text: #e3e3e3;
+    --dim: #a6a6a6;
+    --primary: #1f6fc5;
+    --green: #4fbf7f;
+    --amber: #e2a03f;
+    --red: #ef6a5f;
+    --focus: #5aa6ff;
+    --link: #8cc0ff;
+    --warm: #2a2620;
   }
   html, body {
-    margin: 0; height: 100%;
+    margin: 0; min-height: 100%;
     background: var(--bg); color: var(--text);
-    font: 12px/1.45 -apple-system, "Segoe UI", Roboto, sans-serif;
+    font: 12px/1.45 "Segoe UI", system-ui, sans-serif;
   }
-  body { display: flex; flex-direction: column; padding: 10px; box-sizing: border-box; gap: 8px; }
+  body { display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+  /* L17: a visible focus ring for the keyboard, not for the mouse. */
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  /* Full-width rows and menu items: the ring goes inside, or the panel's edge would cut it off. */
+  button.folderRow:focus-visible, .menu button:focus-visible { outline-offset: -2px; }
 
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  header h1 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .2px; }
-  header { position: relative; }
-  .menu { position: absolute; right: 0; top: 100%; z-index: 1; display: flex; flex-direction: column;
-          background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
-  .menu button { border: none; text-align: left; }
-  .examples { background: #1b1b1b; border-radius: 3px; padding: 4px 6px; margin-bottom: 5px; }
-  /* The Needs you list (full styling in redesign phase 7). */
-  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin-bottom: 4px; }
-  .need { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; }
-  .need.bad { border-color: var(--bad); }
-  .need .what { font-weight: 600; }
-  .need .why { color: var(--dim); margin-top: 2px; }
-  .need .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-  .need .review .need { background: none; border: none; border-top: 1px solid var(--line); border-radius: 0; padding: 4px 0; margin: 0; }
-  .need .review .what { font-weight: normal; }
+  .dim { color: var(--dim); }
+  .mono { font-family: Consolas, ui-monospace, monospace; font-size: 11px; }
+  .wrap { overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); }
+
+  /* Buttons: 28 px, 4 px corners; primary, normal and quiet; 24 px small ones in lists. */
+  button {
+    min-height: 28px; padding: 3px 10px; box-sizing: border-box;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    background: var(--raised); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 4px;
+    font: inherit; text-align: center; cursor: pointer;
+  }
+  button:hover:enabled { background: var(--line); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--primary); border-color: var(--primary); }
+  button.primary:hover:enabled { background: var(--primary); filter: brightness(1.12); }
   button.quiet { background: none; border-color: transparent; }
-  /* The status at the top (full styling in redesign phase 7). */
+  button.quiet:hover:enabled { background: var(--raised); }
+  button.small { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+  button.link { min-height: 0; padding: 0; background: none; border: none; color: var(--link); }
+  button.link:hover:enabled { background: none; text-decoration: underline; }
+  button.danger { color: var(--red); }
+  button.icon { width: 28px; padding: 0; font-size: 14px; }
+
+  /* The status dot: green up to date, blue working, amber needs you / offline / paused, red error;
+     grey when nothing is running. A hollow amber ring: waiting for an OK. */
+  .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; background: var(--dim); opacity: .55; }
+  .dot.green { background: var(--green); opacity: 1; }
+  .dot.blue  { background: var(--primary); opacity: 1; }
+  .dot.amber { background: var(--amber); opacity: 1; }
+  .dot.red   { background: var(--red); opacity: 1; }
+  .dot.ring  { background: none; border: 1.5px solid var(--amber); opacity: 1; }
+
+  /* Views: only one shows at a time, each with its own header and footer. */
+  .view { display: flex; flex-direction: column; min-height: 100vh; }
+  .viewBody { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+  header {
+    position: relative; display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px; border-bottom: 1px solid var(--line);
+  }
+  header h1 { flex: 1; min-width: 0; margin: 0; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+  header .state { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+  footer {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+    margin-top: auto; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--dim);
+  }
+
+  /* The ⋯ menu. */
+  .menu {
+    position: absolute; top: calc(100% - 2px); right: 10px; z-index: 2; width: 190px;
+    display: flex; flex-direction: column; padding: 4px 0;
+    background: var(--raised); border: 1px solid var(--line-strong); border-radius: 4px;
+  }
+  .menu button { justify-content: flex-start; padding: 6px 12px; border: none; border-radius: 0; background: none; text-align: left; }
+  .menu button:hover:enabled { background: var(--primary); }
+
+  /* Pause shows two bars, Resume (primary) a play triangle; drawn, so nothing extra is read aloud. */
+  #btnPause::before {
+    content: ""; width: 8px; height: 10px; box-sizing: border-box;
+    border-left: 2.5px solid currentColor; border-right: 2.5px solid currentColor;
+  }
+  #btnPause.primary::before {
+    width: 0; height: 0; border-right: 0;
+    border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  }
+
+  /* The status at the top. */
+  #status { padding: 14px 12px 12px; border-bottom: 1px solid var(--line); }
+  #status.paused { background: var(--warm); }
+  #status.paused .dot {
+    width: 10px; height: 11px; border-radius: 0; background: none; opacity: 1;
+    border-left: 3px solid var(--amber); border-right: 3px solid var(--amber);
+  }
   .statusHead { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--dim); }
-  .dot.green { background: var(--good); border: none; }
-  .dot.blue  { background: var(--accent); border: none; }
-  .dot.amber { background: var(--warn); border: none; }
-  .dot.red   { background: var(--bad); border: none; }
-  .note.warn { color: var(--warn); margin-top: 8px; }
+  #statusDetail { margin-top: 2px; }
+  #statusHint { margin-top: 6px; }
+  #statusNote { margin-top: 10px; padding: 8px 10px; border-radius: 4px; background: var(--warm); color: var(--amber); }
+  #statusNote div + div { margin-top: 4px; }
+
+  /* Not set up. */
+  #notSetUp { margin: 12px; }
   .dropzone {
-    border: 1.5px dashed var(--line); border-radius: 6px; padding: 20px 14px;
     display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+    padding: 20px 14px; border: 1.5px dashed var(--line-strong); border-radius: 6px;
   }
   .dropzone .big { font-size: 14px; font-weight: 600; }
-  footer { display: flex; justify-content: space-between; align-items: center; color: var(--dim); }
-  [hidden] { display: none !important; }
+  #reassure { margin: 12px 0 0; padding-left: 18px; }
+  #reassure li + li { margin-top: 4px; }
 
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 8px; }
-  .cardhead { display: flex; justify-content: space-between; color: var(--dim); margin-bottom: 4px; }
-  .count { color: var(--text); }
-  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .dim { color: var(--dim); }
-  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-  .wrap { word-break: break-word; }
-
-  button {
-    padding: 5px 8px; background: var(--panel); color: var(--text);
-    border: 1px solid var(--line); border-radius: 3px; font: inherit; cursor: pointer;
+  /* The Needs you list: a bold line, a dim line, then the buttons. */
+  #needsYou { margin: 10px 12px 0; }
+  #needsYou > .label { margin-bottom: 8px; }
+  .need { margin-bottom: 8px; padding: 10px 12px; background: var(--raised); border: 1px solid var(--card-line); border-radius: 6px; }
+  .need.bad { border-color: var(--red); }
+  .need.bad > .what::before {
+    content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 1px;
+    border-radius: 50%; background: var(--red);
   }
-  button:hover:enabled { background: #333; border-color: #4a4a4a; }
-  button:active:enabled { background: #1b1b1b; }
-  button:disabled { opacity: .45; cursor: default; }
-  button.primary { border-color: #3f6ea3; }
-  button.link { background: none; border: none; color: var(--dim); padding: 0 4px; text-decoration: underline; }
-  button.small { padding: 3px 7px; font-size: 11px; }
-  select {
-    padding: 5px 6px; background: var(--panel); color: var(--text);
-    border: 1px solid var(--line); border-radius: 3px; font: inherit;
+  .need.hold { border-color: var(--primary); margin-bottom: 0; }
+  .need .what { font-weight: 600; }
+  .need .why { color: var(--dim); margin-top: 2px; }
+  .need .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .need .acts button.small { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+  .examples { margin-top: 8px; padding: 6px 10px; background: var(--field); border-radius: 4px; }
+  .review { margin-top: 8px; border-top: 1px solid var(--card-line); }
+  .review .need {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin: 0; padding: 6px 0; background: none; border: none; border-bottom: 1px solid var(--line); border-radius: 0;
   }
+  .review .need .what { flex: 1; min-width: 0; font-weight: normal; }
+  .review .need .why { order: 2; flex-basis: 100%; margin: 0; }
+  .review .need .acts { margin: 0; }
+  .review .need .acts button.small { min-height: 24px; padding: 2px 8px; font-size: 11px; }
+  .review > .dim { padding-top: 6px; }
 
-  .item { border-top: 1px solid var(--line); padding: 6px 0 4px; }
-  .item:first-child { border-top: none; }
-  .item .what { margin-bottom: 4px; }
-  .item .why { color: var(--dim); font-size: 11px; margin-bottom: 5px; }
-  .item .acts { display: flex; flex-wrap: wrap; gap: 5px; }
-
-  /* An Activity line: a dot, one sentence, a dim time under it. */
-  .act { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
-  .act:first-child { border-top: none; }
-  .act .dot { flex: none; }
-
-  details summary { color: var(--dim); cursor: pointer; }
-
-  /* A folder row: one clickable control (full styling in redesign phase 7). */
-  .folderRow { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-bottom: 4px; }
+  /* The folder list: one clickable row per folder. */
+  .sectionHead { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 4px; }
+  #folderNote { padding: 0 12px; }
+  #folderNote.bad { color: var(--red); }
+  #folderNote.warn { color: var(--amber); }
+  #folders > .dim { padding: 0 12px; }
+  button.folderRow {
+    width: 100%; justify-content: flex-start; gap: 8px; padding: 8px 12px; text-align: left;
+    background: none; border: none; border-radius: 0;
+  }
+  button.folderRow:hover:enabled { background: var(--raised); }
+  .folderRow .dot, .act .dot, #fsDot { width: 8px; height: 8px; }
   .folderRow .words { display: flex; flex-direction: column; flex: 1; min-width: 0; }
   .folderRow .name { font-weight: 600; }
-  .folderRow .chev { color: var(--dim); }
-  .dot.ring { background: none; border: 1.5px solid var(--warn); }
-  /* Views: only one shows at a time. */
-  .view { display: flex; flex-direction: column; gap: 8px; }
-  #folderSettings .f { display: flex; flex-direction: column; gap: 3px; }
-  #folderSettings input[type=text] {
-    padding: 4px 6px; background: #1e1e1e; color: var(--text);
-    border: 1px solid var(--line); border-radius: 3px; font: inherit;
+  .folderRow .chev { color: var(--dim); font-size: 14px; }
+  .dropHint {
+    margin: 10px 12px 12px; padding: 12px; text-align: center;
+    border: 1px dashed var(--line-strong); border-radius: 4px; color: var(--dim);
   }
-  .need.hold { border-color: var(--accent); }
-  button.danger { color: #f08a80; }
-  #folderNote.bad { color: var(--bad); }
-  #folderNote.warn { color: var(--warn); }
+
+  /* A folder's settings. */
+  .f { display: flex; flex-direction: column; gap: 4px; }
+  .f label, .check label { font-weight: 600; }
+  .check { display: flex; align-items: center; gap: 8px; }
+  .hint { color: var(--dim); font-size: 11px; }
+  select, input[type=text] {
+    width: 100%; height: 28px; padding: 0 8px; box-sizing: border-box;
+    background: var(--field); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 4px; font: inherit;
+  }
+  #fsExample { margin-top: 0; }
+  #fsExampleWhere { color: var(--link); }
+  #btnMoreOptions { align-self: flex-start; padding: 0 4px; }
+  #btnMoreOptions::before {
+    content: ""; width: 5px; height: 5px; margin-right: 2px;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+  }
+  #btnMoreOptions[aria-expanded="true"]::before { transform: rotate(45deg); }
+  #fsMore { display: flex; flex-direction: column; gap: 12px; padding-left: 4px; }
+  #fsNote.warn { color: var(--amber); }
+
+  /* Activity: a dot, one sentence, a dim time under it. */
+  #activityList { padding: 4px 0; }
+  .act { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .act .dot { margin-top: 5px; }
+  .act .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .act .dim { font-size: 11px; }
+
+  /* L15: only with "dev": true in settings.json. */
+  #devTools { margin: 8px 12px 12px; }
+  #devTools summary { color: var(--dim); cursor: pointer; }
+  #devTools .row { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -116,10 +210,8 @@
 <div id="mainView" class="view">
 <header>
   <h1>Bin Sync</h1>
-  <div class="row">
-    <button id="btnPause" disabled hidden>Pause</button>
-    <button id="btnMore" aria-label="More" aria-haspopup="menu" aria-expanded="false" disabled>&#8943;</button>
-  </div>
+  <button id="btnPause" disabled hidden>Pause</button>
+  <button id="btnMore" class="icon" aria-label="More" aria-haspopup="menu" aria-expanded="false" disabled>&#8943;</button>
   <div id="moreMenu" class="menu" role="menu" hidden>
     <button id="btnScan" role="menuitem">Scan now</button>
     <button id="btnPreview" role="menuitem">Preview changes</button>
@@ -138,6 +230,7 @@
 
 <section id="notSetUp" hidden>
   <div class="dropzone">
+    <img src="icons/icon-dark-normal@2x.png" width="46" height="46" alt="">
     <div class="big">Drop a folder here</div>
     <div id="dropZoneOn" class="dim">Anything you put in that folder shows up in your project by itself, in bins that match its subfolders.</div>
     <div id="dropZoneOff" class="dim" hidden>Available once the project is saved.</div>
@@ -156,131 +249,129 @@
   <div id="needsYouList"></div>
 </section>
 
-<section class="card" id="foldersCard">
-  <div class="cardhead"><span>Watch folders</span><button id="btnAddFolder" class="small" disabled>+ Add</button></div>
+<section id="foldersCard">
+  <div class="sectionHead"><span class="label">Folders</span><button id="btnAddFolder" class="small" disabled>+ Add</button></div>
   <div id="folderNote" class="dim"></div>
   <div id="folders"></div>
-  <div id="dropHint" class="dim" style="margin-top:4px">Drop a folder anywhere on this panel to watch it</div>
-</section>
-</div>
-
-<!-- A folder's settings (screens.md section 6). Shown instead of the main view. -->
-<section id="folderSettings" class="view" hidden>
-  <header>
-    <div class="row">
-      <button id="btnBack" class="quiet" aria-label="Back to folders">&larr;</button>
-      <h1 id="fsName"></h1>
-    </div>
-    <span class="row"><span id="fsDot" class="dot"></span><span id="fsState"></span></span>
-  </header>
-  <div id="fsPath" class="mono dim wrap"></div>
-  <div class="f">
-    <label for="fsTarget">Put its files in</label>
-    <select id="fsTarget">
-      <option id="fsTargetWrapper" value="wrapper"></option>
-      <option value="root">The top of the project</option>
-      <option value="bin">A bin that's already there…</option>
-    </select>
-  </div>
-  <div id="fsBinLine" class="f" hidden>
-    <label for="fsBinPath">Bin path (a/b)</label>
-    <input id="fsBinPath" type="text">
-  </div>
-  <div class="f">
-    <label for="fsSubfolders">Subfolders</label>
-    <select id="fsSubfolders">
-      <option value="nest">Become bins inside it</option>
-      <option value="flatten">All go into the same bin</option>
-      <option value="ignore">Are skipped</option>
-    </select>
-  </div>
-  <div id="fsExample" class="examples" hidden>
-    <div class="dim">For example</div>
-    <div id="fsExampleFile" class="mono"></div>
-    <div id="fsExampleWhere" class="mono"></div>
-  </div>
-  <div id="fsHold" class="need hold" role="alert" hidden>
-    <div id="fsHoldTitle" class="what"></div>
-    <div class="why">Clips in your sequences are not affected, only which bin they sit in.</div>
-    <div class="acts">
-      <button id="btnApplyMove" class="small primary">Apply and move</button>
-      <button id="btnNewOnly" class="small">New files only</button>
-      <button id="btnCancelHold" class="small quiet">Cancel</button>
-    </div>
-  </div>
-  <div id="fsNote" class="note warn" hidden></div>
-  <button id="btnMoreOptions" class="quiet" aria-expanded="false">More options</button>
-  <div id="fsMore" hidden>
-    <div class="f">
-      <label for="fsLabel">Colour label for new items</label>
-      <select id="fsLabel">
-        <option value="">None</option>
-        <option value="0">Violet</option>
-        <option value="1">Iris</option>
-        <option value="2">Caribbean</option>
-        <option value="3">Lavender</option>
-        <option value="4">Cerulean</option>
-        <option value="5">Forest</option>
-        <option value="6">Rose</option>
-        <option value="7">Mango</option>
-        <option value="8">Purple</option>
-        <option value="9">Blue</option>
-        <option value="10">Teal</option>
-        <option value="11">Magenta</option>
-        <option value="12">Tan</option>
-        <option value="13">Green</option>
-        <option value="14">Brown</option>
-        <option value="15">Yellow</option>
-      </select>
-    </div>
-    <div class="f">
-      <label for="fsTypes">Only these file types</label>
-      <input id="fsTypes" type="text" placeholder="All media files (leave empty)">
-      <span class="dim">For example: mov, mp4, wav</span>
-    </div>
-    <div class="f">
-      <label for="fsSkip">Skip folders named</label>
-      <input id="fsSkip" type="text" placeholder="e.g. Proxies, _old">
-    </div>
-    <div class="row"><input id="fsSequences" type="checkbox"><label for="fsSequences">Treat numbered images as one clip (image sequences)</label></div>
-  </div>
-  <div class="row" style="justify-content:space-between">
-    <button id="btnPauseFolder">Pause this folder only</button>
-    <button id="btnStopWatching" class="quiet danger">Stop watching…</button>
-  </div>
-</section>
-
-<!-- Activity (screens.md section 8): newest first, the last 200 lines. Shown instead of the main view. -->
-<section id="activityView" class="view" hidden>
-  <header>
-    <div class="row">
-      <button id="btnActivityBack" class="quiet" aria-label="Back">&larr;</button>
-      <h1>Activity</h1>
-    </div>
-  </header>
-  <div id="activityList"></div>
-  <div class="row">
-    <button id="btnActivityOpenLog">Open log file</button>
-    <button id="btnCopyReport">Copy details for a bug report</button>
-  </div>
+  <div id="dropHint" class="dropHint">Drop a folder anywhere on this panel to watch it</div>
 </section>
 
 <footer>
   <span id="footerProject">Project: &mdash;</span>
   <button id="btnFooterActivity" class="link">Activity &rsaquo;</button>
 </footer>
+</div>
+
+<!-- A folder's settings (screens.md section 6). Shown instead of the main view. -->
+<section id="folderSettings" class="view" hidden>
+  <header>
+    <button id="btnBack" class="quiet icon" aria-label="Back to folders">&larr;</button>
+    <h1 id="fsName"></h1>
+    <span class="state"><span id="fsDot" class="dot"></span><span id="fsState"></span></span>
+  </header>
+  <div class="viewBody">
+    <div id="fsPath" class="mono dim wrap"></div>
+    <div class="f">
+      <label for="fsTarget">Put its files in</label>
+      <select id="fsTarget">
+        <option id="fsTargetWrapper" value="wrapper"></option>
+        <option value="root">The top of the project</option>
+        <option value="bin">A bin that's already there…</option>
+      </select>
+    </div>
+    <div id="fsBinLine" class="f" hidden>
+      <label for="fsBinPath">Bin path (a/b)</label>
+      <input id="fsBinPath" type="text">
+    </div>
+    <div class="f">
+      <label for="fsSubfolders">Subfolders</label>
+      <select id="fsSubfolders">
+        <option value="nest">Become bins inside it</option>
+        <option value="flatten">All go into the same bin</option>
+        <option value="ignore">Are skipped</option>
+      </select>
+    </div>
+    <div id="fsExample" class="examples" hidden>
+      <div class="hint">For example</div>
+      <div id="fsExampleFile" class="mono wrap"></div>
+      <div id="fsExampleWhere" class="mono wrap"></div>
+    </div>
+    <div id="fsHold" class="need hold" role="alert" hidden>
+      <div id="fsHoldTitle" class="what"></div>
+      <div class="why">Clips in your sequences are not affected, only which bin they sit in.</div>
+      <div class="acts">
+        <button id="btnApplyMove" class="small primary">Apply and move</button>
+        <button id="btnNewOnly" class="small">New files only</button>
+        <button id="btnCancelHold" class="small quiet">Cancel</button>
+      </div>
+    </div>
+    <div id="fsNote" class="note warn" hidden></div>
+    <button id="btnMoreOptions" class="quiet" aria-expanded="false">More options</button>
+    <div id="fsMore" hidden>
+      <div class="f">
+        <label for="fsLabel">Colour label for new items</label>
+        <select id="fsLabel">
+          <option value="">None</option>
+          <option value="0">Violet</option>
+          <option value="1">Iris</option>
+          <option value="2">Caribbean</option>
+          <option value="3">Lavender</option>
+          <option value="4">Cerulean</option>
+          <option value="5">Forest</option>
+          <option value="6">Rose</option>
+          <option value="7">Mango</option>
+          <option value="8">Purple</option>
+          <option value="9">Blue</option>
+          <option value="10">Teal</option>
+          <option value="11">Magenta</option>
+          <option value="12">Tan</option>
+          <option value="13">Green</option>
+          <option value="14">Brown</option>
+          <option value="15">Yellow</option>
+        </select>
+      </div>
+      <div class="f">
+        <label for="fsTypes">Only these file types</label>
+        <input id="fsTypes" type="text" placeholder="All media files (leave empty)">
+        <span class="hint">For example: mov, mp4, wav</span>
+      </div>
+      <div class="f">
+        <label for="fsSkip">Skip folders named</label>
+        <input id="fsSkip" type="text" placeholder="e.g. Proxies, _old">
+      </div>
+      <div class="check"><input id="fsSequences" type="checkbox"><label for="fsSequences">Treat numbered images as one clip (image sequences)</label></div>
+    </div>
+  </div>
+  <footer>
+    <button id="btnPauseFolder">Pause this folder only</button>
+    <button id="btnStopWatching" class="quiet danger">Stop watching…</button>
+  </footer>
+</section>
+
+<!-- Activity (screens.md section 8): newest first, the last 200 lines. Shown instead of the main view. -->
+<section id="activityView" class="view" hidden>
+  <header>
+    <button id="btnActivityBack" class="quiet icon" aria-label="Back to folders">&larr;</button>
+    <h1>Activity</h1>
+  </header>
+  <div id="activityList"></div>
+  <footer>
+    <button id="btnActivityOpenLog">Open log file</button>
+    <button id="btnCopyReport">Copy details for a bug report</button>
+  </footer>
+</section>
 
 <!-- L15: only with "dev": true in settings.json. -->
 <details id="devTools" hidden>
   <summary>developer</summary>
-  <div class="row" style="margin-top:6px">
+  <div class="row">
     <button id="btnSelfTest" class="small">Self-test</button>
     <button id="btnIndexHost" class="small">Project index</button>
     <button id="btnInUseHost" class="small">In-use count</button>
     <button id="btnExportIndex" class="small" title="Write the project index to a file the dry run can read">Export index</button>
     <button id="btnForget" class="small">Forget the mirror's memory</button>
   </div>
-  <div class="row" style="margin-top:6px">
+  <div class="row">
     <button id="btnSpikes" class="small" title="Step 5 probes. Throwaway project only.">Run spikes</button>
     <button id="btnSpikeClean" class="small" title="Delete the __binsync_spike bin and check nothing else changed">Clean up spikes</button>
   </div>
@@ -291,7 +382,7 @@
 </details>
 
 <script src="js/panel.js?v=8"></script>
-<script src="js/ui.js?v=13"></script>
+<script src="js/ui.js?v=14"></script>
 <script src="js/panel-host.js?v=15"></script>
 <script src="js/spike2.js?v=2"></script>
 </body>

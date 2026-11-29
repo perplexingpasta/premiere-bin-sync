@@ -55,7 +55,11 @@
               <Width>1400</Width>
             </MaxSize>
           </Geometry>
-          <Icons/>
+          <Icons>
+            <Icon Type="Normal">./icons/icon-normal.png</Icon>
+            <Icon Type="RollOver">./icons/icon-rollover.png</Icon>
+            <Icon Type="DarkNormal">./icons/icon-dark-normal.png</Icon>
+          </Icons>
         </UI>
       </DispatchInfo>
     </Extension>
