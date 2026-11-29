@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0007
+---
+
 # Additive changes run by themselves; destructive ones wait for a yes
 
 Creating bins, importing and refreshing changed media run unattended. Removing, re-pointing a

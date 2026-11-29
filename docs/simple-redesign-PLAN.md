@@ -1,0 +1,808 @@
+# Bin Sync: the simple redesign, plan
+
+This plan makes Bin Sync something the owner **wants** to use. Today it works, but it asks about
+everything (16 kinds of question), hides its settings in nested screens, and needs setting up for
+every project. After this redesign, opening a saved project is all the setup there is. The panel
+decides safe things by itself, asks only in two rare cases, and shows the project as a bin tree you
+can read at a glance. The bar is: **easy for someone with ADHD to use**. That means one glance to
+know it's fine, almost nothing to decide, and nothing hidden behind nested menus.
+
+The work is done **test first**, in phases. Each phase ends with checks the agent runs on its own
+work before moving on. Only one step needs the owner: approving the mockup in phase 1. Only one
+step needs Premiere: the acceptance run in phase 9.
+
+**Status:** not started. Designed in an interview with the owner on 2026-11-29/30 (the grilling
+session that produced this file). Every decision below comes from that interview unless it is
+listed under "Choices Claude made".
+
+**Do not re-open a locked decision while implementing.** If one turns out to be impossible, stop and
+tell the owner in plain words.
+
+---
+
+## Progress (update this at the end of every phase)
+
+| Phase | Status | Tests (pass / new / seen failing first) | Commit | Notes |
+|---|---|---|---|---|
+| 0. Baseline, branch and harness | not started | | | |
+| 1. Clickable mockup, approved | not started | | | |
+| 2. Home folder | not started | | | |
+| 3. The mirror decides by itself | not started | | | |
+| 4. Mismatched files fixed by themselves; problems | not started | | | |
+| 5. Type colours, Settings store, image sequences switch | not started | | | |
+| 6. Skipped folders and extra folders | not started | | | |
+| 7. The new panel | not started | | | |
+| 8. Strip what is no longer used | not started | | | |
+| 9. Docs, package and the one Premiere run | not started | | | |
+
+The baseline on 2026-11-30 is **402 pass, 0 fail** (`node --test --test-timeout=15000 test/*.test.js`).
+
+---
+
+## 0. Read this first
+
+### Documents, and why each one matters
+
+| Read | Why |
+|---|---|
+| [`CONTEXT.md`](../CONTEXT.md) | **The words.** Rewritten for this redesign on 2026-11-30. New or changed terms: **Home folder**, **Risky home folder**, **Extra folder**, **Skipped folder**, **Settings**, **Type colour**, **Hand-made setup**, **Left out**, **Junk file**, **Mass removal**, **Bin tree**, **Question**, **Problem**, **Remove folder**. Gone: Needs you, Needs a look, Re-file, Big import, Remove anyway, Gave up, Preview, Unwatch, Settings file, Legacy ads folder. Test names, labels and panel text use these terms and never the ones marked _Avoid_. |
+| [`docs/adr/0007-safe-changes-run-by-themselves.md`](adr/0007-safe-changes-run-by-themselves.md) | **Why the mirror stops asking.** It replaces 0004 and 0005. It also says what must still be proven in Premiere (bin deletion, unattended removal). Phases 3 and 9. |
+| [`docs/adr/0008-mismatched-files-renamed-without-a-click.md`](adr/0008-mismatched-files-renamed-without-a-click.md) | Replaces 0006. The rename's limits stay: one file, known type only, never over an existing file. Phase 4. |
+| [`docs/adr/0009-home-folder-with-no-setup.md`](adr/0009-home-folder-with-no-setup.md) | The home folder rule, why it's shaped that way, and why risky places ask. Phase 2. |
+| [`docs/adr/0001`](adr/0001-cep-panel-not-uxp.md), [`0002`](adr/0002-identity-by-media-path.md), [`0003`](adr/0003-only-items-under-a-watch-folder.md) | Still in force: stay CEP; items are known by their media path; the mirror touches only items under a watch folder. Nothing here widens 0003. |
+| [`docs/adr/0004`](adr/0004-destructive-changes-ask.md), [`0005`](adr/0005-start-on-add-ask-on-big-import.md), [`0006`](adr/0006-panel-may-rename-a-mismatched-file.md) | **Superseded.** Read them only to understand old tests you are rewriting. |
+| [`docs/archive/bin-sync-PLAN.md`](archive/bin-sync-PLAN.md), sections 0 and 14 | The verified Premiere facts and past incidents (filler-byte files cause a modal dialog; `importFiles` ignores its target bin; batch timings). **Read section 14 before the Premiere run.** |
+| [`docs/archive/ui-redesign-PLAN.md`](archive/ui-redesign-PLAN.md) | The previous redesign (2026-11-28/29). Its progress notes record harness details that still matter: the DOM stub, `boot()`, `findButton`, CRLF files, script version query strings, and how the headless Chrome screenshot was made. |
+| [`docs/design/screens.md`](design/screens.md) | The **old** screens. Phase 1 replaces it with the approved new screens. Until then, do not build from it. |
+| [`README.md`](../README.md), [`SESSION.md`](../SESSION.md) | User docs for the **old** panel. Phase 9 rewrites them. Do not trust them for new behaviour. |
+
+### Where the code is
+
+| What | Path |
+|---|---|
+| Panel markup and CSS | `extension/index.html` |
+| Drawing (no logic, no `innerHTML`) | `extension/js/ui.js` (`createUi(handlers)` returns `{ render(view) }`) |
+| Wiring: project, folders, loop, answers, Activity | `extension/js/panel-host.js` (about 1,500 lines) |
+| CEP bridge, log file | `extension/js/panel.js` |
+| Engine, pure Node | `extension/engine/`: `config.js` (rules, defaults), `watchconfig.js` (the sidecar), `mapping.js` (which bin a file goes in), `scanner.js` + `sniff.js` (reading folders, checking contents), `planner.js` (one folder's actions), `loop.js` (cycles, budget, quiet save), `memory.js`, `needsyou.js` (today's cards), `fixname.js`, `sequences.js`, `unwatch.js`, `watcher.js`, `dryrun.js` |
+| Premiere side (ES3, ASCII only) | `extension/jsx/binsync.jsx` |
+| Test harness | `test/helpers/panel.js` (`boot`, `reopen`, `findButton`, `textOf`, `isShown`, `statusOf`, `waitForStatus`, `activityTexts`, `logFileText`, `bootRunning`, `bootFootage`, `bootWithSfx`), `test/helpers/fake-premiere.js`, `test/helpers/fixture.js`, `test/helpers/folders.js` |
+
+**Keep the split:** `panel-host.js` decides, `ui.js` draws. The engine decides what to do and
+`binsync.jsx` does it.
+
+### Hard rules while implementing
+
+1. **One phase at a time.** Finish a phase's checks before starting the next. No code for a later
+   phase.
+2. **Red before green, one slice at a time.** Write one failing test, run it, **watch it fail for
+   the expected reason**, then write only enough code to pass. Then the next test. The test lists
+   give the order. If a test teaches you something and you reorder, say so in Notes.
+3. **A test the new design contradicts is rewritten first, then the code.** Never delete a test
+   without writing in Notes which new test covers its behaviour, or which ADR says the behaviour is
+   gone. Example: "removal waits for a yes" becomes "an unused item whose file was deleted is
+   removed with no question (ADR 0007)".
+4. **Expected values come from the spec, never from the code.** Wording comes from the approved
+   screens (phase 1). Behaviour comes from this plan and `CONTEXT.md`. Write expected text as
+   literals.
+5. **Test only at the seams** in section 2. No tests of private functions.
+6. **Keep the contract rules.** No `innerHTML` in `ui.js`. Every id a script asks for exists in
+   `index.html`. No button is left unwired. Script order stays `panel.js`, `ui.js`, `panel-host.js`,
+   `spike2.js`. Bump a script's `?v=` query in `index.html` when you change that script (CEP caches
+   it).
+7. **ExtendScript (`extension/jsx/`) is ES3 and ASCII only.** This plan should not need it, except
+   possibly for reading a removal refusal (it already reports "used in a sequence"). If you must
+   touch it, stop and say why first. `test/jsx-parity.test.js` must stay green.
+8. **Never touch the owner's real projects or folders.** No test, script or check may read or write
+   `B2A4_26`, anything under `C:\Users\rexon\Creative Strategy\`, or `C:\Rishabh\ecom uni\`. Those
+   paths are named in this plan only as **examples of the layout**. Tests use temp folders. The
+   Premiere run uses a throwaway copy under `C:\Temp`.
+9. **Git: ask first, always.** Run `git rev-parse --show-toplevel` and check it prints
+   `C:/Users/rexon/premiere-bin-sync`. Never create a branch, commit, push or open a pull request
+   without the owner's explicit yes. At the end of each phase, show one short list (repo, branch,
+   action) and wait. Suggested: one branch `simple-redesign`, one commit per phase.
+10. **Manual checks only when truly needed** (the owner's standing rule). Do not hand the owner
+    rounds of Premiere checks. Everything that can be checked by tests, the log file, or a headless
+    Chrome screenshot is checked that way. The plan has exactly one owner review (phase 1) and one
+    Premiere run (phase 9).
+11. **Talk to the owner simply.** Plain words, short sentences, no jargon.
+12. **If neither the plan nor `CONTEXT.md` nor the approved screens cover a case, stop and ask.**
+    Do not invent behaviour or wording and carry on.
+13. **Files are CRLF** (`core.autocrlf=true`). Keep them that way.
+
+### Working across chats
+
+The plan won't fit in one conversation. Plan on **one phase per chat**.
+
+- **Starting:** read this file top to bottom, then the Progress table. The first phase not "done"
+  is yours. If it says "in progress", read its Notes, run the suite, and carry on from the first
+  unwritten test in its list.
+- **Ending a chat or phase:** update the Progress table: status, test counts, commit, and in Notes
+  anything the next agent must know (tests rewritten and what each replaced, surprises, open
+  questions). **The table is the only handover.**
+- **Mid-phase:** leave the suite green, or write exactly which test is red and why.
+
+### Running the tests
+
+```
+node --test --test-timeout=15000 test/*.test.js
+```
+
+From the repo root. A panel test that starts the mirror must pause or stop it before it ends, or
+node stays alive.
+
+---
+
+## 1. Decisions (locked; from the interview, with the reason for each)
+
+### The core idea
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Simplicity is the goal.** Easy enough for someone with ADHD: one glance to know it's fine, almost nothing to decide, nothing nested. Features the owner won't use are removed. | Owner: "this extension is simply unusable… I feel like we over-engineered this extension." |
+| D2 | **It works out of the box.** A saved project mirrors its **home folder** at once, with no setup and no question (except a risky home folder, D6). | Owner: "the extension should work out of the box and not ask the user for each little thing." |
+
+### The home folder (ADR 0009)
+
+| # | Decision | Why |
+|---|---|---|
+| D3 | **Home folder rule:** if the folder holding the `.prproj` has "Project Files" in its name (case-insensitive), the home folder is the folder above it. Otherwise it is the folder holding the `.prproj`. | The owner's layout is `<Ad>\0 - Export`, `1 - Project Files\<ad>.prproj`, `2 - Footages`, `3 - Assets`, `4 - Other` (example on disk: `C:\Rishabh\ecom uni\Dog Friendly Co - BATCH#55 - My First Ad - Video\`). "Always one level up" could grab a folder full of unrelated work. |
+| D4 | **Bins at the top of the project, named exactly as on disk**, numbers kept ("0 - Export", "2 - Footages"). Nesting kept. | Owner chose "keep as-is": Premiere sorts bins by name, so the numbers keep the order. |
+| D5 | **Every subfolder gets a bin, empty ones included** ("4 - Other" exists even when empty). | Owner chose "yes, always": the layout always matches the folders, and new files have a place to land. |
+| D6 | **A risky home folder asks once.** A home folder is risky if it is a drive root, the Desktop, Documents, Downloads, or the user folder itself, or if it holds more than 500 media files. One question: copy it, or don't. | Owner chose "ask once if risky". Without it, a project saved on the Desktop would pull in the whole Desktop. |
+| D7 | **Old projects keep their setup.** A project whose sidecar already lists folders (a **hand-made setup**, like B2A4_26) works exactly as before and never gets a home folder. | Owner chose "keep their setup". |
+| D8 | **Extra folders:** one "+ Add folder" button. Each extra folder becomes one **wrapper bin** named after it, subfolders nested inside. No settings per folder. | Owner chose "yes, one Add button" (example: a shared "2. Editing Resources" folder). |
+
+### What it decides by itself (ADR 0007, ADR 0008)
+
+| # | Decision | Why |
+|---|---|---|
+| D9 | **Almost never ask.** It follows renames and moves on disk, updates grown image sequences, deletes empty mirror bins whose folders are gone, and fixes wrong extensions (D14). | Owner chose "almost never ask". |
+| D10 | **A file deleted on disk:** its item is removed quietly **if no sequence uses it**. If Premiere refuses because the item is used, it is kept (it shows offline), with no question and no retry. The removal grace (5 scans **and** 60 s) and the offline-folder rule stay. | Owner chose "remove if unused". The grace and offline rules are what stop an unplugged drive from emptying a project. |
+| D11 | **Mass removal asks.** More than 10 removals due at once (across the whole project, in one cycle) become one question: remove them, or keep them. "Keep" is remembered and not asked again for those files. | Owner chose "more than 10". A lot vanishing at once is usually an accident. |
+| D12 | **An item removed in Premiere stays out** (**left out**), with no question. If the owner drags the file back in by hand, it is **adopted** and tracked again. | Owner chose "no, drag it in by hand". |
+| D13 | **A mirror bin deleted in Premiere:** that folder becomes a **skipped folder** for this project. No question. It shows greyed out in the bin tree with "Turn back on". | Owner chose "respect it" and "greyed out in the tree". |
+| D14 | **A mismatched file is renamed on disk by itself** to the type its contents show, then imported. If the type is unknown, or the new name is taken, it becomes a **problem**. | Part of "almost never ask" (owner accepted "fixes wrong file extensions"). ADR 0008. |
+| D15 | **Problems never ask.** A file that can't be added, or a failed check, appears in one small **problems** list ("2 files couldn't be added ›"), with Try again and Show in Explorer. | Owner chose "one small problems list". |
+| D16 | **Junk files are skipped silently:** Mac leftovers (`._*`, `.DS_Store`), as well as Premiere's own files and half-written downloads (already skipped). | Found on disk: the owner's folders hold `._0 - Export` and similar files. Today these would be flagged as broken files. |
+
+### Colours
+
+| # | Decision | Why |
+|---|---|---|
+| D17 | **Type colours set by Bin Sync, not Premiere's.** Defaults ("Familiar"): Video **Iris** (1), Audio **Caribbean** (2), Image **Rose** (6), Graphic **Yellow** (15), Image sequence **Iris** (1). Changeable in Settings. The same on every project on this PC. | Owner chose "Bin Sync's own" and the "Familiar" set. The numbers are Premiere's label indexes (see `index.html`'s old colour list: 0 Violet … 15 Yellow). |
+| D18 | **Media kinds by extension:** Video `.mp4 .mov .m4v .mkv .webm .avi .mxf .wmv`; Audio `.wav .mp3 .m4a .aac .aif .aiff .flac`; Image `.png .jpg .jpeg .gif .webp .tif .tiff`; Graphic `.psd .ai`; Image sequence = a clip made from numbered stills. | The current `MEDIA_EXTENSIONS` list in `config.js`, split into kinds. |
+| D19 | **Bins are not coloured.** | Owner chose "leave bins alone". |
+| D20 | **A colour is set once, when the item comes in.** A colour picked by hand in Premiere is never changed back. | Owner chose "leave it alone". Today the planner repaints every cycle (`planner.js` section 2c). |
+| D21 | **Changing a type colour in Settings recolours items still wearing the old type colour**, and leaves hand-picked colours alone. This happens in the open project at once, and in any other project the next time it opens. | Owner chose "recolour, skip hand-picked". |
+| D22 | **Adopted items are coloured once too**, unless they already wear a colour other than the one Premiere gives that kind of media. | Owner chose "yes, colour them once". How "the one Premiere gives" is known: see phase 5. |
+
+### Screens
+
+| # | Decision | Why |
+|---|---|---|
+| D23 | **Main screen = status + bin tree.** Status line on top; the problems line under it (only when there are problems); a question card (only when there is one); then the **bin tree** with live file counts; Pause and "+ Add folder" at the bottom; "Activity ›" link. | Owner picked "Status + bin tree" from three options. |
+| D24 | **Tree rows:** a click opens and closes the row. A ⋯ menu on each row: **Open in Explorer**, **Stop syncing** (or **Turn back on**), and **Remove folder** (extra folders only). | Owner chose "expand + small menu". |
+| D25 | **Settings (⚙):** the type colours, an image sequences switch (D27), and a "Show developer tools" switch at the very bottom. | Owner chose "a Settings screen" and "switch at bottom of Settings". |
+| D26 | **Activity stays.** **Developer tools stay** (hidden unless switched on). | Owner kept both. |
+| D27 | **Image sequences are off by default**, with one switch in Settings for every project. | Owner chose "off by default". Numbered stills like `safezone_1.png … _3.png` would otherwise merge into one clip. |
+| D28 | **"Open home folder"** button: opens the home folder in Explorer. | Owner picked it from the extras. |
+| D29 | **The status dot pulses blue while files are coming in.** (Premiere doesn't let a panel animate its tab icon, so the dot is inside the panel.) It does not pulse when the user has asked the system for reduced motion. | Owner picked "working pulse" from the extras. |
+| D30 | **Mockup first.** A clickable mockup is approved by the owner before any panel code changes. | Owner chose "yes, mockup first". |
+
+### Removed
+
+| # | Removed | Why |
+|---|---|---|
+| R1 | **Preview changes** (the ⋯ menu item and the panel's preview code). | Owner picked it to lose. |
+| R2 | **Per-folder settings** (the folder settings screen: Put its files in, Subfolders, colour, file types, skip folders, the image sequences checkbox, the re-file hold). | Owner picked it to lose. Hand-made setups keep the settings their sidecar already has; nothing can edit them any more. |
+| R3 | **Pause one folder only.** One Pause for everything stays. | Owner picked it to lose. |
+| R4 | **The big import question.** Only the risky home folder question (D6) remains. | Owner picked it to lose. |
+| R5 | **Removing items when a folder is removed.** "Remove folder" just stops; items and bins stay. | Owner picked it to lose. |
+| R6 | **The hand-edited `settings.json`** (timings, media types). Timings are fixed. The Settings screen saves its own choices (phase 5). | Owner chose "a Settings screen" over "screen + JSON". |
+| R7 | **Every old question kind** except mass removal and risky home folder. | ADR 0007. |
+
+### Choices Claude made (the owner saw these in the summary on 2026-11-30 and did not object)
+
+- **`0 - Export` is copied in**, as the owner asked. A file still being exported is skipped until it
+  has settled (the existing settle rule).
+- **Old projects' per-folder colours are replaced** by the type colours.
+- **Type colours and the image sequences switch are per PC.** Extra folders, skipped folders and the
+  risky-folder answer are per project (in the sidecar, so they travel with the project).
+- **The quiet save stays:** the project is saved after 2 minutes with no changes.
+
+### Choices made while writing this plan (say if wrong; the owner can veto at the mockup)
+
+- **Files sitting directly in the home folder** (not in a subfolder) go to the top of the project,
+  with no bin. (The owner's layout has none, apart from junk files.)
+- **The ⋯ menu in the header goes.** Activity opens from the footer link. **Open log file**, **Copy
+  details for a bug report** and **Check now** (today's "Scan now") sit at the bottom of the
+  Activity screen.
+- **A problem has a quiet "Hide"** so it doesn't sit there forever. A hidden problem comes back only
+  if it happens again for a new reason.
+- **The risky-folder "Don't copy"** turns the home folder off for this project. The home row stays in
+  the tree, greyed out, with "Turn back on" in its ⋯ menu (the same as a skipped folder).
+- **"Stop syncing" on the home row** turns the home folder off for this project, the same as "Don't
+  copy".
+- **The legacy `ads/` migration is removed** (the shipped panel never runs it, and the home folder
+  replaces it).
+- **The `dryrun.js` command line stays** as a developer tool, updated so it understands home
+  folders. It is not in the panel.
+
+---
+
+## 2. Test seams
+
+Tests go only at these edges.
+
+| Seam | What a test does | Why here |
+|---|---|---|
+| **S1. The booted panel**: the real panel scripts, loaded the way Premiere loads them, with the mock Premiere, a temp folder tree and a temp memory folder (`boot()` in `test/helpers/panel.js`). | It reads what the owner would read (status, problems line, question card, tree rows, Settings, Activity) and presses what the owner would press (`findButton` by label). It checks the result in the mock project, on disk, in the sidecar and in the memory file. | This is the product as the owner meets it. Most behaviour tests live here. |
+| **S2. Engine modules through their exports**: `planner.plan()`, `watchconfig`, `memory`, `config`, `mapping`, `scanner`, plus the new small modules this plan adds (`engine/home.js`, `engine/colours.js`, `engine/questions.js`). | It calls the function with plain inputs and checks the plain output, or the files it wrote in a temp folder. | Rules with many cases: the home folder rule, risky detection, kinds and colours, the mass-removal count. One panel test each then proves the wiring. |
+| **S3. Static checks of the shipped files**: `index.html`, `manifest.xml`, `ui.js` as text. | Every field has a label, the status has `aria-live`, icon buttons have names, no `innerHTML`, removed words are gone. | Exact and cheap. |
+
+**Mocked only at the system edge:** Premiere (the existing mock) and the Windows calls (Explorer,
+clipboard, opening the log) through `boot({ fakes: { child_process } })`. Nothing inside the engine
+is mocked.
+
+**The mock Premiere must learn two things** (phase 0): what colour a freshly imported item gets,
+given a per-kind table the test can set (Premiere's own Label Defaults), and refusing to remove an
+item marked "used in a sequence" (it may already do this: check `fake-premiere.js` first).
+
+**What the seams can't prove:** how the panel looks (headless Chrome screenshots cover that), and
+real Premiere behaviour (phase 9).
+
+---
+
+## 3. Design reference
+
+- **Screens:** after phase 1, the approved screens are in `docs/design/screens.md` (rewritten) and
+  `docs/design/screens/*.html`. **They win** over the drafts in this file.
+- **Keep the existing look's base:** dark only (Premiere's grey), Segoe UI 12 px, 28 px buttons,
+  focus ring on `:focus-visible`, the colour variables in `index.html`. "Flat" was the owner's
+  complaint, so the mockup adds depth: clearer hierarchy, a larger status, real swatches of the
+  Premiere label colours in the tree and Settings, and spacing that groups things. Phase 1 settles
+  the look.
+- **Draft wording** (the mockup confirms or changes it):
+
+| Where | Draft text |
+|---|---|
+| Status, starting | **Starting…** |
+| Status, unsaved | **Save your project to start** · "Bin Sync copies the folder your project is saved in, so save it once (Ctrl + S)." |
+| Status, synced | **All synced** · "62 files · last change 2 min ago" (green dot) |
+| Status, adding | **Adding 12 files…** (blue dot, pulsing) |
+| Status, paused | **Paused** · "Nothing new is added until you press Resume, even after closing Premiere." |
+| Status, a question waiting | **Waiting for your OK** (amber) |
+| Status, nothing to copy | **Not copying anything** · "Turn the home folder back on, or add a folder." (amber; home off and no extra folders) |
+| Status, error | **Something went wrong while checking** (red); the reason is a problem |
+| Offline note | "Renders is offline. Nothing is removed meanwhile." |
+| Problems line | **2 files couldn't be added ›** (amber; red if a check failed) |
+| Question: mass removal | **14 files were deleted from disk** · "Remove their items from the project? Items used in a sequence are always kept." · **Remove 14 items** · **Keep them** · quiet **Show files** |
+| Question: risky home folder | **Copy everything in Desktop into this project?** · "This project is saved in Desktop, which holds 1,240 files." · **Copy it** · **Don't copy** |
+| Problem rows | "drone_04.mov: Premiere couldn't open it" (**Try again**, **Show in Explorer**, quiet **Hide**) · "clip.mov isn't a file Premiere can open" (**Show in Explorer**, **Hide**) · "logo.png is really a JPEG, but logo.jpg already exists" (**Show in Explorer**, **Hide**) · "Couldn't check the project: <reason>" (**Try again**, **Copy details**) |
+| Tree, home row | "Dog Friendly Co - BATCH#55 … (home) 62" |
+| Tree, skipped row | dimmed, "not syncing" |
+| Tree, offline row | "offline · 5 files kept" |
+| Tree row menu | **Open in Explorer** · **Stop syncing** / **Turn back on** · **Remove folder** (extras only) |
+| Settings | Section "Colours for new items": Video, Audio, Image, Graphic, Image sequence, each a select with a swatch. "Used in every project on this PC." Switch: "Treat numbered images as one clip". At the bottom: "Show developer tools". |
+| Activity lines (new) | "Renamed logo.png to logo.jpg" · "Followed your rename: A001.mov → A001_v2.mov" · "Removed 3 items whose files were deleted" · "Kept A001.mov: it's used in a sequence" · "Stopped syncing 0 - Export (you deleted its bin)" · "Recoloured 40 video items to Blue" · "Deleted the empty bin Day3 (its folder is gone)" |
+
+---
+
+## Phase 0. Baseline, branch and harness
+
+**Goal:** a green baseline, a branch (with the owner's yes), and a harness the later phases need.
+No product code changes.
+
+**Read:** `test/helpers/panel.js`, `test/helpers/fake-premiere.js`, the archived redesign plan's
+phase 0 notes.
+
+**Do:**
+
+1. Run the suite. Expect **402 pass, 0 fail**. Write the count in Progress.
+2. Show the owner the git plan (repo `C:/Users/rexon/premiere-bin-sync`, new branch
+   `simple-redesign` from `main`, no commit yet) and wait for a yes. Also ask whether to commit the
+   docs from the interview (`CONTEXT.md`, ADRs 0004–0009, this plan) as the first commit.
+3. Add `boot({ home: … })` support: today `boot()` puts the project at `<root>/test.prproj`. With
+   no sidecar, after phase 2 that project mirrors `<root>`. Give `boot` a way to place the project
+   in `<root>/1 - Project Files/` (`projectIn: "1 - Project Files"`). Existing helpers
+   (`bootRunning`, `bootFootage`, `bootWithSfx`) write hand-made sidecars, so they keep their
+   behaviour. Check that every other `boot()` caller with no sidecar is listed in Notes. Those are
+   the tests phase 2 will change.
+4. Teach the mock Premiere (only if it doesn't already): (a) a per-kind default label table
+   (`fake.create({ defaultLabels: { video: 3, audio: 2, image: 3, graphic: 3 } })`), applied to
+   imported items; (b) items flagged as used in a sequence, whose removal is refused with the same
+   "used in a sequence" error text the real `binsync.jsx` returns.
+5. Add a `settingsFile` seam: `boot({ settings: {…} })` writes the Settings store (phase 5's file)
+   into the temp state folder before the panel opens.
+
+**Verify (the agent runs these):**
+
+- [ ] Suite: **402 pass, 0 fail**, with the same test names as before (`node --test … | grep -c "^ok"` ≥ 402, no test renamed or removed).
+- [ ] `git diff --stat -- extension` prints nothing.
+- [ ] `git rev-parse --abbrev-ref HEAD` prints `simple-redesign` (only if the owner said yes).
+
+---
+
+## Phase 1. Clickable mockup, approved
+
+**Goal:** the owner clicks through the new screens and approves them. This is the **only owner
+review** in the plan. It needs a browser, not Premiere.
+
+**Read:** section 1 (all of D23–D30), section 3, the old `docs/design/screens.md` (for its format
+and what the previous mockup covered), and the `artifact-design` skill.
+
+**Do:**
+
+1. Build the mockup as a private artifact with the Artifact tool (call `quickstart` first). Use
+   **example data from the owner's layout**: home folder "Dog Friendly Co - BATCH#55 - My First Ad
+   - Video" with `0 - Export`, `1 - Project Files`, `2 - Footages` (`1 UGC Ad Content` ▸ `BROLL`,
+   `BROLL 2`, `BROLL 3`), `3 - Assets` (`Audio`, `Image` ▸ `Safezones`, `Video`), `4 - Other`, plus an
+   extra folder "2. Editing Resources".
+2. Screens, all clickable: **Main** (synced), **Main while adding** (pulse), **Main with a problem**
+   and the **problems list**, **Main with a mass removal question**, **Risky home folder**,
+   **Paused**, **Save your project to start**, **Not copying anything**, **a skipped folder** in the
+   tree and its ⋯ menu, **Settings** (colour selects with swatches, the sequences switch, the dev
+   switch), **Activity**. The panel is about 380 × 600 and must also work at 280 px wide.
+3. Make it **not flat**: clear hierarchy, a larger status, real label swatches, grouped spacing. Stay
+   dark, in Premiere's style.
+4. Send the owner the link and ask in plain words what to change. Iterate until they say yes.
+   Use AskUserQuestion for any choice they need to make.
+5. Rewrite `docs/design/screens.md` from the approved mockup: every screen's text, buttons and
+   layout, the colours, sizes and states, and the link to the live mockup. Save a plain HTML copy of
+   each screen in `docs/design/screens/` (replace the old files; the old ones are in git history).
+6. If the owner changed any decision in section 1, update the section, the glossary and (if needed)
+   an ADR, and record the change in Notes with the date and the owner's words.
+
+**Verify:**
+
+- [ ] The owner said yes to the mockup (quote their words in Notes, with the date).
+- [ ] `docs/design/screens.md` covers every screen in step 2. `grep -c "^## " docs/design/screens.md` ≥ 10.
+- [ ] Every word on the screens that is a domain term is in `CONTEXT.md`, and no _Avoid_ word
+      appears: for each _Avoid_ term in `CONTEXT.md`, `grep -i` it in `docs/design/screens.md` and
+      check that each hit is a deliberate exception (for example "log file").
+- [ ] Each `docs/design/screens/*.html` opens in headless Chrome without errors (`chrome --headless
+      --screenshot`), and the screenshots match the mockup by eye.
+
+---
+
+## Phase 2. Home folder
+
+**Goal:** a saved project with no sidecar mirrors its home folder: bins at the top, exact names,
+empty folders included, junk skipped. A risky home folder asks once.
+
+**Read:** ADR 0009, D3–D7 and D16, `engine/watchconfig.js` (`read`, `resolve`, `emptyDoc`),
+`engine/mapping.js` (`binPathFor`, `targetBins`), `engine/scanner.js`, and the planner's bin
+creation.
+
+**Design to build:**
+
+- New module **`engine/home.js`**: `homeFolderFor(projectPath)` returns the folder path (D3), and
+  `riskyReason(folderPath, { mediaCount, homeDir, specialFolders })` returns `""` or a reason
+  ("drive", "Desktop", "Documents", "Downloads", "user folder", "more than 500 files"). Pure, no
+  disk access except what the caller passes in.
+- **Sidecar** (`watchconfig.js`): add an optional `home` key, `{ "enabled": true|false, "skipped":
+  ["…"] }`. Rules: **no sidecar → home on**. A sidecar with `home` → the home folder follows it. A
+  sidecar **without** `home` but with folders → hand-made setup, no home folder (D7). A sidecar is
+  written only when there is something to store (an extra folder, a skipped folder, a risky answer).
+  The version stays 1 and old sidecars stay valid.
+- **The home folder is a watch folder** with the fixed id `home`, target the project root, subfolders
+  `nest`, no wrapper bin, and loose files at the top of the project.
+- **Empty bins:** for the home folder (and extra folders, phase 6), every subfolder on disk that isn't
+  junk, skipped or Premiere's own gets a bin, even with no media in it. This needs the scanner to
+  report directories as well as files, so check what `scanner.scan()` returns first.
+- **Junk files** (D16): the scanner skips names starting with `._`, and `.DS_Store`, before sniffing.
+  This applies to every watch folder.
+- **Risky home folder:** when the home folder is risky and the sidecar has no answer, nothing of the
+  home folder is planned. A question is shown instead (draft wording in section 3). **Copy it** →
+  `home.enabled = true`, plus a stored `home.riskyAccepted = "<reason>"` so it isn't asked again.
+  **Don't copy** → `home.enabled = false`.
+- **Count for risky:** media files in the home folder (the scanner's count after junk and Premiere's
+  own folders are skipped). Stop counting at 501.
+- The project file's own folder (`1 - Project Files`) holds Premiere's `Adobe Premiere Pro …` folders,
+  which are already skipped (`ignoredFolderPrefixes`). Its bin is still made (D5).
+
+**Tests, in order** (S2 first, then S1):
+
+1. `home.js`: `C:\A\1 - Project Files\x.prproj` → `C:\A`; `C:\A\x.prproj` → `C:\A`; `C:\A\project files\x.prproj` (lower case) → `C:\A`; `C:\A\Project Files Old\x.prproj` → `C:\A` (contains); `C:\x.prproj` → `C:\` (then risky: drive).
+2. `riskyReason`: drive root, Desktop, Documents, Downloads, the user folder itself → each reason; a folder **inside** the user folder (like a temp project) → `""`; 501 media files → "more than 500 files"; 500 → `""`.
+3. `watchconfig`: no sidecar → a home folder; a sidecar with `home: { enabled: false }` → none; an old sidecar with folders and no `home` → no home folder, folders as before (use B2A4_26's sidecar shape as the fixture, copied into the test, not read from disk).
+4. Scanner: `._clip.mov` and `.DS_Store` are not reported, and are not mismatched.
+5. Panel (S1): project at `<root>/1 - Project Files/Edit.prproj`, files `0 - Export/a.mp4`, `2 - Footages/BROLL/b.mov`, empty `4 - Other/`. Boot it, and the mock project gets bins `0 - Export`, `1 - Project Files`, `2 - Footages`, `2 - Footages/BROLL`, `4 - Other` at the top, with `a.mp4` in `0 - Export` and `b.mov` in `2 - Footages/BROLL`. No question was shown, and no sidecar was written.
+6. Panel: a loose file `<root>/notes.mp3` lands at the top of the project.
+7. Panel: the project at `<root>/Edit.prproj` (no "Project Files") mirrors `<root>`'s subfolders.
+8. Panel: a risky home folder (make `riskyReason` fire through the count: 501 small real-media fixture files, or a seam for the special-folder list) shows the question, and nothing is imported. **Copy it** imports, and writes the sidecar. Reopen: no question. A second test: **Don't copy** → nothing imported, sidecar `home.enabled: false`, status "Not copying anything".
+9. Panel: a hand-made sidecar (`bootFootage`) still behaves exactly as before. Its existing tests stay green.
+10. Rewrite every old test that expected **Not set up** for a saved project with no sidecar. It now expects the home folder. List each one in Notes.
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first (list them).
+- [ ] `git diff --stat` touches only `extension/engine/{home,watchconfig,scanner,mapping,planner}.js`, `extension/js/panel-host.js` (wiring) and `test/`.
+- [ ] `node extension/engine/dryrun.js --project "<a temp copy of the owner's layout>"` prints the bins in D4/D5 order. Build the temp copy from a fixture under `C:\Temp`, never from the real folder.
+- [ ] `grep -rn "Creative Strategy\|ecom uni\|B2A4" test/ extension/` finds nothing new (no test points at real folders).
+
+---
+
+## Phase 3. The mirror decides by itself
+
+**Goal:** renames, moves, grown sequences, empty bins, removed-in-project and unused deleted files are
+all handled with no question. More than 10 removals at once ask once.
+
+**Read:** ADR 0007, D9–D12, `engine/config.js` (`autoApply`, `removalGrace`), `engine/planner.js`
+sections 3 and 4 (removal, `removeBin`, `bigImport`), `engine/memory.js` (`approvals`, `leftOut`,
+`failures`), `engine/needsyou.js`, and in `panel-host.js` `answer`, `answerCard`, `leaveOut`,
+`importAgain`.
+
+**Design to build:**
+
+- `config.autoApply`: `changePath`, `remove`, `removeBin` and `extendSequence` become `true`.
+  `refile` and `move` go in phase 8 with re-filing.
+- **Removal:** the planner still waits for the removal grace and still blocks removals for an
+  offline folder (`removalsBlocked`). A removal is planned as approved, with no question.
+- **In use:** when the host refuses a removal with "used in a sequence", memory records the file as
+  **kept** (the same record a "Keep" answer makes), so it is never retried and never asked. One
+  Activity line: "Kept A001.mov: it's used in a sequence". There is no "Remove anyway" any more.
+- **Mass removal:** new module **`engine/questions.js`**. After all folders are planned in a cycle,
+  if the approved removals add up to **more than 10**, hold all of them and make one question (draft
+  wording in section 3). **Remove N items** → apply them. **Keep them** → record each as kept. Count
+  only `remove` actions, not `removeBin`.
+- **Removed in project:** the planner/memory marks it **left out** at once, with no card. If an item
+  at that media path appears in the project again, adoption clears **left out**.
+- **Empty mirror bins** whose folder is gone are deleted unattended. The host already refuses a
+  non-empty bin, and only bins in `binsCreated` are ever candidates (unchanged).
+- **The big import** goes: remove `bigImport` from the planner and the panel. The risky home folder
+  (phase 2) is the only first-time question.
+- `needsyou.js` stops making cards for anything that no longer asks. Its remaining jobs (gave up,
+  mismatched, errors) become **problems** in phase 4. Don't delete it yet; phase 4 replaces it.
+
+**Tests, in order:**
+
+1. Planner: an unused tracked file missing beyond the grace → a `remove` action with no `needsApproval`.
+2. Planner: missing but within the grace → no action (keep the existing grace tests green).
+3. Planner: an offline folder (empty snapshot) → no removals (keep the existing test green).
+4. Panel: 3 files deleted on disk → after the grace their items are gone from the mock project, no question, and Activity says "Removed 3 items whose files were deleted".
+5. Panel: a deleted file whose item is "used in a sequence" → the item stays, Activity says "Kept …: it's used in a sequence", and over 3 more cycles no further removal is attempted (check the mock's removal call count).
+6. `questions.js`: 11 removals across two folders → one mass-removal question holding all 11. 10 → no question.
+7. Panel: 11 deleted → the question shows and nothing is removed. **Remove 11 items** → all gone. A second test: **Keep them** → all stay, and reopening asks nothing.
+8. Panel: a file renamed on disk (same size and time) → the item is re-pointed with no question, and Activity says "Followed your rename: …".
+9. Panel: a file moved to another subfolder → re-pointed with no question.
+10. Panel: an image sequence that grew (with sequences on) → updated with no question.
+11. Panel: a folder deleted on disk whose mirror bin is now empty → the bin is deleted, and Activity says "Deleted the empty bin …".
+12. Panel: an item removed in Premiere → no question, it is never re-imported (3 cycles), and Activity notes it once. Then put the item back in the mock project at the same path → it is adopted, and the memory no longer marks it left out.
+13. Panel: a big folder (more than 200 files) added → it imports with no question. Rewrite the old `panel-bigimport.test.js` tests: delete them, citing ADR 0007 and this test.
+14. Rewrite or remove every old test for the cards that no longer exist (deleted-files groups, rename/move, deleted folder, grown sequence, removed in project, remove anyway, big import). For each one, write in Notes which new test covers it, or "gone: ADR 0007".
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first.
+- [ ] `grep -n "needsApproval: true\|needsApproval: askAgain\|needsApproval: !" extension/engine/planner.js` finds nothing, except where a test-proven reason is written beside it.
+- [ ] `grep -rn "bigImport\|Remove anyway\|force:" extension/` finds nothing (or only comments that explain why it's gone).
+- [ ] The removal grace and offline guard are unchanged: `git diff extension/engine/planner.js` shows no change to `removalGrace`, `removalsBlocked` or `updateAbsence`.
+
+---
+
+## Phase 4. Mismatched files fixed by themselves; problems
+
+**Goal:** a mismatched file with a known fix is renamed on disk and imported with no click. Anything
+that can't be added becomes a **problem** in one small list.
+
+**Read:** ADR 0008, D14–D15, `engine/fixname.js`, `engine/sniff.js`, `engine/needsyou.js`
+(`gaveUp`, `mismatched`), and in `panel-host.js` `renameForMe`, `retry`, `ignore`, `copyDetails`,
+`showInExplorer`.
+
+**Design to build:**
+
+- After a cycle, each mismatched file with a known real type is renamed with
+  `fixname.renameToMatch()` (unchanged limits: one file, never over an existing name, only inside its
+  watch folder). The next cycle imports it under the new name. Activity: "Renamed logo.png to
+  logo.jpg".
+- A rename refused (name taken), an unknown type, a file that looks broken, an import given up after
+  `maxAttempts`, and a failed check → a **problem**.
+- Replace `needsyou.js` with **`engine/problems.js`**: `build({ flagged, mismatched, errors, hidden })`
+  → a list of `{ key, text, actions: ["retry" | "explorer" | "copy" | "hide"] }`. Use the draft
+  wording from section 3, or the approved screens if they differ.
+- **Hide** stores the problem's key in memory, and it stays hidden until its reason changes.
+- The panel keeps the problems in its view object. Phase 7 draws them. Until then, keep the old
+  Needs you drawing working with problems mapped onto it, or draw them minimally. Say in Notes which
+  you chose.
+
+**Tests, in order:**
+
+1. Panel: `logo.png` with JPEG contents → renamed on disk to `logo.jpg` with no click, then imported, and Activity says "Renamed logo.png to logo.jpg".
+2. Panel: `logo.png` (JPEG contents) when `logo.jpg` already exists → not renamed, both files untouched, and one problem: "logo.png is really a JPEG, but logo.jpg already exists".
+3. Panel: an unknown mismatch (`clip.mov` with junk contents) → a problem, with Show in Explorer and Hide.
+4. Panel: an import that fails 3 times → a problem; **Try again** retries it once (the mock succeeds the second time) and the problem goes.
+5. `problems.js` unit tests: every kind's text and actions, and that hidden keys are dropped.
+6. Panel: **Hide** → the problem is gone, and still gone after reopening.
+7. `fixname.test.js` stays green unchanged (the limits haven't moved).
+8. Rewrite the old Rename it for me tests (`panel-answers.test.js`) and the mismatched card tests. Note each in Notes.
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first.
+- [ ] `git diff extension/engine/fixname.js` is empty (the rename's rules haven't changed).
+- [ ] `grep -rn "Rename it for me" extension/` finds nothing.
+- [ ] No other write into a watch folder was added: `grep -rn "renameSync\|writeFileSync\|unlinkSync\|rmSync" extension/engine extension/js` shows only the existing places (fixname, memory, sidecar, logs, settings store). List them in Notes.
+
+---
+
+## Phase 5. Type colours, Settings store, image sequences switch
+
+**Goal:** items get their type colour once, when they come in. Hand-picked colours are left alone.
+Changing a colour in Settings recolours what still wears the old one. Image sequences have one global
+switch. The hand-edited `settings.json` goes.
+
+**Read:** D17–D22 and D27, `planner.js` section 2c (labels), `config.js` (`readSettings`,
+`MEDIA_EXTENSIONS`), `sequences.js`, and the archived plan section 14 (colour labels in Premiere).
+
+**Design to build:**
+
+- New module **`engine/colours.js`**: `kindOf(rel)` → `video | audio | image | graphic` (D18), and
+  `sequence` for a sequence clip. `DEFAULT_TYPE_COLOURS = { video: 1, audio: 2, image: 6, graphic:
+  15, sequence: 1 }`.
+- **The Settings store:** `%LOCALAPPDATA%\PremiereBinSync\settings.json`, now written **only by the
+  panel**: `{ "typeColours": { … }, "imageSequences": false, "dev": false }`. Unknown or old keys
+  (timings, `mediaExtensions`) are ignored silently. A broken file → the defaults, plus one amber
+  Activity line. Remove the timing and media type reading from `config.readSettings`. Timings come
+  only from `config.defaults()` (and the test seam).
+- **Set once:** memory records, per tracked file, `colouredWith: <label>` when the mirror sets its
+  colour. The planner emits `setLabel` only for a tracked item with no `colouredWith`. It never
+  repaints an item that already has one. This replaces the repaint-every-cycle code.
+- **Adopted items (D22):** colour once, unless the item already wears a colour that isn't
+  "Premiere's colour for that kind". Premiere's colour for a kind is **learned**: when the mirror
+  imports an item, the next project index shows the colour Premiere gave it before the mirror sets
+  its own. Record it in memory (`premiereColours[kind] = [labels seen]`). Until a kind is learned,
+  use the most common colour among this project's adopted items of that kind. Log the learned values
+  ("Premiere gives new video items colour 3"), so phase 9 can confirm them from the log.
+- **Recolour (D21):** memory keeps `appliedTypeColours` per project. When Settings changes a kind's
+  colour, or a project opens whose `appliedTypeColours` differ from Settings, every tracked item of
+  that kind whose current label equals the **old** type colour gets the new one. Items wearing
+  anything else are left alone. Then update `appliedTypeColours`. Activity: "Recoloured 40 video
+  items to Blue".
+- **Bins are never coloured** (D19): remove the bin-label code.
+- **Hand-made setups:** a folder's own `label` is ignored from now on (the type colours apply).
+- **Image sequences:** the Settings switch decides for every folder. A folder's own `imageSequences`
+  in a hand-made sidecar is ignored.
+
+**Tests, in order:**
+
+1. `colours.js`: every extension in D18 → its kind; an unknown extension → `null`.
+2. Panel: a new `a.mp4` → coloured Iris (1); `b.wav` → Caribbean (2); `c.png` → Rose (6); `d.psd` → Yellow (15).
+3. Panel: the owner changes `a.mp4`'s colour in the mock to 9 → over 3 cycles it stays 9.
+4. Panel: Settings store says video = 9 → a new `.mov` gets 9.
+5. Panel: change video Iris → Blue in Settings (through the store and the panel's change handler) → items still at 1 become 9, an item hand-coloured 5 stays 5, and Activity says "Recoloured …".
+6. Panel: reopen another project whose `appliedTypeColours.video` is 1 while Settings says 9 → its Iris video items become 9.
+7. Panel: adoption with the mock's default labels `{ video: 3 }`: adopted video items at 3 become 1; one at 11 (hand-picked) stays 11. Then a fresh import teaches the default: the log has "Premiere gives new video items colour 3".
+8. Panel: bins made by the mirror get no `setLabel` (check the mock's calls).
+9. Panel: sequences off by default: `f_001.png … f_005.png` → 5 separate images. Turn the switch on → one sequence clip (on a fresh project, to avoid re-filing).
+10. Settings store: a broken file → defaults, plus an amber Activity line. Old keys (`safetyScanMs`) → ignored with no Activity line. Rewrite `test/settings.test.js` (note what each old test became).
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first.
+- [ ] `grep -n "binLabels\|target: \"bin\"" extension/engine/planner.js` finds no bin-colour code left.
+- [ ] `grep -rn "safetyScanMs\|watchDebounceMs" extension/engine/config.js` shows them only in `defaults()`, not in the settings reader.
+- [ ] The README's settings.json table is flagged for phase 9 in Notes.
+
+---
+
+## Phase 6. Skipped folders and extra folders
+
+**Goal:** deleting one of the mirror's bins in Premiere skips that folder for this project. "Stop
+syncing" and "Turn back on" work. "+ Add folder" adds an extra folder. "Remove folder" removes it and
+keeps its items.
+
+**Read:** D8, D12–D13, D24, R3, R5, `planner.js` section 0 (`vanishedBins`), `watchconfig.js`
+(`addFolder`, `removeFolder`, `pauseFolder`), `unwatch.js`, and in `panel-host.js`
+`pauseForDeletedBins`, `recreateFolder`, `stopAfterDelete`, `addFolderPath`, `removeFolder`,
+`pauseFolder`, `resumeFolder`, `armDrop`.
+
+**Design to build:**
+
+- **Skipped folder:** each watch folder has a `skipped` list of folder paths relative to its root
+  (for the home folder, `home.skipped`; for others, `folders[i].skipped`). The scanner skips them.
+  Their bins are never made or removed. Their tracked files are forgotten from memory, so that
+  turning back on imports them again (with adoption, so nothing is duplicated if items are still
+  there).
+- **A mirror bin deleted in Premiere:** today the whole folder pauses (`pausedReason:
+  "bin-deleted"`). Now the deleted bin's folder path is added to `skipped`, and everything else
+  carries on. For an extra folder's wrapper bin, the folder's root is skipped (the row greys out).
+  Activity: "Stopped syncing 0 - Export (you deleted its bin)".
+- **Stop syncing** (row menu) → add to `skipped`; items and bins stay in the project. **Turn back
+  on** → remove from `skipped`; the next cycle recreates the bin and adopts or imports the files.
+- **Home row:** Stop syncing / Turn back on toggles `home.enabled`.
+- **+ Add folder:** the folder picker, or a folder dropped on the panel. `addFolder` with the fixed
+  settings (wrapper bin named after the folder, nest). The overlap and same-bin rules stay. The error
+  text must be plain ("That folder is already inside Footage"). A folder inside the home folder is
+  refused with "That folder is already part of the home folder".
+- **Remove folder** (extras only): removes the sidecar entry and drops its memory block. Items and
+  bins stay. There is no question and no removal. Remove `unwatch.js` and its card.
+- **Pause one folder only** goes: remove `memory.folders[id].pausedAt` and its UI. Old memory files
+  that have it are read without error.
+
+**Tests, in order:**
+
+1. Planner/panel: delete the mock bin `0 - Export` (and its items) → the sidecar `home.skipped` has `0 - Export`, nothing is recreated over 3 cycles, `2 - Footages` keeps syncing, and Activity says the line.
+2. Panel: delete a nested bin `2 - Footages/BROLL` → only that path is skipped.
+3. Panel: **Turn back on** for `0 - Export` → the bin and its files come back, with no duplicates (mock item count).
+4. Panel: **Stop syncing** on `3 - Assets` → its items stay, a new file in `3 - Assets` is not imported, and the row is greyed.
+5. Panel: home row **Stop syncing** → `home.enabled: false`, nothing new comes in, status "Not copying anything" (if there are no extras).
+6. Panel: **+ Add folder** picks `<elsewhere>/Editing Resources` → a wrapper bin "Editing Resources" with nested subfolder bins, and the sidecar now exists with `home: { enabled: true }` and the folder entry.
+7. Panel: add a folder inside the home folder → refused with the plain text, nothing written.
+8. Panel: drop a folder on the panel → the same as Add (keep the drop wiring tested).
+9. Panel: **Remove folder** on the extra → the sidecar entry is gone, items and bins stay in the mock, and there is no question.
+10. Panel: deleting an extra folder's wrapper bin → that folder's root is skipped, and its row is greyed.
+11. Memory: an old memory file with `pausedAt` on a folder still loads (`memory.test.js`).
+12. Rewrite the old tests for Recreate / Stop watching after a deleted bin, the unwatch card, Pause this folder only, and the folder settings save/re-file (`panel-folders.test.js`, `unwatch.test.js`). Note each one.
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first.
+- [ ] `grep -rn "pausedReason\|bin-deleted\|unwatch" extension/` finds nothing (or only reading old files).
+- [ ] `extension/engine/unwatch.js` and `test/unwatch.test.js` are deleted, and Notes says what replaced them.
+
+---
+
+## Phase 7. The new panel
+
+**Goal:** the panel looks and works like the approved mockup: status, problems, question, bin tree,
+Pause, + Add folder, Open home folder, the pulse, Settings, Activity. The old Needs you, folder list,
+folder settings and ⋯ menu are gone.
+
+**Read:** the approved `docs/design/screens.md` (phase 1), D23–D29, `index.html`, `ui.js`, the view
+object `panel-host.js` builds (`renderNow`, `currentPlanView`, `foldersForUi`), and
+`test/a11y.test.js` and `test/panel-look.test.js`.
+
+**Design to build:**
+
+- **View object** (decided in `panel-host.js`, drawn by `ui.js`): `{ status, offlineNote, problems,
+  question, tree, paused, settings, activity }`. `tree` = a list of watch folder nodes, each `{ id,
+  name, isHome, isExtra, state: "syncing" | "skipped" | "offline", count, children: [ … ] }`. Counts
+  are tracked items per bin, totalled up the tree.
+- **The tree keeps its open and closed rows, focus and open menus across redraws** (the previous
+  redesign's rule: redraw a part only when what it shows changed).
+- **Rows** are buttons (`aria-expanded`) with a separate ⋯ button (`aria-haspopup="menu"`, named
+  "More for 2 - Footages").
+- **Pulse:** the status dot gets a CSS animation class while the status is "adding", disabled under
+  `@media (prefers-reduced-motion: reduce)`.
+- **Open home folder:** a header button with an accessible name, using the existing
+  `openExternal("explorer", path)`.
+- **Settings view:** a select per kind, with the swatch drawn beside it, the sequences switch, and
+  the dev switch at the bottom. Each change is saved to the Settings store at once and triggers
+  phase 5's recolour.
+- **Activity view:** unchanged list, plus at the bottom **Check now**, **Open log file**, **Copy
+  details for a bug report**.
+- **Remove** from `index.html`, `ui.js` and `panel-host.js`: `#folderSettings` and its fields, the ⋯
+  header menu, Preview, the Needs you cards and Review each lists, the Not set up drop zone (keep a
+  folder drop anywhere on the panel for + Add), and the per-folder pause.
+- **Keyboard and screen readers:** Tab reaches everything, Enter and Space work, focus is visible,
+  every field has a `<label>`, and the status has `aria-live="polite"`. No custom shortcuts.
+
+**Tests, in order:**
+
+1. S1: a synced home folder → the status says "All synced" (or the approved text) and the tree shows the home row with the subfolder rows and counts as literals.
+2. S1: clicking a row toggles it, and `aria-expanded` flips.
+3. S1: while files are being added, the status dot has the pulse class; after, it doesn't.
+4. S1: the ⋯ menu on a row offers exactly the approved items; Remove folder only on extra rows.
+5. S1: a skipped row is drawn dimmed with "not syncing" and offers Turn back on.
+6. S1: the problems line shows the count and opens the list; the list's buttons work (reuse phase 4's behaviour; only the drawing is new here).
+7. S1: the mass-removal and risky-folder questions draw with the approved text and buttons.
+8. S1: Settings: change Video to Blue → the store is written, and the recolour happens (one wiring test; phase 5 covers the rules).
+9. S1: Open home folder calls the fake `child_process` with the home folder path.
+10. S1: Activity has Check now, Open log file, Copy details for a bug report, and each works (fakes).
+11. S1: an open row stays open, and a focused button keeps focus, across a cycle that changes a count.
+12. S3: `a11y.test.js` updated for the new markup: labels, `aria-live`, names on icon buttons, the reduced-motion rule present.
+13. S3: removed words are gone from `index.html` and `ui.js`: "Needs you", "Preview", "Put its files in", "Subfolders", "Pause this folder only", "Stop watching", "Review each".
+14. Rewrite `panel-status`, `panel-needsyou`, `panel-folders`, `panel-pause`, `panel-look`, `panel-contract` tests for the new markup. Note each.
+
+**Verify:**
+
+- [ ] Suite green. New tests seen failing first.
+- [ ] `grep -n "innerHTML" extension/js/ui.js` → only in a comment.
+- [ ] **Headless Chrome screenshots** of the real `index.html` + `ui.js` fed with example views (a preview page kept in the scratchpad, as in the previous redesign's phase 7) for: Main synced, adding, problem, mass removal, risky, paused, unsaved, not copying anything, skipped row with menu open, Settings, Activity, at **380 px and 280 px**. Compare by eye with `docs/design/screens/*.html`. Write the differences in Notes, and fix any that aren't deliberate.
+- [ ] Nothing is cut off or overlapping at 280 px.
+- [ ] Every CSS colour in `index.html` is one named in `screens.md` (grep the hex values and compare).
+
+---
+
+## Phase 8. Strip what is no longer used
+
+**Goal:** the code is as small as the product. Dead paths from removed features are gone, and the
+tests still cover everything that remains.
+
+**Read:** R1–R7, the glossary's removed terms (section 0), and every engine module's exports.
+
+**Do** (each removal: delete, run the suite, fix only what the removal broke):
+
+1. Preview: `previewOnly` in `panel-host.js`. Keep `dryrun.js` as a command-line developer tool, updated in phase 2 to understand home folders.
+2. Re-filing: `refile` / `move` in `config.autoApply`, `pending.refile` in memory, `previewRefile`, `saveFolder`, and the planner's re-file section. Old memory files with `pending.refile` must still load.
+3. Per-folder editing: `watchconfig.updateFolder`, `EDITABLE`, `PLACEMENT`. Keep reading the old fields for hand-made setups (`target`, `subfolders`, `looseFilesBin`, `allowedExtensions`, `ignoreFolders`).
+4. Legacy ads migration: `migrationDoc`, `migrationApplies`, `migrateIfNeeded`, `legacyAdsRoot` in the config and test harness, and `--legacy-root` in `dryrun.js`.
+5. `needsyou.js` (replaced by `problems.js` and `questions.js`) and its tests.
+6. `approvals` kinds that no longer exist (bigImport, refile, seq extend, bin). Keep `remove` decisions (mass removal "Keep" and the in-use "kept" both use them).
+7. Leave `jsx/spike.jsx` (a record, not loaded) and the developer spike tools (kept, D26).
+
+**Verify:**
+
+- [ ] Suite green.
+- [ ] `grep -rni "refile\|re-file\|bigImport\|legacyAds\|migrat\|needsyou\|previewOnly" extension/` finds nothing except deliberate reads of old files (list each in Notes).
+- [ ] `wc -l extension/js/*.js extension/engine/*.js` is written in Notes, before and after. The total should drop noticeably from 9,058 lines (the 2026-11-29 total, which counts the `.jsx` and `index.html` files too; compare like with like).
+- [ ] Old state still loads: copy a memory file and a hand-made sidecar shape (written as fixtures in the test, never read from the real `%LOCALAPPDATA%`) through `memory.load` and `watchconfig.read` with no errors.
+
+---
+
+## Phase 9. Docs, package and the one Premiere run
+
+**Goal:** the docs describe the new panel, the package installs, and the few things only Premiere can
+prove are proven, in **one** session.
+
+**Docs:**
+
+1. `README.md`: what it does in one paragraph, install (unchanged), "Using it" (open a saved project:
+   that's it; the home folder rule with the owner's layout as the example; extra folders; Settings;
+   what it decides by itself; the two questions; problems), "What it never does" (updated: it now
+   removes unused items whose files were deleted, after the grace; one write into watch folders, ADR
+   0008), the files it keeps (the Settings store replaces the settings.json table), Layout (updated
+   module list), and a new screenshot (`docs/images/main.png`, from headless Chrome).
+2. `SESSION.md`: rewritten for the new status lines, the two questions, problems, the tree, and
+   "If something looks wrong".
+3. `CONTEXT.md`: check every term the panel shows is defined. Add any term the mockup introduced.
+4. Bump the version in `extension/CSXS/manifest.xml` to **0.4.0**, then run `make-package.ps1`
+   (builds `dist\bin-sync-0.4.0.zip`) and `install.ps1` (copy). The panel is installed, ready for the
+   run.
+
+**The Premiere run** (the only manual step; keep it to **one** session of about 15 minutes):
+
+The agent prepares everything first: a throwaway project folder under `C:\Temp\binsync-simple\`
+copying the owner's **layout** (folder names only, with a few **real** media files of each kind
+copied from a temp source: at least one `.mp4`, `.mov`, `.wav`, `.png`, `.psd`, plus one JPEG renamed
+`.png`, and one `._` junk file), and a project file saved at `C:\Temp\binsync-simple\Ad\1 - Project
+Files\Ad.prproj`. The owner only opens Premiere, opens that project and the panel, and does the
+listed actions. **The agent then reads the log file and confirms each check itself.** It never marks
+a check passed without seeing the result in the log or the owner's report.
+
+| # | Check (why it needs Premiere) | Owner does | Agent confirms from the log / owner |
+|---|---|---|---|
+| P1 | The home folder with real Premiere bins | Opens the project and the panel | Bins at the top with exact names, empty ones included, junk skipped (log: bins made, files imported) |
+| P2 | Type colours and Premiere's learned colours (D22) | Nothing | The log has "Premiere gives new video items colour N" for each kind; the owner says the colours look right |
+| P3 | A mismatched file renamed by itself (ADR 0008) | Nothing | The log has the rename, then the import of the new name |
+| P4 | **Unattended removal** of an unused item (ADR 0007) | Deletes one unused `.wav` in Explorer, waits about a minute | The log has the removal; the item is gone |
+| P5 | **The in-use guard** still holds | Puts the `.mov` in a sequence, deletes its file, waits about a minute | The log has the refusal and "Kept …"; the clip is still in the sequence (offline) |
+| P6 | **Unattended empty bin deletion** (never proven in Premiere before) | Deletes an empty subfolder in Explorer | The log has the bin deletion and no error |
+| P7 | A deleted bin becomes a skipped folder | Deletes the `4 - Other` bin in Premiere | The log has the skip; the tree shows it greyed; no recreate after a minute |
+| P8 | The look | Glances at the panel at its docked size | The owner says it reads at a glance (or what's off) |
+
+Not run in Premiere (covered by tests, harmless or questions): renames and moves on disk, grown
+sequences, mass removal, the risky folder, extra folders, recolouring.
+
+**Verify:**
+
+- [ ] Suite green.
+- [ ] `dist\bin-sync-0.4.0.zip` exists and holds `CSXS/manifest.xml`, `index.html`, `js/`, `jsx/`, `engine/` and `icons/` (list it with PowerShell's `Expand-Archive` to a temp folder, or `tar -tf`).
+- [ ] P1–P8 are written in Notes with what the log showed, and the owner's words for P2 and P8.
+- [ ] Anything that failed is fixed with a test first, or written up for the owner with a plain-words choice.
+- [ ] Ask the owner whether to archive this plan to `docs/archive/` (as was done with the last one).
+
+---
+
+## Out of scope
+
+- A UXP port (ADR 0001).
+- macOS support.
+- A light theme (dark only, matching Premiere).
+- Click-to-select an item in Premiere from the panel, and "New ad from template". The owner did not
+  pick them.
+- Any change to what counts as media beyond adding junk-file skipping.
+- Colouring bins.
+
+## Risks, and what catches each
+
+| Risk | What catches it |
+|---|---|
+| Unattended removal empties a project when a drive is unplugged | The removal grace (5 scans + 60 s) and the offline-folder rule, unchanged (phase 3 verify), plus the mass-removal question (D11), plus Premiere's in-use refusal (P5). |
+| Unattended bin deletion has never run in Premiere | Only `binsCreated` bins, the host refuses non-empty ones, and P6 proves it. |
+| The home folder rule grabs too much | The risky-folder question (D6), and tests for the drive, Desktop, Documents, Downloads, user folder and count cases. |
+| The owner's Premiere uses a different label preset (Premiere 24.4 added new presets), so the colour names in Settings don't match what they see | Settings shows swatches and names by index. P2 asks the owner whether the colours look right. If names differ, show the swatch only and ask. |
+| A hand-made project (B2A4_26) changes behaviour | D7 tests with that sidecar shape (phase 2, test 3), and phase 3–6 changes that touch hand-made folders are tested with `bootFootage`. The real project is never touched by tests (rule 8). |
+| Harness drift: the old tests encode the old design | Rule 3: every rewritten or deleted test is listed in Notes with what replaced it. |

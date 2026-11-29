@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0007
+---
+
 # Adding a watch folder starts the mirror; only a big import asks first
 
 The v2 panel showed a Preview and waited for Start the first time a project was mirrored. For public

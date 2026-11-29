@@ -1,3 +1,7 @@
+---
+status: superseded by ADR-0008
+---
+
 # The panel may rename a mismatched file, one file, on a click
 
 Until now the mirror never wrote to the watch folders. A mismatched file (a JPEG named `.png`) only
