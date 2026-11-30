@@ -121,8 +121,7 @@
 
         /* ---------- a folder's settings (screens.md section 6) ---------- */
 
-        var STATE_WORDS = { watching: "Watching", paused: "Paused", offline: "Offline", error: "Not watched",
-                            binDeleted: "Its bin was deleted" };
+        var STATE_WORDS = { watching: "Watching", paused: "Paused", offline: "Offline", error: "Not watched" };
         var fs$ = {
             view: document.getElementById("folderSettings"),
             main: document.getElementById("mainView"),
@@ -306,14 +305,9 @@
             if (fs$.dot) { fs$.dot.className = "dot" + (state.dot ? " " + state.dot : ""); }
             if (fs$.state) { fs$.state.textContent = STATE_WORDS[entry.status] || ""; }
             if (fs$.path) { fs$.path.textContent = entry.root + " · " + files(entry.files || 0); }
-            if (pauseFolderBtn) {
-                pauseFolderBtn.textContent = entry.status === "paused" ? "Resume this folder" : "Pause this folder only";
-                /* A deleted bin is answered under Needs you (Recreate), not here. */
-                pauseFolderBtn.hidden = !!entry.binDeleted;
-            }
         }
 
-        /* Stop watching… asks what to do with its items, under Needs you (D11), so back to Main. */
+        /* Remove folder (R5): the folder leaves the sidecar, its items stay; back to Main. */
         var stopWatchingBtn = document.getElementById("btnStopWatching");
         if (stopWatchingBtn) {
             stopWatchingBtn.onclick = function () {
@@ -323,16 +317,6 @@
                 openFolderId = null;
                 renderSettings(lastView);
                 handlers.onRemoveFolder(id);
-            };
-        }
-
-        /* Q2: one folder paused, on this machine. */
-        var pauseFolderBtn = document.getElementById("btnPauseFolder");
-        if (pauseFolderBtn) {
-            pauseFolderBtn.onclick = function () {
-                var entry = entryOf(lastView, openFolderId);
-                if (!entry) { return; }
-                if (entry.status === "paused") { handlers.onResumeFolder(entry.id); } else { handlers.onPauseFolder(entry.id); }
             };
         }
 
@@ -367,7 +351,6 @@
 
         /* A row's dot and dim line. The whole mirror paused: grey dots and plain counts (section 7). */
         function rowState(entry, mirrorPaused) {
-            if (entry.binDeleted) { return { dot: "amber", line: "Its bin was deleted" }; }
             if (entry.status === "error" && entry.overlaps) { return { dot: "red", line: "Not watched: it overlaps " + entry.overlaps }; }
             if (entry.status === "paused") { return { dot: "", line: "Paused · " + files(entry.files || 0) }; }
             if (mirrorPaused) { return { dot: "", line: whereInto(entry.settings) + " · " + files(entry.files || 0) }; }

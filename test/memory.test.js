@@ -475,15 +475,25 @@ test("memory: a settled re-file records the revision and forgets the answer; a m
     assert.equal(applied.revisionSettled, true);
 });
 
-test("memory: a block from before step 9 gains deletedBins on load", function () {
+/* Simple redesign phase 6. Rewrites "a block from before step 9 gains deletedBins on load" and "a
+   memory file written before folder pausedAt existed loads every folder as not paused": Pause one
+   folder only is gone (R3), and a deleted bin now skips its folder in the sidecar (D13). */
+test("memory: an old memory file with a folder's pausedAt and deletedBins still loads, without them", function () {
     var dir = tmpDir();
     try {
         var m = memory.emptyMemory(PROJECT_A);
         m.folders["f-1"] = memory.emptyFolder();
-        delete m.folders["f-1"].deletedBins;
+        m.folders["f-1"].files["a.wav"] = { size: 10, mtimeMs: 1, binPath: "SFX", nodeId: "n1" };
+        m.folders["f-1"].pausedAt = 1764320520000;
+        m.folders["f-1"].deletedBins = { "SFX/Hits": ["Hits/b.wav"] };
+        m.pending.unwatch = { "f-old": { label: "Old", files: {}, binsCreated: [] } };
         memory.save(dir, m);
-        var loaded = memory.load(dir, PROJECT_A).memory;
-        assert.deepEqual(loaded.folders["f-1"].deletedBins, {});
+        var loaded = memory.load(dir, PROJECT_A);
+        var block = loaded.memory.folders["f-1"];
+        assert.deepEqual(Object.keys(block.files), ["a.wav"], "its records are kept");
+        assert.equal("pausedAt" in block, false);
+        assert.equal("deletedBins" in block, false);
+        assert.equal("unwatch" in loaded.memory.pending, false, "the old stop-watching question is dropped too");
     } finally {
         cleanup(dir);
     }
@@ -517,23 +527,4 @@ test("memory: a memory file written before pausedAt existed loads as not paused"
         assert.equal(loaded.pausedAt, 0);
         assert.equal(loaded.lastStartedAt, 1764000000000, "lastStartedAt is kept");
     } finally { cleanup(dir); }
-});
-
-/* Redesign phase 5 (Q2, R2): "Pause this folder only" lives in the folder's memory block. */
-test("a memory file written before folder pausedAt existed loads every folder as not paused", function () {
-    var stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-pausedat-"));
-    try {
-        var project = "C:\\Edits\\Old.prproj";
-        var m = memory.emptyMemory(project);
-        m.folders["f-a"] = memory.emptyFolder();
-        m.folders["f-b"] = memory.emptyFolder();
-        delete m.folders["f-a"].pausedAt;
-        delete m.folders["f-b"].pausedAt;
-        memory.save(stateDir, m);
-        var loaded = memory.load(stateDir, project).memory;
-        assert.equal(loaded.folders["f-a"].pausedAt, 0);
-        assert.equal(loaded.folders["f-b"].pausedAt, 0);
-    } finally {
-        fs.rmSync(stateDir, { recursive: true, force: true });
-    }
 });

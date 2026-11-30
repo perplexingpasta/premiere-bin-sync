@@ -83,7 +83,6 @@
     var startDecision = null;
     var lastDecisionKey = null;
     var SUPERVISE_MS = 2000;
-    var unwatchBusy = false;
 
     /* D6: the open project's home folder is risky and not answered yet: { root, reason, count, name }. */
     var riskyHome = null;
@@ -104,7 +103,6 @@
             mapping: nodeRequire(path.join(engineDir, "mapping.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
             home: nodeRequire(path.join(engineDir, "home.js")),
-            unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
             config: nodeRequire(path.join(engineDir, "config.js")),
             colours: nodeRequire(path.join(engineDir, "colours.js")),
@@ -263,15 +261,6 @@
         return { enabled: folderView.enabled, list: list, note: note, noteKind: kind };
     }
 
-    function unwatchQuestions() {
-        var pending = memory && memory.pending && memory.pending.unwatch ? memory.pending.unwatch : {};
-        return Object.keys(pending).map(function (id) {
-            var counts = modules.unwatch.counts(pending[id]);
-            return { id: id, label: pending[id].label, items: counts.items, bins: counts.bins,
-                     refused: Object.keys(pending[id].refused).sort() };
-        });
-    }
-
     /* D15: what couldn't be added, and a failed check. A mismatched file carries why its rename was
        refused, if it was. */
     function currentProblems(plan, error) {
@@ -318,10 +307,7 @@
             /* The questions, then the problems as cards (plan phase 4; phase 7 draws them apart). */
             needsYou: modules.needsyou.build({
                 plan: currentPlanView() || {},
-                unwatch: unwatchQuestions(),
-                riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null,
-                folders: folders.list,
-                memory: memory
+                riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null
             }).concat(problems.map(problemCard))
         });
     }
@@ -414,15 +400,9 @@
         resolved.forEach(function (r) {
             if (r.isHome && riskyHome && !r.paused) { r.paused = true; r.pauseReason = "waiting for your OK"; }
         });
-        /* Q2, R2: a folder paused on this machine ("Pause this folder only") is left out, like one the
-           sidecar switches off. */
-        resolved.forEach(function (r) {
-            var block = memory && memory.folders ? memory.folders[r.id] : null;
-            if (block && block.pausedAt && !r.paused) { r.paused = true; r.pauseReason = "paused"; r.pausedHere = true; }
-        });
         var base = { all: resolved, editable: true, note: "", doc: read.doc };
         if (!resolved.length) { base.reason = "this project has no watch folders yet"; return base; }
-        resolved.filter(function (r) { return r.paused && r.enabled && !r.pausedHere; }).forEach(function (r) {
+        resolved.filter(function (r) { return r.paused && r.enabled; }).forEach(function (r) {
             logNoteOnce("Not mirroring " + modules.paths.toSlashes(r.root) + ": " + r.pauseReason);
         });
         var running = resolved.filter(function (r) { return !r.paused; });
@@ -439,9 +419,8 @@
     /* One row per folder in the sidecar, in its order. */
     function folderRows(all) {
         return (all || []).map(function (r) {
-            var binDeleted = !r.enabled && r.folder.pausedReason === "bin-deleted";
-            var status = binDeleted ? "binDeleted" : !r.enabled || r.pausedHere ? "paused" : (r.paused ? "error" : "watching");
-            var statusText = status === "watching" || binDeleted ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
+            var status = !r.enabled ? "paused" : (r.paused ? "error" : "watching");
+            var statusText = status === "watching" ? "" : (r.pauseReason === "paused" ? "you paused it" : r.pauseReason);
             /* "Not watched: it overlaps Footage" (the user, 2026-11-28). */
             var other = all.filter(function (o) { return o !== r && modules.watchconfig.overlaps(o.root, r.root); })[0];
             return {
@@ -453,7 +432,10 @@
                 root: r.root,
                 status: status,
                 statusText: statusText,
-                binDeleted: binDeleted,
+                /* D13: the folder itself switched off is a skipped row; `skipped` lists its skipped
+                   subfolders (phase 7 draws both greyed, "not syncing"). */
+                state: r.enabled ? "syncing" : "skipped",
+                skipped: (r.rules && r.rules.skipped ? r.rules.skipped : []).slice(),
                 settings: r.folder
             };
         });
@@ -643,7 +625,8 @@
         return modules.scanner.scan(ctx.resolved.root, {
             config: ctx.config,
             subfolders: ctx.resolved.rules.subfolders,
-            ignoreFolders: ctx.resolved.rules.ignoreFolders
+            ignoreFolders: ctx.resolved.rules.ignoreFolders,
+            skippedPaths: ctx.resolved.rules.skipped
         });
     }
 
@@ -720,77 +703,88 @@
             activityOnce("You moved " + path.basename(c.rel) + " to bin \"" + String(c.currentBin || "").split("/").join(" ▸ ") +
                          "\". It stays there.", "");
         });
-        if (plan.deletedBins && plan.deletedBins.length) { pauseForDeletedBins(folder.id, ctx, plan.deletedBins); }
+        if (plan.deletedBins && plan.deletedBins.length) { skipDeletedBins(folder.id, ctx, plan.deletedBins); }
         return { changed: applied.actions, failed: applied.failed };
     }
 
     /*
-     * D13: a bin the mirror made was deleted in the project, items and all. The folder is paused in
-     * the sidecar (so it is not planned, and nothing is rebuilt behind your back), the records of
-     * what went with it are kept until you answer, and its row asks Recreate / Stop watching.
+     * D13: a bin the mirror made was deleted in the project. The folder it stands for is skipped for
+     * this project (written to the sidecar), what went with it is forgotten, and everything else
+     * carries on. Nothing is rebuilt behind your back; Turn back on brings it back.
      */
-    function pauseForDeletedBins(id, ctx, deleted) {
-        var block = ctx.block;
-        deleted.forEach(function (d) { block.deletedBins[d.binPath] = d.rels.slice(); });
+    function skipDeletedBins(id, ctx, deleted) {
+        deleted.forEach(function (d) {
+            var written = writeSkip(id, d.folderRel, true);
+            if (!written) {
+                log("You deleted " + d.binPath + " in the project, and the watch-folder file could not be changed to skip " +
+                    "its folder - nothing is rebuilt for it this check.", "bad");
+                return;
+            }
+            modules.memory.forgetUnder(ctx.block, d.folderRel, d.binPath);
+            activity("Stopped syncing " + skipName(ctx.resolved, d.folderRel) + " (you deleted its bin)", "");
+        });
         saveMemory("a bin you deleted");
+    }
+
+    /*
+     * D24: a row's Stop syncing (`on` true) and Turn back on. `rel` is the folder from the watch
+     * folder's root; none is the watch folder itself (the home row turns the home folder off). Its
+     * items and bins stay in the project; what the mirror tracked there is forgotten, so turning it
+     * back on adopts what is still there and imports the rest.
+     */
+    function setSkipped(id, rel, on) {
+        if (!ready || !escapeVerified) { return refuseEdit("the panel is not ready yet"); }
+        var r = rel || "";
+        var row = folderView.list.filter(function (x) { return x.id === id; })[0];
+        if (!row) { return refuseEdit("there is no folder " + id + " in this project"); }
+        if (!writeSkip(id, r, on)) { return refuseEdit("this project's watch-folder file cannot be changed by this Bin Sync (see the log)"); }
+        var block = memory && memory.folders ? memory.folders[id] : null;
+        if (on && block) {
+            modules.memory.forgetUnder(block, r, r ? modules.mapping.binPathFor(row.settings, r + "/-", block.binAliases) : "");
+            saveMemory("Stop syncing");
+        }
+        folderMessage = null;
+        log((on ? "Stopped syncing " : "Syncing again: ") + (r ? r : row.name), "");
+        return checkBinding().then(function () {
+            actOnStartDecision();
+            renderNow();
+            if (loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+        });
+    }
+
+    /* "0 - Export", "BROLL", or the watch folder's own name for its root. */
+    function skipName(resolved, rel) {
+        return rel ? rel.split("/").pop() : (path.basename(resolved.root) || modules.paths.toSlashes(resolved.root));
+    }
+
+    /*
+     * Skip a folder (`on` true) or turn it back on, in the sidecar, at once. `rel` is the folder from
+     * the watch folder's root; "" is the watch folder itself: the home folder switched off, or an extra
+     * folder's enabled. A project with no sidecar gets one that keeps its home folder (ADR 0009).
+     * Returns true once it is on disk.
+     */
+    function writeSkip(id, rel, on) {
         var projectPath = binding.projectPath || "";
         var wc = modules.watchconfig;
-        var read = projectPath ? wc.read(projectPath) : null;
-        var paused = read && read.status === "ok" ? wc.pauseFolder(read.doc, id, "bin-deleted") : null;
-        if (paused && paused.ok) {
-            try { wc.write(projectPath, read.doc); } catch (e) { paused = null; }
-        }
-        var bins = deleted.map(function (d) { return d.binPath; }).join(", ");
-        if (paused && paused.ok) {
-            log("You deleted " + bins + " in the project - watching " + ctx.label + " is paused. Its row asks: Recreate, " +
-                "or Stop watching.", "warn");
+        if (!projectPath) { return false; }
+        var read = wc.read(projectPath);
+        var doc;
+        if (read.status === "ok") { doc = read.doc; }
+        else if (read.status === "missing" && !wc.corruptAside(projectPath)) { doc = wc.emptyDoc(); doc.home = { enabled: true }; }
+        else { return false; }
+        var owner;
+        if (id === wc.HOME_ID) { owner = doc.home = doc.home || { enabled: true }; }
+        else { owner = doc.folders.filter(function (f) { return f.id === id; })[0]; }
+        if (!owner) { return false; }
+        if (!rel) {
+            owner.enabled = !on;
         } else {
-            log("You deleted " + bins + " in the project, and the watch-folder file could not be changed to pause " +
-                ctx.label + " - nothing is rebuilt for it, but press Stop to be sure.", "bad");
+            var list = (owner.skipped || []).filter(function (s) { return s.toLowerCase() !== rel.toLowerCase(); });
+            if (on) { list.push(rel); }
+            if (list.length) { owner.skipped = list; } else { delete owner.skipped; }
         }
-    }
-
-    /* Recreate: forget what went with the deleted bin and watch again - its files come back in. */
-    function recreateFolder(id) {
-        var block = memory && memory.folders ? memory.folders[id] : null;
-        if (block) {
-            Object.keys(block.deletedBins || {}).forEach(function (binPath) {
-                (block.deletedBins[binPath] || []).forEach(function (rel) {
-                    delete block.files[rel];
-                    delete block.absent[rel];
-                    delete block.failures[rel];
-                });
-                block.binsCreated = block.binsCreated.filter(function (b) {
-                    return b !== binPath && b.indexOf(binPath + "/") !== 0;
-                });
-            });
-            block.deletedBins = {};
-            saveMemory("recreating " + folderLabel(id));
-        }
-        return editSidecar(function (doc) {
-            return modules.watchconfig.updateFolder(doc, id, { enabled: true });
-        }, function () {
-            return "Recreating " + folderLabel(id) + ": its files come back in on the next check.";
-        }).then(function (result) {
-            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
-            return result;
-        });
-    }
-
-    /* Stop watching after a deleted bin = the unwatch flow with "Keep everything" (D13). */
-    function stopAfterDelete(id) {
-        var label = folderLabel(id);
-        return editSidecar(function (doc) {
-            return modules.watchconfig.removeFolder(doc, id);
-        }, function () {
-            return "Stopped watching " + label + ". Everything still in the project stays as it is.";
-        }, function () {
-            activity("Stopped watching " + label, "");
-            if (!memory) { return; }
-            delete memory.folders[id];
-            modules.unwatch.finish(memory, id);
-            saveMemory("stopping watching " + label);
-        });
+        try { wc.write(projectPath, doc); } catch (e) { log("Could not write the watch-folder file: " + e.message, "bad"); return false; }
+        return true;
     }
 
     function createTheLoop() {
@@ -972,11 +966,6 @@
         case "explorer": return showInExplorer(entry.actions[0]);
         case "copy": return copyDetails(entry.actions);
         case "hide": return hide(entry.key);
-        case "keep": return answerUnwatch(entry.folderId, "keep");
-        case "remove": return answerUnwatch(entry.folderId, "remove");
-        case "removeAnyway": return answerUnwatch(entry.folderId, "force", choice.rel);
-        case "recreate": return recreateFolder(entry.folderId);
-        case "stopWatching": return stopAfterDelete(entry.folderId);
         case "copyHome": return answerRiskyHome(true);
         case "skipHome": return answerRiskyHome(false);
         default: return null;
@@ -1186,6 +1175,12 @@
         if (!stat) { return refuseEdit(abs + " cannot be found"); }
         if (!stat.isDirectory()) { return refuseEdit(path.basename(abs) + " is a file - only folders can be watched"); }
         return editSidecar(function (doc, projectDir) {
+            /* D8: an extra folder never overlaps the home folder, on or off. */
+            if (modules.watchconfig.hasHome(doc)) {
+                var homeRoot = modules.home.homeFolderFor(binding.projectPath);
+                if (modules.paths.isUnder(homeRoot, abs)) { return { ok: false, error: "That folder is already part of the home folder" }; }
+                if (modules.paths.isUnder(abs, homeRoot)) { return { ok: false, error: "That folder already holds the home folder" }; }
+            }
             return modules.watchconfig.addFolder(doc, projectDir, abs);
         }, function (result) {
             return "Watching " + modules.paths.toSlashes(abs) + " -> bin " + result.folder.target.binName;
@@ -1338,96 +1333,22 @@
         });
     }
 
-    /* Q2, R2: "Pause this folder only" is saved on this machine, in the memory, never in the shared
-       sidecar. The other folders keep going. */
-    function pauseFolder(id) {
-        if (!memory) { return; }
-        modules.memory.folder(memory, id).pausedAt = Date.now();
-        saveMemory("Pause this folder only");
-        activity("Paused " + folderLabel(id) + " only", "");
-        return checkBinding().then(renderNow);
-    }
-
-    function resumeFolder(id) {
-        if (!memory) { return; }
-        modules.memory.folder(memory, id).pausedAt = 0;
-        saveMemory("Resume this folder");
-        activity("Resumed " + folderLabel(id), "");
-        /* An older Bin Sync paused a folder by switching it off in the sidecar: switch it back on. */
-        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
-        if (row && row.settings.enabled === false && !row.settings.pausedReason) {
-            return editSidecar(function (doc) {
-                return modules.watchconfig.updateFolder(doc, id, { enabled: true });
-            }, function () {
-                return "Watching " + folderLabel(id) + " again";
-            }).then(function (result) {
-                if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
-            });
-        }
-        return checkBinding().then(function () {
-            renderNow();
-            if (loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
-        });
-    }
-
-    /* D11: the folder leaves the sidecar at once; its items wait for an answer under Needs you. */
+    /* R5: Remove folder (extra folders only) takes it out of the sidecar and forgets it. Its items
+       and bins stay in the project, and nothing is asked. */
     function removeFolder(id) {
         var row = folderView.list.filter(function (r) { return r.id === id; })[0];
         var label = row ? row.name : id;
         return editSidecar(function (doc) {
             return modules.watchconfig.removeFolder(doc, id);
         }, function () {
-            return "Stopped watching " + label + ".";
+            return "Removed the folder " + label + " from this project. Its items stay.";
         }, function () {
-            activity("Stopped watching " + label, "");
             if (!memory) { return; }
-            var entry = modules.unwatch.begin(memory, id, { label: label, root: row ? row.root : "" });
-            var counts = modules.unwatch.counts(entry);
-            if (!counts.items && !counts.bins) { modules.unwatch.finish(memory, id); }
-            saveMemory("stopping watching " + label);
-        });
-    }
-
-    function answerUnwatch(id, decision, rel) {
-        var entry = memory && memory.pending.unwatch[id];
-        if (!entry) { log("That question belongs to a project that is no longer open.", "warn"); return Promise.resolve(); }
-        if (decision === "keep") {
-            modules.unwatch.finish(memory, id);
-            saveMemory("keeping " + entry.label);
-            log("Kept everything " + entry.label + " brought in. The mirror has forgotten that folder.", "");
-            renderNow();
-            return Promise.resolve();
-        }
-        if (unwatchBusy) { return Promise.resolve(); }
-        unwatchBusy = true;
-        log(decision === "force" ? "Removing anyway: " + rel : "Removing what " + entry.label + " brought in ...", "");
-        return host.index().then(function (index) {
-            var actions = modules.unwatch.planRemoval(entry, index, decision === "force" ? { force: [rel] } : null);
-            if (!actions.length) { return { summary: modules.unwatch.applyResults(entry, [], {}) }; }
-            return host.apply(actions, config.batchSize).then(function (results) {
-                return { summary: modules.unwatch.applyResults(entry, actions, results) };
-            });
-        }).then(function (out) {
-            var s = out.summary;
-            log("Removed " + s.removed + " item" + (s.removed === 1 ? "" : "s") + " and " + s.binsRemoved + " bin" +
-                (s.binsRemoved === 1 ? "" : "s") + " of " + entry.label + ".", "good");
-            if (s.removed) { activity("Removed " + plural(s.removed, "item", "items") + " from the project (you said yes)", "good"); }
-            s.refused.forEach(function (r) {
-                log("  kept " + r + ": it is used in a sequence (Remove anyway is under Needs you)", "warn");
-            });
-            s.failed.forEach(function (r) { log("  could not remove " + r + " - press Remove again to retry", "bad"); });
-            if (s.done) {
-                if (entry.binsCreated.length) {
-                    log("  left " + entry.binsCreated.join(", ") + ": still holds things the mirror did not put there", "");
-                }
-                modules.unwatch.finish(memory, id);
-            }
-            saveMemory("removing " + entry.label);
-        }).catch(function (error) {
-            log("Removing " + entry.label + " failed: " + error.message, "bad");
-        }).then(function () {
-            unwatchBusy = false;
-            renderNow();
+            delete memory.folders[id];
+            saveMemory("Remove folder");
+        }).then(function (result) {
+            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
+            return result;
         });
     }
 
@@ -1573,9 +1494,9 @@
             exampleFor: exampleFor,
             onPreviewRefile: previewRefile,
             onSaveFolder: saveFolder,
-            onPauseFolder: pauseFolder,
-            onResumeFolder: resumeFolder,
             onRemoveFolder: removeFolder,
+            onStopSyncing: function (id, rel) { return setSkipped(id, rel, true); },
+            onTurnBackOn: function (id, rel) { return setSkipped(id, rel, false); },
             onTypeColour: setTypeColour,
             onImageSequences: setImageSequences
         });

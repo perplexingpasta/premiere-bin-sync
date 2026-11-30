@@ -165,7 +165,9 @@ test("Activity: an item moved to another bin in Premiere, said once", async func
     }
 });
 
-test("Activity: a watch folder added and stopped", async function () {
+/* Phase 6: Remove folder gives no Activity line any more ("Stopped watching Footage" used words
+   CONTEXT.md avoids, and screens.md section 12 has no line for it); the log says it. */
+test("Activity: a folder added; Remove folder is said in the log only", async function () {
     var app = panel.bootFootage({ "Footage/a.mov": 10, "Footage/Day1/b.mov": 10, "Music/m.wav": 10, "Music/notes.txt": 10 });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
@@ -175,13 +177,18 @@ test("Activity: a watch folder added and stopped", async function () {
 
         panel.findButton(app.byId.folders, "Footage").onclick();
         app.byId.btnStopWatching.onclick();
-        await lineShows(app, "Stopped watching Footage", "dot");
+        await waitFor("the log line", function () {
+            return /Removed the folder Footage from this project\. Its items stay\./.test(panel.logFileText(app));
+        });
+        assert.ok(!panel.activityTexts(app).some(function (t) { return /Footage/.test(t) && /[Ss]top/.test(t); }),
+                  panel.activityTexts(app).join(" | "));
     } finally {
         app.stop();
     }
 });
 
-test("Activity: Pause and Resume, of the mirror and of one folder", async function () {
+/* Phase 6: the "of one folder" half is gone with Pause one folder only (R3). */
+test("Activity: Pause and Resume", async function () {
     var app = panel.bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
@@ -190,13 +197,6 @@ test("Activity: Pause and Resume, of the mirror and of one folder", async functi
         await waitFor("Resume", function () { return textOf(app.byId.btnPause) === "Resume"; });
         app.byId.btnPause.onclick();
         await lineShows(app, "Resumed", "dot");
-
-        panel.findButton(app.byId.folders, "SFX").onclick();
-        app.byId.btnPauseFolder.onclick();
-        await lineShows(app, "Paused SFX only", "dot");
-        await waitFor("Resume this folder", function () { return textOf(app.byId.btnPauseFolder) === "Resume this folder"; });
-        app.byId.btnPauseFolder.onclick();
-        await lineShows(app, "Resumed SFX", "dot");
     } finally {
         app.stop();
     }

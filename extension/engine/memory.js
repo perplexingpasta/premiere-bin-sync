@@ -36,17 +36,12 @@
  *                     project's clip was made from (importedFrames, 0 = not imported yet).
  *   binAliases        { "<bin name the mapping produces>": "<what you renamed it to>" } (D13).
  *                     Applied by mapping.binPathFor, so new files follow a bin you renamed.
- *   deletedBins       { "<bin path>": [rel] }: mirror bins you deleted in the project together with
- *                     their items, and the records that went with them. While this is not empty the
- *                     folder is paused and asks Recreate / Stop watching (D13).
  *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project. They are
  *                     never imported again; an item at that path back in the project clears it (D12).
  *   appliedTypeColours  the type colours this folder's items were given. A Settings change makes it
  *                     differ, and items still wearing the old colour get the new one (D21).
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
- *   pausedAt          when someone pressed "Pause this folder only"; 0 = not paused. Kept here, on this
- *                     machine, not in the shared sidecar (plan R2).
  *
  * At the top, `hidden` is { key: true }: the problems you pressed Hide on (engine/problems.js). A
  * key holds the problem's reason, so the same file failing for a new reason is shown again.
@@ -83,10 +78,8 @@ function emptyFolder() {
         absent: {},
         approvals: {},
         sequences: {},
-        deletedBins: {},
         leftOut: {},
-        appliedRevision: 1,
-        pausedAt: 0                 /* "Pause this folder only", on this machine; 0 = not paused */
+        appliedRevision: 1
     };
 }
 
@@ -98,7 +91,7 @@ function emptyMemory(projectPath) {
         pausedAt: 0,                /* when someone pressed Pause; 0 = not paused */
         updatedAt: Date.now(),
         folders: {},
-        pending: { unwatch: {}, refile: {} },
+        pending: { refile: {} },
         hidden: {},                 /* problems you pressed Hide on: { key: true } (problems.js) */
         premiereColours: {},        /* the colours Premiere gives new items: { kind: [labels] } (D22) */
         counters: emptyCounters()
@@ -133,6 +126,9 @@ function repairFolder(block) {
         else if (isObject(want)) { if (!isObject(have)) { out[key] = want; } }
         else if (typeof have !== typeof want) { out[key] = want; }
     });
+    /* Older files (phase 6): Pause one folder only and a deleted bin's records are gone (R3, D13). */
+    delete out.pausedAt;
+    delete out.deletedBins;
     return out;
 }
 
@@ -210,7 +206,7 @@ function load(stateDir, projectPath, options) {
     if (!isObject(parsed.folders)) { parsed.folders = {}; }
     Object.keys(parsed.folders).forEach(function (id) { parsed.folders[id] = repairFolder(parsed.folders[id]); });
     if (!isObject(parsed.pending)) { parsed.pending = {}; }
-    if (!isObject(parsed.pending.unwatch)) { parsed.pending.unwatch = {}; }
+    delete parsed.pending.unwatch;          /* the stop-watching question is gone (R5) */
     if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
     if (!isObject(parsed.hidden)) { parsed.hidden = {}; }
     if (!isObject(parsed.premiereColours)) { parsed.premiereColours = {}; }
@@ -532,6 +528,26 @@ function clearApproval(block, rel) {
     delete block.approvals[rel];
 }
 
+/*
+ * A skipped folder (D13): forget the files tracked under `rel` ("" = the whole watch folder) and the
+ * bins the mirror made at or under `binPath`. Their items and bins stay in the project, never
+ * touched again; turning the folder back on adopts what is still there and imports the rest.
+ */
+function forgetUnder(block, rel, binPath) {
+    function under(r) { return !rel || r === rel || String(r).indexOf(rel + "/") === 0; }
+    ["files", "absent", "failures", "retryRequested", "approvals", "leftOut"].forEach(function (key) {
+        Object.keys(block[key] || {}).forEach(function (r) { if (under(r)) { delete block[key][r]; } });
+    });
+    Object.keys(block.sequences || {}).forEach(function (key) {
+        var entry = block.sequences[key];
+        if (!rel || (entry && entry.firstRel && under(entry.firstRel))) { delete block.sequences[key]; }
+    });
+    block.binsCreated = (block.binsCreated || []).filter(function (b) {
+        if (!rel) { return false; }
+        return binPath ? b !== binPath && b.indexOf(binPath + "/") !== 0 : true;
+    });
+}
+
 module.exports = {
     VERSION: VERSION,
     projectKey: projectKey,
@@ -546,5 +562,6 @@ module.exports = {
     applyPlanResult: applyPlanResult,
     updateAbsence: updateAbsence,
     setApproval: setApproval,
-    clearApproval: clearApproval
+    clearApproval: clearApproval,
+    forgetUnder: forgetUnder
 };

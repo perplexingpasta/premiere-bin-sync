@@ -1078,14 +1078,33 @@ test("bin deleted in the project with its items: the folder stops, no imports, a
     assert.equal(result.conflicts.length, 0, "not a flood of removed-in-project conflicts");
     assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath; }), ["SFX"]);
     assert.deepEqual(result.deletedBins[0].rels.sort(), ["Hits/b.wav", "a.wav"]);
+    /* Phase 6 (D13): the wrapper bin is the folder itself, so the folder's root is what is skipped. */
+    assert.equal(result.deletedBins[0].folderRel, "");
 });
 
-test("a nested mirror bin deleted with its items: also stops the folder", function () {
+test("a nested mirror bin deleted with its items: nothing planned this check, and it names the folder to skip", function () {
     var s = binSetup();
     var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: { items: [sfxItem("a.wav")], bins: ["SFX"] },
                        state: s.state, folder: sfxFolder() });
     assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath; }), ["SFX/Hits"]);
+    assert.equal(result.deletedBins[0].folderRel, "Hits");
     assert.equal(result.actions.length, 0);
+});
+
+/* Phase 6 (D5, D13): the home folder makes a bin for every folder, empty ones too. One of those
+   deleted in the project is skipped like any other, not made again every check. */
+test("an empty mirror bin deleted in the project (a bin for an empty folder) names its folder to skip", function () {
+    var state = stateModule.emptyFolder();
+    tracked(state, "2 - Footages/b.mov", "2 - Footages");
+    state.binsCreated = ["2 - Footages", "4 - Other"];
+    var snapshot = fixture.snapshotOf(ROOT, { "2 - Footages/b.mov": f(10, OLD) });
+    snapshot.dirs = ["2 - Footages", "4 - Other"];
+    var home = folders.resolved(ROOT, { target: { kind: "root" }, looseFilesBin: null, binForEveryFolder: true }, "home");
+    var result = run({ snapshot: snapshot, state: state, folder: home,
+                       project: { items: [{ nodeId: "n-b", binPath: "2 - Footages", mediaPath: path.join(ROOT, "2 - Footages", "b.mov") }],
+                                  bins: ["2 - Footages"] } });
+    assert.deepEqual(result.deletedBins.map(function (d) { return d.binPath + ">" + d.folderRel; }), ["4 - Other>4 - Other"]);
+    assert.equal(types(result).indexOf("ensureBin"), -1, "4 - Other is not made again: " + types(result).join(","));
 });
 
 /* ---------- a big import no longer asks (ADR 0007, R4) ----------

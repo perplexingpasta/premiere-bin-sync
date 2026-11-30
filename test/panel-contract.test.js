@@ -462,24 +462,23 @@ function sidecarOf(app) {
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 }
 
+/* Phase 6: a project with a home folder refuses a folder inside it (D8), so the relative case is a
+   hand-made setup now (D7): bootWithSfx's project, which watches <root>/SFX. */
 test("a folder inside the project's folder is saved relative, one outside absolute (by button and by drop)", async function () {
     var outside = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-outside-"));
-    var app = boot({
-        files: { "media/SFX/a.wav": 10 },
-        projectPath: undefined,
-        legacyRoot: path.join(outside, "not-ads")
-    });
+    var app = bootWithSfx();
     try {
+        fs.mkdirSync(path.join(app.elsewhere, "media", "Music"), { recursive: true });
         await whenReady(app);
-        assert.equal(sidecarOf(app), null, "no sidecar to begin with");
+        assert.equal(sidecarOf(app).folders.length, 1, "SFX to begin with");
 
-        app.picker.next = path.join(app.root, "media", "SFX");
+        app.picker.next = path.join(app.elsewhere, "media", "Music");
         app.byId.btnAddFolder.onclick();
-        await waitFor("the first folder", function () { var d = sidecarOf(app); return d && d.folders.length === 1; });
-        var first = sidecarOf(app).folders[0];
+        await waitFor("the second folder", function () { var d = sidecarOf(app); return d && d.folders.length === 2; });
+        var first = sidecarOf(app).folders[1];
         assert.equal(first.pathMode, "relative");
-        assert.equal(first.path, "media/SFX");
-        assert.deepEqual(first.target, { kind: "wrapper", binName: "SFX" }, "default target: a wrapper bin named after it");
+        assert.equal(first.path, "media/Music");
+        assert.deepEqual(first.target, { kind: "wrapper", binName: "Music" }, "default target: a wrapper bin named after it");
         assert.equal(first.subfolders, "nest");
 
         /* Dropped from Explorer: the event carries the folder's absolute path (spike S7). */
@@ -488,9 +487,9 @@ test("a folder inside the project's folder is saved relative, one outside absolu
             preventDefault: function () { prevented++; },
             dataTransfer: { files: [{ path: outside, name: path.basename(outside) }] }
         });
-        await waitFor("the dropped folder", function () { var d = sidecarOf(app); return d && d.folders.length === 2; });
+        await waitFor("the dropped folder", function () { var d = sidecarOf(app); return d && d.folders.length === 3; });
         assert.ok(prevented >= 1, "the drop does not navigate the panel away");
-        var second = sidecarOf(app).folders[1];
+        var second = sidecarOf(app).folders[2];
         assert.equal(second.pathMode, "absolute");
         assert.equal(second.path, outside.split(path.sep).join("/"));
     } finally {
@@ -499,24 +498,23 @@ test("a folder inside the project's folder is saved relative, one outside absolu
     }
 });
 
-test("'Watch this project's folder' adds it as a wrapper bin, and refuses when it would overlap", async function () {
+/* Phase 6: the project's folder is (inside) its home folder, so the button is refused there (D8); in a
+   hand-made setup it is refused when it overlaps, in plain words. Phase 7 removes the button. */
+test("'Watch this project's folder' is refused as part of the home folder, and when it would overlap", async function () {
     var lone = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-lone-"));
     var app = boot({ files: { "a.wav": 10 }, projectPath: path.join(lone, "Lone.prproj"), legacyRoot: path.join(lone, "x") });
     var app2 = null;
     try {
         await whenReady(app);
         app.byId.btnWatchProjectFolder.onclick();
-        await waitFor("the folder", function () { var d = sidecarOf(app); return d && d.folders.length === 1; });
-        var f = sidecarOf(app).folders[0];
-        assert.equal(f.path, ".");
-        assert.equal(f.pathMode, "relative");
-        assert.deepEqual(f.target, { kind: "wrapper", binName: path.basename(lone) });
+        await waitFor("the refusal", function () { return app.byId.folderNote.textContent === "That folder is already part of the home folder"; });
+        assert.equal(sidecarOf(app), null, "nothing written");
 
         app2 = bootWithSfx({ projectPath: undefined });
         await whenReady(app2, "the second panel to become ready");
         var before = fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8");
         app2.byId.btnWatchProjectFolder.onclick();              /* the project sits in root, which holds SFX */
-        await waitFor("the refusal", function () { return /overlaps/.test(app2.byId.folderNote.textContent); });
+        await waitFor("the refusal", function () { return app2.byId.folderNote.textContent === "That folder already holds SFX"; });
         assert.equal(fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8"), before);
     } finally {
         app.stop();
@@ -624,70 +622,23 @@ async function mirrorSfx(app) {
     app.byId.btnPause.onclick();
 }
 
-function stopWatching(app) {
-    var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
-    row.onclick();
-    /* Redesign phase 5: started from the settings view's Stop watching…. */
-    var remove = panel.findButton(app.byId.folderSettings, "Stop watching…");
-    assert.ok(remove, "the settings view offers Stop watching…");
-    remove.onclick();
-    assert.equal(panel.isShown(app.byId.folderSettings), false, "and goes back to the folder list");
-}
-
-test("unwatch -> Keep everything: the folder leaves the sidecar, its memory goes, the project is untouched", async function () {
+/* Phase 6 (R5). Rewrites "unwatch -> Keep everything…": Remove folder asks nothing now. "unwatch ->
+   Remove: unused items go, an in-use one is refused with Remove anyway…" is gone: removing a folder
+   never removes its items (R5); panel-skipped "Remove folder on Editing Resources…" covers an extra. */
+test("Remove folder in a hand-made setup: the folder leaves the sidecar, its memory goes, the project is untouched, nothing is asked", async function () {
     var app = bootWithSfx();
     try {
         await mirrorSfx(app);
         var bins = app.context.allBins();
-        stopWatching(app);
+        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
+        row.onclick();
+        panel.findButton(app.byId.folderSettings, "Remove folder").onclick();
+        assert.equal(panel.isShown(app.byId.folderSettings), false, "back to the folder list");
         await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
-        await waitFor("the question", function () { return /You stopped watching SFX/.test(needsYou(app)); });
-
-        buttonIn(app.byId.needsYou, /^Keep everything/).onclick();
-        await waitFor("the question to go", function () { return !/You stopped watching/.test(needsYou(app)); });
-        var recorded = readMemory(app);
-        assert.equal(recorded.folders["f-sfx001"], undefined, "the memory block is deleted");
-        assert.deepEqual(recorded.pending.unwatch, {});
+        await waitFor("the memory block to go", function () { return readMemory(app).folders["f-sfx001"] === undefined; });
+        assert.equal(needsYou(app), "", "nothing is asked");
         assert.equal(app.context.allClips().length, 2, "the items stay");
         assert.deepEqual(app.context.allBins(), bins, "the bins stay");
-    } finally {
-        app.stop();
-    }
-});
-
-test("unwatch -> Remove: unused items go, an in-use one is refused with Remove anyway, a hand-made bin survives", async function () {
-    var app = bootWithSfx();
-    try {
-        await mirrorSfx(app);
-        var used = app.context.itemAt("SFX", "a.wav");
-        app.context.addSequenceWith([used]);
-        var sfxBin = app.context.root.children.filter(function (c) { return c.type === 2 && c.name === "SFX"; })[0];
-        sfxBin.createBin("Mine");                                   /* made by hand inside the target */
-
-        stopWatching(app);
-        await waitFor("the question", function () { return /You stopped watching SFX/.test(needsYou(app)); });
-        var removeAll = buttonIn(app.byId.needsYou, /^Remove 2 items and 2 bins/);
-        assert.ok(removeAll, "the question says what it removes: " + needsYou(app));
-        removeAll.onclick();
-
-        await waitFor("the unused item to go", function () { return app.context.itemAt("SFX/Hits", "b.wav") === null; });
-        await waitFor("the refusal to be listed", function () { return /a\.wav/.test(needsYou(app)) &&
-                                                                       buttonIn(app.byId.needsYou, /^Remove anyway: a\.wav/); });
-        assert.ok(app.context.itemAt("SFX", "a.wav"), "the item on a timeline is still there");
-        assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "the hand-made bin survives");
-        assert.equal(app.context.allBins().indexOf("SFX/Hits"), -1, "the emptied mirror bin is gone");
-        assert.ok(needsYou(app).indexOf("Kept because they're used in a sequence: a.wav.") >= 0,
-                  "the card says why it was kept: " + needsYou(app));
-        /* screens.md section 8: removals done after a yes get an Activity line. */
-        assert.ok(panel.activityTexts(app).indexOf("Removed 1 item from the project (you said yes)") >= 0,
-                  panel.activityTexts(app).join(" | "));
-
-        buttonIn(app.byId.needsYou, /^Remove anyway: a\.wav/).onclick();
-        await waitFor("the forced removal", function () { return app.context.itemAt("SFX", "a.wav") === null; });
-        await waitFor("the question to be finished", function () { return !/You stopped watching/.test(needsYou(app)); });
-        assert.ok(app.context.allBins().indexOf("SFX/Mine") >= 0, "still there");
-        assert.ok(app.context.allBins().indexOf("SFX") >= 0, "and so is the bin that holds it");
-        assert.deepEqual(readMemory(app).pending.unwatch, {});
     } finally {
         app.stop();
     }
@@ -810,60 +761,52 @@ test("a mirror bin you rename in Premiere is followed: the log says so and a new
     }
 });
 
-/* Rewrites "a mirror bin you delete in Premiere pauses its folder with Recreate / Stop watching…"
-   (redesign phase 3): asked under Needs you, and the row says "Its bin was deleted", not Paused (Q2). */
-test("a folder whose bin was deleted is asked under Needs you with Recreate and Stop watching; Recreate brings the files back", async function () {
+/* Phase 6 (D13). Rewrites "a folder whose bin was deleted is asked under Needs you with Recreate and
+   Stop watching; Recreate brings the files back": nothing is asked, the folder is skipped (switched
+   off), and Turn back on brings its files back (in a hand-made setup, the same as an extra folder). */
+test("a hand-made folder whose bin was deleted is skipped with no question; Turn back on brings the files back", async function () {
     var app = await runningSfx();
     try {
         app.context.binAt("SFX").deleteBin();
         app.byId.btnScan.onclick();
-        await waitFor("the folder to pause", function () {
-            var doc = sidecarOf(app);
-            return doc.folders[0].enabled === false && doc.folders[0].pausedReason === "bin-deleted";
-        });
-        await waitFor("Needs you to offer Recreate the bin", function () { return buttonIn(app.byId.needsYou, /^Recreate the bin$/); });
-        var asked = needsYou(app);
-        assert.ok(asked.indexOf("The bin \"SFX\" was deleted in your project") >= 0, asked);
-        assert.ok(asked.indexOf("Bin Sync stopped adding to it. Recreate the bin to bring its files back, or stop watching SFX.") >= 0, asked);
-        assert.ok(buttonIn(app.byId.needsYou, /^Stop watching…$/), "and Stop watching…");
-        assert.equal(statusOf(app), "1 thing needs you");
-        var row = textOf(app.byId.folders);
-        assert.ok(row.indexOf("Its bin was deleted") >= 0, "the row says why: " + row);
-        assert.ok(!/paused/i.test(row), "and does not call it Paused: " + row);
-        assert.equal(buttonIn(app.byId.folders, /^Recreate/), null, "the question is asked once, under Needs you");
-        assert.ok(/deleted SFX in the project/.test(panel.logFileText(app)), panel.logFileText(app));
-
+        await waitFor("the folder to be skipped", function () { return sidecarOf(app).folders[0].enabled === false; });
+        assert.equal(needsYou(app), "", "no question");
+        assert.ok(panel.activityTexts(app).indexOf("Stopped syncing SFX (you deleted its bin)") >= 0,
+                  panel.activityTexts(app).join(" | "));
         app.byId.btnScan.onclick();
         await new Promise(function (resolve) { setTimeout(resolve, 200); });
-        assert.equal(app.context.allClips().length, 0, "nothing reimported while it waits for you");
+        assert.equal(app.context.allClips().length, 0, "nothing brought back by itself");
 
-        buttonIn(app.byId.needsYou, /^Recreate the bin$/).onclick();
+        await app.handlers().onTurnBackOn("f-sfx001");
         await waitFor("the files back in a new SFX bin", function () {
             app.byId.btnScan.onclick();
             return app.context.itemAt("SFX", "a.wav") && app.context.itemAt("SFX/Hits", "b.wav");
         });
-        var doc = sidecarOf(app);
-        assert.equal(doc.folders[0].enabled, true);
-        assert.equal(doc.folders[0].pausedReason, undefined);
-        assert.deepEqual(readState(app).deletedBins, {});
+        assert.equal(sidecarOf(app).folders[0].enabled, true);
+        assert.equal(app.context.allClips().length, 2, "no duplicates");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
     }
 });
 
-test("after a deleted bin, Stop watching forgets the folder and keeps the project as it is", async function () {
+/* Phase 6 (D13). Rewrites "after a deleted bin, Stop watching forgets the folder and keeps the project
+   as it is": a nested bin skips only its own folder, and the rest carries on. */
+test("a hand-made folder's nested bin deleted skips only that subfolder", async function () {
     var app = await runningSfx();
     try {
         app.context.binAt("SFX/Hits").deleteBin();
         app.byId.btnScan.onclick();
-        await waitFor("Needs you to offer Stop watching…", function () { return buttonIn(app.byId.needsYou, /^Stop watching…$/); });
-        buttonIn(app.byId.needsYou, /^Stop watching…$/).onclick();
-        await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
-        var recorded = readMemory(app);
-        assert.equal(recorded.folders["f-sfx001"], undefined);
-        assert.deepEqual(recorded.pending.unwatch, {}, "nothing left to ask");
+        await waitFor("Hits to be skipped", function () { return JSON.stringify(sidecarOf(app).folders[0].skipped) === "[\"Hits\"]"; });
+        assert.equal(sidecarOf(app).folders[0].enabled, true, "the folder carries on");
+        newFile(app, "SFX/new.wav");
+        await waitFor("a new file beside Hits", function () {
+            app.byId.btnScan.onclick();
+            return app.context.itemAt("SFX", "new.wav");
+        });
         assert.ok(app.context.itemAt("SFX", "a.wav"), "what is left in the project stays");
+        assert.equal(app.context.allBins().indexOf("SFX/Hits"), -1, "Hits is not made again");
+        app.byId.btnPause.onclick();
     } finally {
         app.stop();
     }

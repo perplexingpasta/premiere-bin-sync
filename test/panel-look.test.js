@@ -61,7 +61,7 @@ test("every clickable thing ui.js makes is a <button> or a link", async function
 });
 
 /* screens.md: Main's footer is "Project: <file name>" and "Activity ›" (Shared layout); the settings
-   view's is Pause this folder only / Stop watching… (section 6); Activity's is Open log file / Copy
+   view's is Remove folder (phase 6; Pause this folder only is gone, R3); Activity's is Open log file / Copy
    details for a bug report (section 8). One view, one footer. */
 test("each view has its own footer: the project line shows only under the main view", async function () {
     var app = panel.bootFootage({ "Footage/a.mov": 10 });

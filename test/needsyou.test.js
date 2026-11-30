@@ -15,11 +15,8 @@ var assert = require("node:assert");
 
 var needsyou = require("../extension/engine/needsyou");
 
-var FOLDERS = [{ id: "f-foot", name: "Footage" }, { id: "f-rend", name: "Renders" }];
-
 function build(over) {
-    var input = { plan: { held: [], flagged: [], mismatched: [], conflicts: [] }, unwatch: [], folders: FOLDERS,
-                  memory: null, lastError: null };
+    var input = { plan: { held: [], flagged: [], mismatched: [], conflicts: [] }, lastError: null };
     Object.keys(over || {}).forEach(function (k) { input[k] = over[k]; });
     return needsyou.build(input);
 }
@@ -74,25 +71,14 @@ function one(over) {
     return entries[0];
 }
 
-test("a folder whose bin was deleted is one entry", function () {
-    var card = one({ folders: [{ id: "f-foot", name: "Footage", binDeleted: true }],
-                     memory: { folders: { "f-foot": { deletedBins: { "Footage": ["a.mov"] } } } } });
-    assert.equal(card.title, "The bin \"Footage\" was deleted in your project");
-    assert.equal(card.detail, "Bin Sync stopped adding to it. Recreate the bin to bring its files back, or stop watching Footage.");
-    assert.deepEqual(labels(card), ["Recreate the bin", "Stop watching…"]);
-});
-
-test("an unwatch question is one entry", function () {
-    var card = one({ unwatch: [{ id: "f-old", label: "Footage", items: 168, bins: 14, refused: [] }] });
-    assert.equal(card.title, "You stopped watching Footage");
-    assert.equal(card.detail, "Its 168 items and 14 bins are still in your project. Keep them, or remove them. Clips used in a sequence are kept and asked about again.");
-    assert.deepEqual(labels(card), ["Keep everything", "Remove 168 items and 14 bins"]);
-});
-
-test("an unwatch question after Premiere kept some offers Remove anyway for each", function () {
-    var card = one({ unwatch: [{ id: "f-old", label: "Footage", items: 3, bins: 1, refused: ["Day1/A001.mov", "A002.mov"] }] });
-    assert.equal(card.note, "Kept because they're used in a sequence: A001.mov, A002.mov.");
-    assert.deepEqual(labels(card), ["Keep everything", "Remove 1 item and 1 bin", "Remove anyway: A001.mov", "Remove anyway: A002.mov"]);
+/* Simple redesign phase 6: "a folder whose bin was deleted is one entry" is gone (a deleted bin skips
+   its folder with no question, D13: panel-skipped "deleting the bin 0 - Export…"), and so are "an
+   unwatch question is one entry" and "…offers Remove anyway for each" (Remove folder asks nothing,
+   R5: panel-skipped "Remove folder on Editing Resources…"). */
+test("a risky home folder is one entry", function () {
+    var card = one({ riskyHome: { name: "Desktop", count: 1240 } });
+    assert.equal(card.title, "Copy everything in Desktop into this project?");
+    assert.deepEqual(labels(card), ["Copy it", "Don't copy"]);
 });
 
 /* Rewrites "a re-file is one entry": phase 5 asks it in the folder's settings, at the moment of the change (L12). */
@@ -104,8 +90,6 @@ test("a re-file is never an entry", function () {
 test("every entry of every kind has at least one answer", function () {
     var held = [removal("a.mov")];
     var entries = build({
-        folders: [{ id: "f-foot", name: "Footage", settings: {} }, { id: "f-gone", name: "Gone", binDeleted: true }],
-        unwatch: [{ id: "f-old", label: "Old", items: 1, bins: 0, refused: [] }],
         riskyHome: { name: "Desktop", count: 1240 },
         lastError: "boom",
         plan: {
@@ -118,6 +102,6 @@ test("every entry of every kind has at least one answer", function () {
     });
     var kinds = entries.map(function (e) { return e.kind; }).sort();
     /* A loop error, a mismatched file and a gave-up file are problems now (problems.js). */
-    assert.deepEqual(kinds, ["binDeleted", "massRemoval", "riskyHome", "unwatch"]);
+    assert.deepEqual(kinds, ["massRemoval", "riskyHome"]);
     entries.forEach(function (e) { assert.ok(e.answers.length >= 1, e.kind + " has an answer"); });
 });

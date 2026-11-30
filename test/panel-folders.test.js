@@ -385,62 +385,13 @@ async function runningTwo() {
     }
 }
 
-test("Pause this folder only stops just that folder; its row says Paused and the others keep going", async function () {
-    var app = await runningTwo();
-    try {
-        var before = sidecarText(app);
-        rowOf(app, "f-sfx001").onclick();
-        findButton(app.byId.folderSettings, "Pause this folder only").onclick();
-        await waitFor("the button to offer Resume", function () { return findButton(app.byId.folderSettings, "Resume this folder"); });
-        assert.equal(textOf(app.byId.fsState), "Paused");
-        app.byId.btnBack.onclick();
-        assert.ok(textOf(rowOf(app, "f-sfx001")).indexOf("Paused · 2 files") >= 0, textOf(rowOf(app, "f-sfx001")));
-        assert.ok(textOf(rowOf(app, "f-mus001")).indexOf("Into bin \"Music\" · 1 file") >= 0, "the other folder keeps going");
+/* Phase 6: "Pause this folder only stops just that folder…" and "a paused folder stays paused when the
+   panel opens again, and Resume this folder…" are gone with Pause one folder only (R3). Stop syncing
+   a folder replaces it: panel-skipped "Stop syncing on 3 - Assets…" and "Stop syncing on the home row…". */
 
-        newFile(app, "SFX/new.wav");
-        newFile(app, "Music/new2.wav");
-        await waitFor("the other folder's new file", function () {
-            app.byId.btnScan.onclick();
-            return app.context.itemAt("Music", "new2.wav");
-        });
-        await new Promise(function (resolve) { setTimeout(resolve, 200); });
-        assert.equal(app.context.itemAt("SFX", "new.wav"), null, "nothing new from the paused folder");
-        assert.equal(sidecarText(app), before, "the sidecar is unchanged (R2)");
-        assert.ok(panel.readMemory(app).folders["f-sfx001"].pausedAt > 0, "the pause is in this machine's memory");
-        assert.ok(/Paused SFX only/.test(panel.logFileText(app)), "the log says so");
-    } finally {
-        app.stop();
-    }
-});
-
-test("a paused folder stays paused when the panel opens again, and Resume this folder brings in what arrived meanwhile", async function () {
-    var first = await runningTwo();
-    var app = first;
-    try {
-        rowOf(first, "f-sfx001").onclick();
-        findButton(first.byId.folderSettings, "Pause this folder only").onclick();
-        await waitFor("the pause to be saved", function () { return panel.readMemory(first).folders["f-sfx001"].pausedAt > 0; });
-        newFile(first, "SFX/late.wav");
-
-        app = await panel.reopen(first);
-        await panel.whenReady(app);
-        await waitFor("the row to say Paused", function () { var r = rowOf(app, "f-sfx001"); return r && /Paused · 2 files/.test(textOf(r)); });
-        app.byId.btnScan.onclick();
-        await new Promise(function (resolve) { setTimeout(resolve, 300); });
-        assert.equal(app.context.itemAt("SFX", "late.wav"), null, "still paused after opening again");
-
-        rowOf(app, "f-sfx001").onclick();
-        findButton(app.byId.folderSettings, "Resume this folder").onclick();
-        await waitFor("what arrived meanwhile", function () { return app.context.itemAt("SFX", "late.wav"); });
-        assert.equal(panel.readMemory(app).folders["f-sfx001"].pausedAt, 0);
-        assert.equal(textOf(app.byId.fsState), "Watching");
-    } finally {
-        app.stop();
-    }
-});
-
-/* The old panel's Pause wrote enabled: false to the sidecar, so old projects can have it. */
-test("a sidecar from an older version with enabled: false and no reason shows that folder as Paused, and Resume sets enabled back to true", async function () {
+/* The old panel's Pause wrote enabled: false to the sidecar, so old projects can have it. Phase 6:
+   such a folder is a skipped row, and Turn back on (not Resume this folder) switches it on. */
+test("a sidecar from an older version with enabled: false shows that folder as skipped, and Turn back on sets enabled back to true", async function () {
     var folders = require("./helpers/folders");
     var watchconfig = require("../extension/engine/watchconfig");
     var app = panel.bootRunning({
@@ -453,9 +404,12 @@ test("a sidecar from an older version with enabled: false and no reason shows th
     });
     try {
         await waitFor("the other folder's file", function () { return app.context.allClips().length === 1; });
-        await waitFor("the row to say Paused", function () { var r = rowOf(app, "f-sfx001"); return r && /Paused · 0 files/.test(textOf(r)); });
-        rowOf(app, "f-sfx001").onclick();
-        findButton(app.byId.folderSettings, "Resume this folder").onclick();
+        await waitFor("the row to be skipped", function () {
+            var v = app.lastView();
+            var r = v && v.folders.list.filter(function (x) { return x.id === "f-sfx001"; })[0];
+            return r && r.state === "skipped";
+        });
+        app.handlers().onTurnBackOn("f-sfx001");
         await waitFor("enabled back to true", function () { return sidecarOf(app).folders[0].enabled === true; });
         await waitFor("its files to come in", function () { return app.context.itemAt("SFX", "a.wav") && app.context.itemAt("SFX/Hits", "b.wav"); });
     } finally {
@@ -463,7 +417,7 @@ test("a sidecar from an older version with enabled: false and no reason shows th
     }
 });
 
-/* Moved from panel-contract.test.js (plan phase 5, test 18). */
+/* Moved from panel-contract.test.js (plan phase 5, test 18). Simple redesign phase 6: in plain words. */
 test("a folder that overlaps another is refused with a sentence, and the sidecar is left as it was", async function () {
     var app = panel.bootWithSfx();
     try {
@@ -471,13 +425,13 @@ test("a folder that overlaps another is refused with a sentence, and the sidecar
         var before = fs.readFileSync(require("../extension/engine/watchconfig").sidecarPath(app.projectPath), "utf8");
         app.picker.next = app.root;                                 /* the parent of SFX */
         app.byId.btnAddFolder.onclick();
-        await waitFor("the refusal", function () { return /overlaps/.test(app.byId.folderNote.textContent); });
+        await waitFor("the refusal", function () { return app.byId.folderNote.textContent === "That folder already holds SFX"; });
         assert.equal(fs.readFileSync(require("../extension/engine/watchconfig").sidecarPath(app.projectPath), "utf8"), before);
 
         app.picker.next = path.join(app.root, "SFX", "Hits");      /* a child of SFX */
         app.byId.btnAddFolder.onclick();
         await waitFor("the second refusal", function () {
-            return /overlaps/.test(app.byId.folderNote.textContent) && app.picker.calls === 2;
+            return app.byId.folderNote.textContent === "That folder is already inside SFX" && app.picker.calls === 2;
         });
         assert.equal(fs.readFileSync(require("../extension/engine/watchconfig").sidecarPath(app.projectPath), "utf8"), before);
     } finally {

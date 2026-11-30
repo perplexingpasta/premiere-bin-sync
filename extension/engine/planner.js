@@ -133,7 +133,7 @@ function parentBin(binPath) {
  *
  *   renamed  every recorded item is found, all of them in ONE other bin beside it (same parent),
  *            each at the same place below it  -> { from, to }
- *   deleted  none of its recorded items is in the project any more  -> { binPath, rels }
+ *   deleted  none of its recorded items is in the project any more, or it had none  -> { binPath, rels }
  *   anything else (items split up, some gone, a bin moved under another parent, no recorded items)
  *            is not a guess this code makes: the ordinary per-item conflicts say what happened.
  */
@@ -154,7 +154,9 @@ function vanishedBins(state, projectBins, itemForRel) {
             return record && typeof record.binPath === "string" &&
                    (record.binPath === top || record.binPath.indexOf(top + "/") === 0);
         }).sort();
-        if (!rels.length) { return; }
+        /* No recorded items: a bin for an empty folder (D5). The caller keeps it only while its folder
+           is on disk. */
+        if (!rels.length) { out.deleted.push({ binPath: top, rels: [] }); return; }
         var found = rels.filter(function (rel) { return !!itemForRel(rel); });
         if (!found.length) { out.deleted.push({ binPath: top, rels: rels }); return; }
         if (found.length !== rels.length) { return; }
@@ -172,6 +174,21 @@ function vanishedBins(state, projectBins, itemForRel) {
         out.renames.push({ from: top, to: to });
     });
     return out;
+}
+
+/* The folder (relative to the watch folder, "" = the watch folder itself) whose bin is `deleted.binPath`:
+   the shallowest folder that maps to that bin. No folder maps to it: the watch folder itself. */
+function folderOfBin(deleted, snapshot, settings, aliases) {
+    var dirs = { "": true };
+    (snapshot.dirs || []).forEach(function (dir) { dirs[dir] = true; });
+    deleted.rels.forEach(function (rel) {
+        var parts = rel.split("/");
+        for (var i = 1; i < parts.length; i++) { dirs[parts.slice(0, i).join("/")] = true; }
+    });
+    var match = Object.keys(dirs).filter(function (dir) {
+        return mapping.binPathFor(settings, (dir ? dir + "/" : "") + "-", aliases) === deleted.binPath;
+    }).sort(function (a, b) { return (a ? a.split("/").length : 0) - (b ? b.split("/").length : 0) || (a < b ? -1 : 1); })[0];
+    return match === undefined ? "" : match;
 }
 
 /* The planner never changes the memory it is given: a rename is planned against a copy. */
@@ -271,11 +288,15 @@ function plan(input) {
 
     /* ---------- 0. a bin the mirror made is gone from the project (D13) ---------- */
     var binCheck = vanishedBins(state, projectBins, itemForRel);
+    binCheck.deleted = binCheck.deleted.filter(function (d) {
+        return d.rels.length || binExistsOnDisk(d.binPath, snapshot, settings, aliases);
+    });
     if (binCheck.deleted.length) {
-        /* Never rebuilt behind your back: nothing at all is planned for this folder, and the panel
-           pauses it until you choose Recreate or Stop watching. */
+        /* Never rebuilt behind your back: nothing is planned for this folder this check, and the
+           panel skips the folder each deleted bin stands for ("" = the folder itself). */
+        binCheck.deleted.forEach(function (d) { d.folderRel = folderOfBin(d, snapshot, settings, aliases); });
         warnings.push("you deleted " + binCheck.deleted.map(function (d) { return d.binPath; }).join(", ") +
-                      " in the project - this folder is paused until you choose Recreate or Stop watching");
+                      " in the project - that folder is skipped from now on");
         return {
             actions: [], observations: [], conflicts: [], flagged: [], mismatched: [], warnings: warnings,
             sequences: [], stats: stats, folderId: folderId, generatedAt: now,

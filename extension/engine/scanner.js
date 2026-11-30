@@ -12,6 +12,7 @@
  * folder NAME on the way down (never a whole path): a plain string matches a name exactly, ignoring
  * case; "/.../" is a case-insensitive regex. Bad patterns are refused by watchconfig before they
  * get here; one that slips through anyway is skipped rather than allowed to stop the scan.
+ * skippedPaths are skipped folders (D13): whole paths from the root ("2 - Footages/BROLL").
  *
  * Symlinks and junctions are never followed. A junction loop (or a symlinked media library) would
  * otherwise let the scanner walk out of the watched folder and mirror something unrelated.
@@ -48,9 +49,12 @@ function folderMatcher(rules) {
 async function scan(root, options) {
     var opts = options || {};
     var cfg = opts.config || config.defaults();
+    var skippedPaths = {};
+    (opts.skippedPaths || []).forEach(function (rel) { skippedPaths[paths.toSlashes(rel).toLowerCase()] = true; });
     var walkOpts = {
         subfolders: opts.subfolders || "nest",
-        ignored: folderMatcher(opts.ignoreFolders)
+        ignored: folderMatcher(opts.ignoreFolders),
+        skippedPaths: skippedPaths                  /* skipped folders (D13), by path from the root */
     };
     var result = {
         root: root,
@@ -99,7 +103,8 @@ async function walk(dir, prefix, cfg, result, walkOpts) {
         }
 
         if (entry.isDirectory()) {
-            if (walkOpts.subfolders === "ignore" || config.isIgnoredFolder(name, cfg) || walkOpts.ignored(name)) {
+            if (walkOpts.subfolders === "ignore" || config.isIgnoredFolder(name, cfg) || walkOpts.ignored(name) ||
+                walkOpts.skippedPaths[paths.toSlashes(rel).toLowerCase()]) {
                 result.skipped.folders++;
                 continue;
             }

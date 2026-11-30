@@ -134,11 +134,14 @@ test("watchconfig: overlapping folders are rejected when added (equal, child, pa
     var first = watchconfig.addFolder(doc, projectDir, path.join("C:", "ads"));
     assert.equal(first.ok, true, first.error);
 
-    ["C:/ads", "C:/ads/b-rolls", "C:/"].forEach(function (candidate) {
+    /* Plain words (simple redesign phase 6): "That folder is already inside Footage". */
+    [["C:/ads", "That folder is already inside ads"], ["C:/ads/b-rolls", "That folder is already inside ads"],
+     ["C:/", "That folder already holds ads"]].forEach(function (pair) {
+        var candidate = pair[0];
         var before = JSON.stringify(doc);
         var again = watchconfig.addFolder(doc, projectDir, path.resolve(candidate), { target: { kind: "bin", binPath: "Other" } });
         assert.equal(again.ok, false, candidate + " should overlap C:/ads");
-        assert.match(again.error, /overlap|inside/i);
+        assert.equal(again.error, pair[1]);
         assert.equal(JSON.stringify(doc), before, "a refused folder leaves the sidecar as it was");
     });
 
@@ -154,7 +157,7 @@ test("watchconfig: two folders aimed at the same bin are rejected when added", f
     assert.equal(watchconfig.addFolder(doc, projectDir, path.join("C:", "one", "SFX")).ok, true);
     var clash = watchconfig.addFolder(doc, projectDir, path.join("D:", "two", "SFX"));
     assert.equal(clash.ok, false, "both default to a wrapper bin named SFX");
-    assert.match(clash.error, /same bin/i);
+    assert.equal(clash.error, "That folder would fill the same bin as SFX");
 
     var renamed = watchconfig.addFolder(doc, projectDir, path.join("D:", "two", "SFX"),
         { target: { kind: "wrapper", binName: "SFX 2" } });
@@ -375,13 +378,24 @@ test("watchconfig: removeFolder drops exactly that folder", function () {
     assert.equal(watchconfig.removeFolder(doc, "f-aaaaaa").ok, false, "a second remove finds nothing");
 });
 
-test("watchconfig: a folder paused because its bin was deleted says so in plain words", function () {
+/* Simple redesign phase 6. Rewrites "a folder paused because its bin was deleted says so in plain
+   words": a deleted bin skips its folder now (D13); a sidecar from before, with pausedReason
+   "bin-deleted", reads as a folder that is switched off (skipped), and Turn back on switches it on. */
+test("watchconfig: skipped folders come from home.skipped and a folder's own skipped; an old bin-deleted pause is just switched off", function () {
     var doc = watchconfig.emptyDoc();
-    doc.folders.push(folder());
-    watchconfig.pauseFolder(doc, "f-aaaaaa", "bin-deleted");
-    var resolved = watchconfig.resolve(doc, "C:\Edits");
-    assert.equal(resolved[0].folder.pausedReason, "bin-deleted", "the sidecar keeps the code");
-    assert.equal(resolved[0].pauseReason, "its bin was deleted in the project");
+    doc.home = { enabled: true, skipped: ["0 - Export"] };
+    doc.folders.push(folder({ skipped: ["Hits"] }));
+    doc.folders.push(folder({ id: "f-bbbbbb", path: "media/Music", target: { kind: "wrapper", binName: "Music" },
+                              enabled: false, pausedReason: "bin-deleted" }));
+    assert.deepEqual(watchconfig.validate(doc), []);
+    var list = watchconfig.foldersFor(doc, "C:\\Edits\\Ad\\Ad.prproj", null);
+    assert.deepEqual(list.map(function (r) { return r.id + ":" + r.rules.skipped.join(","); }),
+                     ["home:0 - Export", "f-aaaaaa:Hits", "f-bbbbbb:"]);
+    assert.equal(list[2].paused, true);
+    assert.equal(list[2].pauseReason, "paused");
+
+    doc.folders[0].skipped = "Hits";
+    assert.match(watchconfig.validate(doc).join("; "), /skipped must be a list of folder paths/);
 });
 
 /* ---------- the home folder (simple redesign phase 2, D2, D7, ADR 0009) ---------- */

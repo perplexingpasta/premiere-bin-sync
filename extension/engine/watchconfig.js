@@ -96,6 +96,9 @@ function validateFolder(f, at) {
         });
     }
     if (f.revision !== undefined && !(typeof f.revision === "number" && f.revision >= 1)) { bad("revision must be a number >= 1"); }
+    if (f.skipped !== undefined && !(Array.isArray(f.skipped) && f.skipped.every(function (s) { return typeof s === "string"; }))) {
+        bad("skipped must be a list of folder paths");
+    }
     return errors;
 }
 
@@ -254,13 +257,12 @@ function addFolder(doc, projectDir, absPath, settings) {
         var other = doc.folders[i];
         var otherAbs = resolveFolderPath(other, projectDir);
         if (overlaps(otherAbs, abs)) {
-            return { ok: false, error: paths.toSlashes(abs) + " overlaps the watch folder " + paths.toSlashes(otherAbs) +
-                     " (one is inside the other). Add the subfolder on its own and exclude it from the parent instead." };
+            var otherName = path.basename(otherAbs) || paths.toSlashes(otherAbs);
+            return { ok: false, error: paths.isUnder(otherAbs, abs) ? "That folder is already inside " + otherName
+                                                                    : "That folder already holds " + otherName };
         }
         if (targetKey(other) === targetKey(f)) {
-            return { ok: false, error: "the watch folder " + paths.toSlashes(otherAbs) + " already fills the same bin" +
-                     (f.target.kind === "root" ? " (the project root)" : " (" + targetKey(f).slice(4) + ")") +
-                     ". Pick another target bin." };
+            return { ok: false, error: "That folder would fill the same bin as " + (path.basename(otherAbs) || paths.toSlashes(otherAbs)) };
         }
     }
 
@@ -298,8 +300,6 @@ function updateFolder(doc, id, changes) {
         return JSON.stringify(next[k] === undefined ? null : next[k]) !== JSON.stringify(current[k] === undefined ? null : current[k]);
     });
     if (placementChanged) { next.revision = (current.revision || 1) + 1; }
-    /* Watching again: whatever paused it (you, or a deleted bin) is over. */
-    if (changes.enabled === true) { delete next.pausedReason; }
 
     var errors = validateFolder(next, at + 1);
     if (errors.length) { return { ok: false, error: errors.join("; ") }; }
@@ -314,16 +314,7 @@ function updateFolder(doc, id, changes) {
     return { ok: true, folder: next, placementChanged: placementChanged };
 }
 
-/* Pause a folder for a reason the panel shows on its row (D13: "bin-deleted"). */
-function pauseFolder(doc, id, reason) {
-    var at = findFolder(doc, id);
-    if (at < 0) { return { ok: false, error: "there is no watch folder " + id + " in this project" }; }
-    doc.folders[at].enabled = false;
-    doc.folders[at].pausedReason = reason;
-    return { ok: true, folder: doc.folders[at] };
-}
-
-/* Take a folder out of the document. What happens to its items is the panel's question (D11). */
+/* Take a folder out of the document. Its items and bins stay in the project (R5). */
 function removeFolder(doc, id) {
     var at = findFolder(doc, id);
     if (at < 0) { return { ok: false, error: "there is no watch folder " + id + " in this project" }; }
@@ -347,9 +338,6 @@ function normalizeExtensions(list) {
  * @param {string} projectDir   the .prproj's folder
  * @param {object} [globalConfig]  supplies the default mediaExtensions
  */
-/* The sidecar stores a short code for why a folder was paused; the panel shows these words. */
-var PAUSE_WORDS = { "bin-deleted": "its bin was deleted in the project" };
-
 function resolve(doc, projectDir, globalConfig) {
     var defaults = (globalConfig && globalConfig.mediaExtensions) || null;
     var resolved = doc.folders.map(function (f) {
@@ -359,11 +347,12 @@ function resolve(doc, projectDir, globalConfig) {
             root: resolveFolderPath(f, projectDir),
             enabled: f.enabled === true,
             paused: f.enabled !== true,
-            pauseReason: f.enabled === true ? "" : (PAUSE_WORDS[f.pausedReason] || f.pausedReason || "paused"),
+            pauseReason: f.enabled === true ? "" : "paused",
             rules: {
                 mediaExtensions: f.allowedExtensions ? normalizeExtensions(f.allowedExtensions)
                                                      : (defaults ? defaults.slice() : null),
                 ignoreFolders: (f.ignoreFolders || []).slice(),
+                skipped: (f.skipped || []).slice(),
                 subfolders: f.subfolders || "nest"
             }
         };
@@ -407,7 +396,8 @@ function homeFolder(doc, projectPath, globalConfig) {
     return {
         id: HOME_ID, folder: f, root: root, isHome: true,
         enabled: enabled, paused: !enabled, pauseReason: enabled ? "" : "paused",
-        rules: { mediaExtensions: defaults ? defaults.slice() : null, ignoreFolders: [], subfolders: "nest" }
+        rules: { mediaExtensions: defaults ? defaults.slice() : null, ignoreFolders: [], subfolders: "nest",
+                 skipped: doc && isObject(doc.home) && doc.home.skipped ? doc.home.skipped.slice() : [] }
     };
 }
 
@@ -502,7 +492,6 @@ module.exports = {
     targetKey: targetKey,
     addFolder: addFolder,
     updateFolder: updateFolder,
-    pauseFolder: pauseFolder,
     removeFolder: removeFolder,
     resolve: resolve,
     HOME_ID: HOME_ID,

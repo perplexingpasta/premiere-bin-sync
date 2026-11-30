@@ -297,14 +297,26 @@ function boot(options) {
     /* The handlers panel-host.js hands to ui.js, so a test can do what a screen ui.js does not draw
        yet would do (the Settings screen, phase 7, calls onTypeColour and onImageSequences). */
     var handlers = {};
+    /* The last view panel-host.js handed to ui.js, so a test can read what a screen ui.js does not
+       draw yet would show (the bin tree, phase 7). */
+    var lastView = null;
     var createUi = windowStub.__binsyncUi && windowStub.__binsyncUi.createUi;
-    if (createUi) { windowStub.__binsyncUi.createUi = function (h) { handlers = h; return createUi(h); }; }
+    if (createUi) {
+        windowStub.__binsyncUi.createUi = function (h) {
+            handlers = h;
+            var ui = createUi(h);
+            var render = ui.render;
+            ui.render = function (view) { lastView = view; return render.apply(ui, arguments); };
+            return ui;
+        };
+    }
     windowStub.dispatch("DOMContentLoaded");      /* the event Premiere fires when the panel opens */
 
     return {
         options: opts,
         root: root, context: context, dom: dom, window: windowStub, timers: timers,
         handlers: function () { return handlers; },
+        lastView: function () { return lastView; },
         byId: dom.byId,
         stateDir: stateDir,
         projectPath: projectPath,

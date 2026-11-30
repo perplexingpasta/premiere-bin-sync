@@ -179,7 +179,8 @@ async function main() {
         var snapshot = await scanner.scan(t.folder.root, {
             config: folderConfig,
             subfolders: t.folder.rules ? t.folder.rules.subfolders : "nest",
-            ignoreFolders: t.folder.rules ? t.folder.rules.ignoreFolders : []
+            ignoreFolders: t.folder.rules ? t.folder.rules.ignoreFolders : [],
+            skippedPaths: t.folder.rules ? t.folder.rules.skipped : []
         });
         var plan = planner.plan({
             snapshot: snapshot,
