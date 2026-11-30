@@ -1,7 +1,7 @@
 /*
  * dryrun.js - turn real folders into the action list the mirror would execute.
  *
- *   node extension/engine/dryrun.js --project "D:\\Edits\\MyEdit.prproj"   the exact Preview of a project:
+ *   node extension/engine/dryrun.js --project "D:\\Edits\\MyEdit.prproj"   what the mirror would do in a project:
  *                                    every enabled folder of its sidecar, and its memory
  *   node extension/engine/dryrun.js --index index-<key>.tsv          against a real project index, as
  *                                    written by the panel's Export index button
@@ -9,17 +9,15 @@
  *                                    subfolders as top-level bins, loose files in a bin named after it
  *   node extension/engine/dryrun.js --state-dir DIR                  where the memory lives (default:
  *                                    %LOCALAPPDATA%\PremiereBinSync)
- *   node extension/engine/dryrun.js --legacy-root DIR                the old ads/ folder: a project inside
- *                                    it with no sidecar is previewed as the migration would set it up
  *   node extension/engine/dryrun.js --json                           machine-readable output
  *   node extension/engine/dryrun.js --limit 15                       how many actions to print
  *
  * Nothing here touches Premiere and nothing is written: the sidecar, the memory and the index are
- * all read-only (no migration, no retiring, no moving aside). With no --index it previews a first
+ * all read-only (no retiring, no moving aside). With no --index it previews a first
  * run into an empty project, which is exactly what the mirror does the first time it runs.
  *
  * Several folders are planned one by one and merged the way the panel's loop merges them
- * (loop.mergePlans), so the totals here are the totals Preview shows.
+ * (loop.mergePlans), so the totals here are the totals the mirror works through.
  *
  * Index file format: the wire format of $._BSN_.index() (protocol.parseIndex).
  */
@@ -46,7 +44,6 @@ function parseArgs(argv) {
         else if (a === "--project") { args.project = argv[++i]; }
         else if (a === "--index") { args.index = argv[++i]; }
         else if (a === "--state-dir") { args.stateDir = argv[++i]; }
-        else if (a === "--legacy-root") { args.legacyRoot = argv[++i]; }
         else if (a === "--limit") { args.limit = parseInt(argv[++i], 10); }
         else if (a === "--help" || a === "-h") { args.help = true; }
     }
@@ -62,15 +59,12 @@ function readIndexFile(file) {
  * Mirrors panel-host.js's pickFolders, read-only. Returns { folders: [{ folder, block }], sidecar,
  * notes } or { reason }.
  */
-function resolveProject(projectPath, stateDir, legacyRoot, config) {
+function resolveProject(projectPath, stateDir, config) {
     var read = watchconfig.read(projectPath);
     var doc = null;
     var sidecar = read.file;
     if (read.status === "ok") {
         doc = read.doc;
-    } else if (read.status === "missing" && legacyRoot && watchconfig.migrationApplies(projectPath, legacyRoot).applies) {
-        doc = watchconfig.migrationDoc(legacyRoot);
-        sidecar = "would be created by the migration";
     } else if (read.status === "missing") {
         sidecar = "none: the home folder alone";      /* ADR 0009 */
     } else {
@@ -109,8 +103,6 @@ function describeAction(action) {
             return "import            " + action.rel + "  ->  " + (action.binPath || "(project root)");
         case "refresh":
             return "refresh (changed) " + action.rel;
-        case "move":
-            return "move              " + action.rel + "  ->  " + action.binPath;
         case "changePath":
             return "re-point          " + action.fromRel + "  ->  " + action.rel +
                 (action.matchedBy === "name" ? "   (moved: old item offline, same name)" : "");
@@ -118,8 +110,6 @@ function describeAction(action) {
             return "remove (file gone)" + " " + action.rel;
         case "removeBin":
             return "remove empty bin  " + action.binPath;
-        case "refile":
-            return "question: re-file " + action.count + " item(s) to match settings revision " + action.revision;
         default:
             return action.type + " " + JSON.stringify(action);
     }
@@ -143,7 +133,7 @@ async function main() {
     var args = parseArgs(process.argv);
     if (args.help) {
         console.log("usage: node extension/engine/dryrun.js (--project PRPROJ | --root PATH) [--index FILE] " +
-                    "[--state-dir DIR] [--legacy-root DIR] [--json] [--limit N]");
+                    "[--state-dir DIR] [--json] [--limit N]");
         return 0;
     }
     if (!args.project && !args.root) {
@@ -156,7 +146,7 @@ async function main() {
     var sidecar = null;
 
     if (args.project) {
-        var picked = resolveProject(path.resolve(args.project), config.stateDir, args.legacyRoot || null, config);
+        var picked = resolveProject(path.resolve(args.project), config.stateDir, config);
         if (!picked.folders) {
             if (args.json) { console.log(JSON.stringify({ project: args.project, reason: picked.reason }, null, 2)); }
             else { console.log("\nNot mirroring " + args.project + ": " + picked.reason + "\n"); }

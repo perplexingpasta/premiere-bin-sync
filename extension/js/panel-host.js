@@ -7,10 +7,8 @@
  *     every cycle by the loop, not once at startup.
  *   - whose memory is in use: the open project's own file (memory.js). Opening another project
  *     loads that project's memory; nothing is ever wiped because a different project was opened.
- *   - the one-time migration: off in the shipped panel (no legacy folder is set). The engine keeps
- *     it, and the test seam below can still point it at a folder.
  *   - which of the loop's actions run by themselves and which become a question (config.autoApply)
- *   - what a question means when the answer is "yes" / "no" / "remove it anyway"
+ *   - what a question means when the answer is "yes" / "no"
  *
  * Every enabled watch folder of the open project is mirrored, each with its own settings and its own
  * block of the project's memory (keyed by the folder's id). A folder that cannot be read is skipped
@@ -55,7 +53,6 @@
     var modules = null;
     var host = null;
     var config = null;
-    var legacyRoot = null;
     var memory = null;              /* the open project's memory file, in full */
     var contexts = {};              /* folder id -> { resolved, block: memory.folders[id], config } */
     var loop = null;
@@ -66,7 +63,6 @@
     var lastReasonLogged = null;
     var notesLogged = {};
     var activityLines = [];         /* Activity, newest first, the last 200 (screens.md section 8) */
-    var previewPlan = null;
     var safetyScanMs = 60000;
     var lastChangeAt = 0;           /* when a check last changed the project, in this session */
     var pausingAt = 0;              /* Pause pressed, its save of the project not done yet */
@@ -97,7 +93,7 @@
             planner: nodeRequire(path.join(engineDir, "planner.js")),
             loop: nodeRequire(path.join(engineDir, "loop.js")),
             memory: nodeRequire(path.join(engineDir, "memory.js")),
-            needsyou: nodeRequire(path.join(engineDir, "needsyou.js")),
+            questions: nodeRequire(path.join(engineDir, "questions.js")),
             problems: nodeRequire(path.join(engineDir, "problems.js")),
             fixname: nodeRequire(path.join(engineDir, "fixname.js")),
             mapping: nodeRequire(path.join(engineDir, "mapping.js")),
@@ -150,7 +146,7 @@
 
     /* Gave up (screens.md section 8): said once per file and session. The verb follows the work. */
     var GAVE_UP_VERBS = { "import keeps failing": "import", "image sequence import keeps failing": "import",
-                          "refresh keeps failing": "refresh", "re-filing keeps failing": "move",
+                          "refresh keeps failing": "refresh",
                           "removal keeps being refused": "remove" };
     function reportGaveUp(flagged) {
         (flagged || []).forEach(function (f) {
@@ -223,7 +219,6 @@
     /* ---------- view for the panel ---------- */
 
     function currentPlanView() {
-        if (previewPlan) { return previewPlan; }
         var last = loop ? loop.getPlan() : null;
         if (!last) { return null; }
         return {
@@ -237,8 +232,7 @@
             mismatched: last.plan.mismatched || [],
             conflicts: last.plan.conflicts,
             warnings: last.plan.warnings,
-            timings: last.timings,
-            readOnly: false
+            timings: last.timings
         };
     }
 
@@ -291,7 +285,7 @@
     /* The one question shown (screens.md sections 5 and 6), with the files a mass removal would
        remove, for Show files. */
     function currentQuestion() {
-        var question = modules.needsyou.build({
+        var question = modules.questions.build({
             plan: currentPlanView() || {},
             riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null
         })[0] || null;
@@ -426,26 +420,13 @@
         memory = loaded.memory;
         contexts = {};
         knownDirs = {};
-        previewPlan = null;
         consented = false;              /* a different project: it has to earn its start again */
         folderMessage = null;
     }
 
     /* The open project's sidecar, read once per check (a broken one is moved aside by the read). */
     function readSidecar(projectPath) {
-        var wc = modules.watchconfig;
-        try {
-            var migrated = wc.migrateIfNeeded(projectPath, legacyRoot);
-            if (migrated.created) {
-                log("Created " + path.basename(migrated.file) + " from the old ads/ setup", "good");
-            } else if (/moved aside/.test(migrated.reason)) {
-                logNoteOnce(migrated.reason);
-            }
-        } catch (e) {
-            logNoteOnce("Could not create the watch-folder file next to the project: " + e.message);
-        }
-
-        var read = wc.read(projectPath);
+        var read = modules.watchconfig.read(projectPath);
         read.notes.forEach(function (note) { logNoteOnce(note, "bad"); });
         return read;
     }
@@ -768,7 +749,7 @@
         var applied = modules.memory.applyPlanResult(block,
             { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
               conflicts: plan.conflicts || [],
-              sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision,
+              sequences: plan.sequences || [], binRenames: plan.binRenames || [],
               appliedTypeColours: plan.appliedTypeColours, leftColours: plan.leftColours || [] },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
@@ -787,15 +768,15 @@
             log("Following your rename: " + r.from + " → " + r.to + (Object.keys(contexts).length > 1 ? " (" + ctx.label + ")" : ""), "good");
             activity("Followed your rename: " + r.from.split("/").pop() + " → " + r.to.split("/").pop(), "good");
         });
-        /* Adoptions, the absence clock, the image sequences' quiet clocks, a followed rename and a
-           settled re-file have to survive a restart, so they are written down even on a cycle that
+        /* Adoptions, the absence clock, the image sequences' quiet clocks, and a followed rename
+           have to survive a restart, so they are written down even on a cycle that
            applied nothing - but then only, so the common case is one write, not two. None of them
            changes the project, so none counts as "changed" (which would schedule a save). */
         if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0 ||
-                                      applied.renamesFollowed > 0 || applied.revisionSettled || applied.kept.length > 0 ||
+                                      applied.renamesFollowed > 0 || applied.kept.length > 0 ||
                                       applied.leftOut.length > 0 || applied.coloursSettled || learned)) {
             saveMemory(applied.kept.length > 0 ? "an item kept" : applied.leftOut.length > 0 ? "an item left out" : applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
-                       applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" :
+                       applied.renamesFollowed > 0 ? "a bin you renamed" :
                        applied.coloursSettled ? "type colours" : "absence bookkeeping");
         }
         /* L10: an item you moved to another bin stays there. Not a question: one Activity line, once
@@ -896,9 +877,6 @@
             safetyScanMs: safetyScanMs,
             log: log,
             onStatus: function (status) {
-                /* A live cycle supersedes a read-only preview: otherwise the panel would keep showing
-                   the preview's numbers, and the preview's plan, while the loop is actually working. */
-                previewPlan = null;
                 if (status && status.outcome && status.outcome.applied > 0) { lastChangeAt = Date.now(); }
                 if (status) { reportStatus(status); }
                 renderNow();
@@ -921,12 +899,6 @@
 
     /* ---------- answers to the mirror's questions ---------- */
 
-    function approvalKey(action) {
-        if (action.type === "removeBin") { return "bin:" + action.binPath; }
-        if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
-        return action.rel;
-    }
-
     /* One answer for every question of a card (a group asks several at once), then one check. */
     function answer(actions, decision) {
         var whats = { approve: "Approved", deny: "Not doing it" };
@@ -935,13 +907,12 @@
             var ctx = contextFor(action.folderId);
             if (!ctx) { log("That question belongs to a project or folder that is no longer open.", "warn"); return; }
             var label = action.rel || action.binPath || action.type;
-            modules.memory.setApproval(ctx.block, approvalKey(action), decision, action.fingerprint || "", action.type);
+            modules.memory.setApproval(ctx.block, action.rel, decision, action.fingerprint || "", action.type);
             log(whats[decision] + ": " + label, decision === "deny" ? "" : "good");
             answered++;
         });
         if (!answered) { return; }
         saveMemory("your answer");
-        previewPlan = null;
         var active = createTheLoop();
         active.tick().then(renderNow, renderNow);
     }
@@ -1075,7 +1046,8 @@
         return false;
     }
 
-    /* A card's answer (engine/needsyou.js names them), sent down the path that already does it. */
+    /* A question's or a problem's answer (engine/questions.js and problems.js name them), sent down
+       the path that already does it. */
     function answerCard(entry, choice) {
         switch (choice.decision) {
         case "approve": case "deny": return answer(entry.actions, choice.decision);
@@ -1155,83 +1127,6 @@
             .then(renderNow, function (error) { log("Scan failed: " + error.message, "bad"); renderNow(); });
     }
 
-    /* ---------- read-only preview ---------- */
-
-    function previewOnly() {
-        if (!ready || !escapeVerified) {
-            log("Refusing: the escape self-test has not passed in this session.", "bad");
-            return;
-        }
-        var timings = {};
-        var started = Date.now();
-        checkBinding().then(function () {
-            if (!binding.ok) {
-                log("Preview: nothing to preview - " + binding.reason + ".", "warn");
-                renderNow();
-                return null;
-            }
-            log("Preview: reading the " + (binding.folders.length === 1 ? "folder" : binding.folders.length + " folders") +
-                " and the project, changing nothing ...", "");
-            var folderList = binding.folders.slice();
-            var scanned = [];
-            var chain = Promise.resolve();
-            folderList.forEach(function (folder) {
-                chain = chain.then(function () {
-                    return scanFolder(folder).then(function (snapshot) { scanned.push({ folder: folder, snapshot: snapshot }); });
-                });
-            });
-            return chain
-                .then(function () {
-                    timings.scanMs = Date.now() - started;
-                    var indexStarted = Date.now();
-                    return host.index().then(function (project) {
-                        timings.indexMs = Date.now() - indexStarted;
-                        var planStarted = Date.now();
-                        var entries = [];
-                        scanned.forEach(function (s) {
-                            var offline = (s.snapshot.errors || []).some(function (e) { return /watched root/.test(String(e)); });
-                            if (offline) {
-                                log("Preview: " + s.folder.label + " cannot be read, so it is left out.", "warn");
-                                return;
-                            }
-                            entries.push({ folder: s.folder, snapshot: s.snapshot,
-                                           plan: planFolder({ snapshot: s.snapshot, project: project, folder: s.folder }, null) });
-                        });
-                        var plan = modules.loop.mergePlans(entries);
-                        timings.planMs = Date.now() - planStarted;
-                        var parts = modules.loop.partitionActions(plan, config);
-                        previewPlan = {
-                            plan: plan, actions: plan.actions, auto: parts.auto, held: parts.held,
-                            stats: plan.stats, flagged: plan.flagged, mismatched: plan.mismatched || [],
-                            conflicts: plan.conflicts,
-                            warnings: plan.warnings, timings: timings, readOnly: true
-                        };
-                        log("Preview (nothing applied): " + (plan.stats.filesOnDisk || 0) + " files on disk · " +
-                            parts.auto.length + " automatic · " + parts.held.length + " waiting for you · " +
-                            (plan.stats.imports || 0) + " imports · " + (plan.stats.refreshes || 0) + " refreshes · " +
-                            (plan.stats.removals || 0) + " removals · " + (plan.stats.binsToCreate || 0) + " bins to create · " +
-                            (plan.stats.adopts || 0) + " already in the project and left alone" +
-                            (plan.stats.mismatched ? " · " + plan.stats.mismatched +
-                                " whose contents do not match their name" : ""), "good");
-                        activity("Preview: would add " +
-                                 plural((plan.stats.imports || 0) + (plan.stats.sequenceImports || 0), "file", "files") +
-                                 " and make " + plural(plan.stats.binsToCreate || 0, "bin", "bins") + ". Nothing was changed.", "");
-                        if (entries.length > 1) {
-                            entries.forEach(function (e) {
-                                var st = e.plan.stats;
-                                log("      " + e.folder.label + ": " + st.filesOnDisk + " files · " + st.imports + " imports · " +
-                                    st.binsToCreate + " bins · " + st.adopts + " already in the project", "");
-                            });
-                        }
-                        log("      scan " + timings.scanMs + " ms · index " + timings.indexMs + " ms · plan " + timings.planMs + " ms", "");
-                        renderNow();
-                    });
-                });
-        }).catch(function (error) {
-            log("Preview failed: " + error.message, "bad");
-        });
-    }
-
     /* ---------- watch folders: add, edit, stop watching ---------- */
 
     function refuseEdit(text) {
@@ -1274,12 +1169,8 @@
         folderMessage = null;
         log(describe(result), "good");
         if (after) { after(result); }
-        previewPlan = null;
         return checkBinding().then(function () {
-            /* Not started yet: the Preview on screen is out of date, so run it again. */
-            var refresh = binding.ok && !consented && !startDecision;
             actOnStartDecision();
-            if (refresh) { previewOnly(); }
             renderNow();
             return result;
         });
@@ -1335,67 +1226,12 @@
         return addFolderPath(picked.data[0]);
     }
 
-    function folderLabel(id) {
-        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
-        return row ? row.name : id;
-    }
-
     /* The mirror's rules for one folder: the global ones plus its own file types (as useFolders). */
     function configFor(resolved) {
         var merged = {};
         Object.keys(config).forEach(function (key) { merged[key] = config[key]; });
         if (resolved.rules.mediaExtensions) { merged.mediaExtensions = resolved.rules.mediaExtensions; }
         return merged;
-    }
-
-    /*
-     * L12: how many items already in the project the changed settings would move. The planner's own
-     * re-file count, for the folder as it would be with the changes, run as a preview: nothing is
-     * saved and nothing changes. 0 when the folder has nothing in the project yet.
-     */
-    function previewRefile(id, changes) {
-        var projectPath = binding.projectPath || "";
-        var wc = modules.watchconfig;
-        var read = projectPath ? wc.read(projectPath) : null;
-        if (!read || read.status !== "ok") { return Promise.resolve(0); }
-        var changed = wc.updateFolder(read.doc, id, changes);
-        var block = memory && memory.folders ? memory.folders[id] : null;
-        if (!changed.ok || !changed.placementChanged || !block || !Object.keys(block.files).length) { return Promise.resolve(0); }
-        var resolved = wc.resolve(read.doc, path.dirname(projectPath), config).filter(function (r) { return r.id === id; })[0];
-        if (!resolved) { return Promise.resolve(0); }
-        var rules = configFor(resolved);
-        return modules.scanner.scan(resolved.root, {
-            config: rules, subfolders: resolved.rules.subfolders, ignoreFolders: resolved.rules.ignoreFolders
-        }).then(function (snapshot) {
-            return host.index().then(function (project) {
-                var plan = modules.planner.plan({ snapshot: snapshot, previous: null, project: project, state: block,
-                                                  config: rules, folder: resolved, now: Date.now() });
-                var refile = plan.actions.filter(function (a) { return a.type === "refile"; })[0];
-                return refile ? refile.count : 0;
-            });
-        }).catch(function (error) {
-            log("Could not count what the change would move: " + error.message, "warn");
-            return 0;
-        });
-    }
-
-    /* The settings view's one way to save (plan phase 5). `refileDecision` answers the re-file the
-       change makes, at the moment of the change (L12): "approve" moves the items, "deny" leaves
-       them where they are. It is written down before the next check can ask it. */
-    function saveFolder(id, changes, refileDecision) {
-        return editSidecar(function (doc) {
-            return modules.watchconfig.updateFolder(doc, id, changes);
-        }, function () {
-            return "Saved " + folderLabel(id) + ": " + Object.keys(changes).join(", ");
-        }, function (result) {
-            if (!refileDecision || !result.placementChanged || !memory) { return; }
-            modules.memory.setApproval(modules.memory.folder(memory, id), "refile", refileDecision,
-                                       String(result.folder.revision), "refile");
-            saveMemory("your answer");
-        }).then(function (result) {
-            if (result && result.ok !== false && loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); }
-            return result;
-        });
     }
 
     /* R5: Remove folder (extra folders only) takes it out of the sidecar and forgets it. Its items
@@ -1524,13 +1360,11 @@
         }
 
         /* `window.__binsyncConfig` is a testing seam: the panel's integration test points the memory
-           at a temp directory and stands a temp tree in for ads/. Premiere never sets it, so in the
-           panel this is exactly config.defaults() and no legacy folder. */
+           at a temp directory. Premiere never sets it, so in the panel this is exactly config.defaults(). */
         var seam = window.__binsyncConfig || null;
         var overrides = {};
         if (seam) {
-            Object.keys(seam).forEach(function (key) { if (key !== "legacyAdsRoot" && seam[key] !== undefined) { overrides[key] = seam[key]; } });
-            if (seam.legacyAdsRoot) { legacyRoot = seam.legacyAdsRoot; }
+            Object.keys(seam).forEach(function (key) { if (seam[key] !== undefined) { overrides[key] = seam[key]; } });
         }
         /* The Settings store (plan phase 5) in the state folder, under the test seam's values (tests
            never read the real one: their state folder is a temp one). */

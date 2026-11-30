@@ -40,8 +40,6 @@
  *                     never imported again; an item at that path back in the project clears it (D12).
  *   appliedTypeColours  the type colours this folder's items were given. A Settings change makes it
  *                     differ, and items still wearing the old colour get the new one (D21).
- *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
- *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *
  * At the top, `hidden` is { key: true }: the problems you pressed Hide on (engine/problems.js). A
  * key holds the problem's reason, so the same file failing for a new reason is shown again.
@@ -78,8 +76,7 @@ function emptyFolder() {
         absent: {},
         approvals: {},
         sequences: {},
-        leftOut: {},
-        appliedRevision: 1
+        leftOut: {}
     };
 }
 
@@ -91,7 +88,6 @@ function emptyMemory(projectPath) {
         pausedAt: 0,                /* when someone pressed Pause; 0 = not paused */
         updatedAt: Date.now(),
         folders: {},
-        pending: { refile: {} },
         hidden: {},                 /* problems you pressed Hide on: { key: true } (problems.js) */
         premiereColours: {},        /* the colours Premiere gives new items: { kind: [labels] } (D22) */
         counters: emptyCounters()
@@ -129,6 +125,11 @@ function repairFolder(block) {
     /* Older files (phase 6): Pause one folder only and a deleted bin's records are gone (R3, D13). */
     delete out.pausedAt;
     delete out.deletedBins;
+    delete out.appliedRevision;             /* re-filing is gone (R2) */
+    /* Answers to questions that are no longer asked (ADR 0007, R2, R4). A removal's Keep stays. */
+    Object.keys(out.approvals).forEach(function (key) {
+        if (key === "refile" || key === "bigImport" || /^(bin|seq):/.test(key)) { delete out.approvals[key]; }
+    });
     return out;
 }
 
@@ -205,9 +206,7 @@ function load(stateDir, projectPath, options) {
 
     if (!isObject(parsed.folders)) { parsed.folders = {}; }
     Object.keys(parsed.folders).forEach(function (id) { parsed.folders[id] = repairFolder(parsed.folders[id]); });
-    if (!isObject(parsed.pending)) { parsed.pending = {}; }
-    delete parsed.pending.unwatch;          /* the stop-watching question is gone (R5) */
-    if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
+    delete parsed.pending;                  /* old files' open re-file and stop-watching questions: gone (R2, R5) */
     if (!isObject(parsed.hidden)) { parsed.hidden = {}; }
     if (!isObject(parsed.premiereColours)) { parsed.premiereColours = {}; }
     if (!isObject(parsed.counters)) { parsed.counters = emptyCounters(); }
@@ -250,7 +249,7 @@ function forget(stateDir, projectPath) {
  * @param {object} [counters]   the project's counters (memory.counters); omitted, nothing is counted
  */
 function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
-    var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, revisionSettled: false, kept: [],
+    var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, kept: [],
                     leftOut: [], recoloured: {}, coloursSettled: false };
     var now = Date.now();
     var tally = counters || emptyCounters();
@@ -260,11 +259,6 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         mapping.followRename(block, rename.from, rename.to);
         applied.renamesFollowed++;
     });
-    if (typeof planResult.appliedRevision === "number" && planResult.appliedRevision !== block.appliedRevision) {
-        block.appliedRevision = planResult.appliedRevision;
-        delete block.approvals.refile;
-        applied.revisionSettled = true;
-    }
     /* The type colours this folder's items now wear (D21): a later change in Settings recolours
        the items still wearing these. */
     /* An item already in the project whose colour was picked by hand keeps it, for good (D22). */
@@ -404,7 +398,6 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         }
         if (action.type === "removeBin") {
             block.binsCreated = block.binsCreated.filter(function (b) { return b !== action.binPath; });
-            delete block.approvals["bin:" + action.binPath];
             return;
         }
         if (action.type === "remove") {
@@ -449,11 +442,6 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
             }, entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
             return;
         }
-        if (action.type === "move") {
-            remember(action.rel, { binPath: action.binPath, nodeId: action.nodeId },
-                   entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
-            return;
-        }
         /* A sequence lives in `sequences`, never in `files`: its frames are not files to the mirror. */
         if (action.type === "importSequence" || action.type === "extendSequence") {
             var seq = block.sequences[action.seqKey] || {};
@@ -461,7 +449,6 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
             seq.firstRel = action.rel;
             seq.nodeId = (result && result.payload) || seq.nodeId;
             block.sequences[action.seqKey] = seq;
-            delete block.approvals["seq:" + action.seqKey];
         }
     });
 

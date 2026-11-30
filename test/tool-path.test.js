@@ -63,7 +63,7 @@ test("no watch-folder path lives in the extension's code", function () {
     })(EXTENSION);
     assert.equal(hits.length, 0, "none: " + hits.join(", "));
     var source = fs.readFileSync(path.join(EXTENSION, "js", "panel-host.js"), "utf8");
-    assert.match(source, /var legacyRoot = null;/, "the shipped panel has no legacy folder");
+    assert.ok(!/legacyRoot|legacyAdsRoot|migrateIfNeeded/.test(source), "the shipped panel has no old ads/ folder at all (phase 8)");
     var config = require(path.join(EXTENSION, "engine", "config.js"));
     assert.equal(config.DEFAULT_WATCHED_ROOT, undefined);
     assert.equal(config.defaults().watchedRoot, undefined);

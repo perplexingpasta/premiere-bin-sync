@@ -14,6 +14,7 @@ var fake = require("./fake-premiere");
 var fixture = require("./fixture");
 var memory = require("../../extension/engine/memory");
 var watchconfig = require("../../extension/engine/watchconfig");
+var paths = require("../../extension/engine/paths");
 
 var EXTENSION = path.join(__dirname, "..", "..", "extension");
 var FILES = ["js/panel.js", "js/ui.js", "js/panel-host.js", "js/spike2.js"];
@@ -210,6 +211,17 @@ function boot(options) {
     /* The Settings store (plan phase 5), as the panel will find it when it opens. */
     if (opts.settings) { fs.writeFileSync(path.join(stateDir, "settings.json"), JSON.stringify(opts.settings, null, 2)); }
     if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
+    /* `legacyRoot` (default: the temp tree) stands in for the old ads/ folder. A project saved inside
+       it, with no sidecar yet, gets the hand-made sidecar the old ads/ migration wrote: the tree, its
+       subfolders as top-level bins and loose files in a bin called "ads". The panel no longer makes
+       it (phase 8); many older tests are written against that setup. `legacyRoot: null` = none. */
+    var legacyRoot = opts.legacyRoot === undefined ? root : opts.legacyRoot;
+    if (legacyRoot && projectPath && /\.prproj$/i.test(projectPath) &&
+        paths.isUnder(path.resolve(legacyRoot), path.resolve(projectPath)) &&
+        !fs.existsSync(watchconfig.sidecarPath(projectPath)) && !watchconfig.corruptAside(projectPath)) {
+        watchconfig.write(projectPath, { binsync: watchconfig.VERSION, autoStart: true,
+                                         folders: [require("./folders").entry(path.resolve(legacyRoot), {}, watchconfig.newFolderId())] });
+    }
     /* Items already in the project before the panel opens, given by their path under the root:
        the adoption cases. */
     var items = (opts.items || []).map(function (spec) {
@@ -227,11 +239,9 @@ function boot(options) {
 
     var windowStub = {
         __adobe_cep__: makeCep(context, extensionDir),
-        /* The temp tree stands in for ads/ (so a project saved inside it is migrated, exactly like a
-           real one in ads/), and the memory goes to a temp directory: a test must never read or
-           write the real ads folder, or the real %LOCALAPPDATA%\PremiereBinSync. */
+        /* The memory goes to a temp directory: a test must never read or write the real
+           %LOCALAPPDATA%\PremiereBinSync. */
         __binsyncConfig: {
-            legacyAdsRoot: opts.legacyRoot === undefined ? root : opts.legacyRoot,
             stateDir: stateDir,
             settleMs: 0,
             /* The full safety check, every 3 s here instead of every minute (a test can make it as

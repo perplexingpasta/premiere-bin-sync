@@ -55,7 +55,7 @@ function mismatchedProblem(entry) {
 }
 
 /* What gave up, by the planner's reason. Removals refused are kept now (ADR 0007), so rare. */
-var GAVE_UP = { "refresh keeps failing": "Premiere couldn't refresh it", "re-filing keeps failing": "Premiere couldn't move it",
+var GAVE_UP = { "refresh keeps failing": "Premiere couldn't refresh it",
                 "removal keeps being refused": "Premiere couldn't remove it" };
 
 function gaveUpProblem(entry) {

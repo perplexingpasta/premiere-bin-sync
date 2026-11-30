@@ -1,9 +1,9 @@
 /*
- * fixname.js - "Rename it for me" (L9, ADR 0006): the panel's one write into a watch folder.
+ * fixname.js - a mismatched file renamed by itself (ADR 0008): the panel's one write into a watch folder.
  *
  *   renameToMatch(absPath, newExtension, folderRoot) -> { ok: true, newPath } | { ok: false, reason }
  *
- * One file, renamed to the extension its contents show, on a click. Nothing else in a watch folder
+ * One file, renamed to the extension its contents show, with no click. Nothing else in a watch folder
  * is ever written, moved or deleted by the panel.
  */
 "use strict";

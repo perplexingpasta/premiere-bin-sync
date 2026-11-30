@@ -270,48 +270,9 @@ function addFolder(doc, projectDir, absPath, settings) {
     return { ok: true, folder: f };
 }
 
-/* The settings the panel's editor may change. The id and the path are the folder's identity. */
-var EDITABLE = ["enabled", "target", "subfolders", "looseFilesBin", "label", "imageSequences",
-                "allowedExtensions", "ignoreFolders"];
-/* Changing any of these moves where items belong, which is a new revision (D12). */
-var PLACEMENT = ["target", "subfolders", "looseFilesBin"];
-
 function findFolder(doc, id) {
     for (var i = 0; i < doc.folders.length; i++) { if (doc.folders[i].id === id) { return i; } }
     return -1;
-}
-
-/**
- * Change one folder's settings, after checking them and D6 (no two folders fill the same bin).
- * The document is changed only on success.
- * @returns {{ok: boolean, error?: string, folder?: object, placementChanged?: boolean}}
- */
-function updateFolder(doc, id, changes) {
-    var at = findFolder(doc, id);
-    if (at < 0) { return { ok: false, error: "there is no watch folder " + id + " in this project" }; }
-    var keys = Object.keys(changes || {});
-    var locked = keys.filter(function (k) { return EDITABLE.indexOf(k) < 0; });
-    if (locked.length) { return { ok: false, error: "these cannot be edited: " + locked.join(", ") }; }
-
-    var current = doc.folders[at];
-    var next = JSON.parse(JSON.stringify(current));
-    keys.forEach(function (k) { next[k] = changes[k]; });
-    var placementChanged = PLACEMENT.some(function (k) {
-        return JSON.stringify(next[k] === undefined ? null : next[k]) !== JSON.stringify(current[k] === undefined ? null : current[k]);
-    });
-    if (placementChanged) { next.revision = (current.revision || 1) + 1; }
-
-    var errors = validateFolder(next, at + 1);
-    if (errors.length) { return { ok: false, error: errors.join("; ") }; }
-    for (var i = 0; i < doc.folders.length; i++) {
-        if (i !== at && targetKey(doc.folders[i]) === targetKey(next)) {
-            return { ok: false, error: "another watch folder already fills the same bin" +
-                     (next.target.kind === "root" ? " (the project root)" : " (" + targetKey(next).slice(4) + ")") +
-                     ". Pick another target bin." };
-        }
-    }
-    doc.folders[at] = next;
-    return { ok: true, folder: next, placementChanged: placementChanged };
 }
 
 /* Take a folder out of the document. Its items and bins stay in the project (R5). */
@@ -412,49 +373,8 @@ function foldersFor(doc, projectPath, globalConfig) {
     return [homeFolder(doc, projectPath, globalConfig)].concat(listed);
 }
 
-/* ---------- migration (D20) ---------- */
-
-/* Exactly the v1 behaviour, as a sidecar: ads/ mirrored with its subfolders as top-level bins and
-   its loose files in a bin called "ads". */
-function migrationDoc(legacyRoot) {
-    var doc = emptyDoc();
-    doc.folders.push({
-        id: newFolderId(),
-        path: paths.toSlashes(path.resolve(legacyRoot)),
-        pathMode: "absolute",
-        enabled: true,
-        target: { kind: "root" },
-        subfolders: "nest",
-        looseFilesBin: "ads",
-        label: null,
-        imageSequences: false,
-        allowedExtensions: null,
-        ignoreFolders: [],
-        revision: 1
-    });
-    return doc;
-}
-
-/* Would the migration apply to this project? (No I/O beyond checking the sidecar exists.) */
-function migrationApplies(projectPath, legacyRoot) {
-    var file = sidecarPath(projectPath);
-    if (!file) { return { applies: false, reason: "the project has never been saved" }; }
-    if (!legacyRoot || !paths.isUnder(path.resolve(legacyRoot), path.resolve(projectPath))) {
-        return { applies: false, reason: "the project is not inside the old ads/ folder" };
-    }
-    if (fs.existsSync(file)) { return { applies: false, reason: "the project already has a sidecar" }; }
-    /* A broken sidecar that was moved aside is still the user's intent: replacing it with the
-       defaults on the next cycle would quietly undo whatever they had set. */
-    var corrupt = corruptAside(projectPath);
-    if (corrupt) {
-        return { applies: false, reason: "a broken sidecar was moved aside to " + corrupt +
-                 " - fix it and rename it back, or delete it to start over" };
-    }
-    return { applies: true, reason: "" };
-}
-
 /* The name of a broken sidecar moved aside for this project, or null. While one exists, no new
-   sidecar is created in its place (by the migration or by adding a folder). */
+   sidecar is created in its place (by adding a folder). */
 function corruptAside(projectPath) {
     var file = sidecarPath(projectPath);
     if (!file) { return null; }
@@ -463,19 +383,6 @@ function corruptAside(projectPath) {
     try { corrupt = fs.readdirSync(path.dirname(file)).filter(function (n) { return n.indexOf(base) === 0; }); }
     catch (e) { corrupt = []; }
     return corrupt.length ? corrupt[0] : null;
-}
-
-/**
- * A project saved inside ads/ with no sidecar gets one, once. Anything else is left alone - in
- * particular an existing sidecar, even a broken one, is never replaced.
- * @returns {{created: boolean, reason: string, file?: string, doc?: object}}
- */
-function migrateIfNeeded(projectPath, legacyRoot) {
-    var check = migrationApplies(projectPath, legacyRoot);
-    if (!check.applies) { return { created: false, reason: check.reason }; }
-    var doc = migrationDoc(legacyRoot);
-    var file = write(projectPath, doc);
-    return { created: true, reason: "", file: file, doc: doc };
 }
 
 module.exports = {
@@ -491,14 +398,10 @@ module.exports = {
     overlaps: overlaps,
     targetKey: targetKey,
     addFolder: addFolder,
-    updateFolder: updateFolder,
     removeFolder: removeFolder,
     resolve: resolve,
     HOME_ID: HOME_ID,
     hasHome: hasHome,
     foldersFor: foldersFor,
-    migrationDoc: migrationDoc,
-    migrationApplies: migrationApplies,
-    corruptAside: corruptAside,
-    migrateIfNeeded: migrateIfNeeded
+    corruptAside: corruptAside
 };

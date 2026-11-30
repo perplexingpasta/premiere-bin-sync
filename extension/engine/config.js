@@ -79,11 +79,7 @@ function defaults(overrides) {
             removeBin: true,
             setLabel: true,
             importSequence: true,
-            extendSequence: true,
-            /* Step 9: re-filing moves items you already have, so it runs only after a yes to the
-               "Re-file N items?" question (D12). */
-            refile: false,
-            move: false
+            extendSequence: true
         },
 
         /* How absent a file has to be before the mirror believes it is gone: at least this many

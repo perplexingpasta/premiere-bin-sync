@@ -568,8 +568,8 @@ test("step 7: a grown sequence is re-read in place with no question, keeping its
 
 /* ---------- step 9: re-file and bins renamed in the project, through the real .jsx ---------- */
 
-/* Like step7Runner, but the folder's settings can change between ticks and the whole plan result
-   reaches the memory (renames followed, revision settled), as the panel hands it over. */
+/* Like step7Runner, but the whole plan result reaches the memory (renames followed), as the panel
+   hands it over. */
 function step9Runner(context, config, folder) {
     var loopModule = require("../extension/engine/loop");
     var host = hostModule.createHost(context.invoke);
@@ -585,7 +585,7 @@ function step9Runner(context, config, folder) {
             var auto = loopModule.partitionActions(result, config).auto;
             var results = await host.apply(auto, config.batchSize);
             stateModule.applyPlanResult(state, { actions: auto, observations: result.observations, sequences: result.sequences,
-                                                 binRenames: result.binRenames, appliedRevision: result.appliedRevision },
+                                                 binRenames: result.binRenames },
                                         results, snapshot);
             previous = snapshot;
             return result;
@@ -593,7 +593,9 @@ function step9Runner(context, config, folder) {
     };
 }
 
-test("step 9 end to end: nest -> flatten, yes moves the items through the real move verb; a renamed bin is followed", async function () {
+/* Phase 8: was "step 9 end to end: nest -> flatten, yes moves the items through the real move verb; a
+   renamed bin is followed". The re-file half is gone (R2: nothing asks it or moves items any more). */
+test("step 9 end to end: a renamed bin is followed", async function () {
     var root = fixture.makeTree({ "a.wav": 10, "Hits/b.wav": 10, "Hits/Big/c.wav": 10 });
     fixture.ageTree(root, 60);
     var config = configModule.defaults({ settleMs: 0 });
@@ -603,21 +605,7 @@ test("step 9 end to end: nest -> flatten, yes moves the items through the real m
     try {
         await runner.tick();
         assert.ok(context.itemAt("SFX/Hits/Big", "c.wav"));
-
-        folder.folder.subfolders = "flatten";
-        folder.folder.revision = 2;
-        var asked = await runner.tick();
-        var question = asked.actions.filter(function (a) { return a.type === "refile"; })[0];
-        assert.equal(question.count, 2);
-        assert.ok(context.itemAt("SFX/Hits", "b.wav"), "nothing moved before the yes");
-
-        runner.state.approvals.refile = { decision: "approve", fingerprint: question.fingerprint };
-        await runner.tick();
-        assert.ok(context.itemAt("SFX", "b.wav") && context.itemAt("SFX", "c.wav"), "moved by the host");
-        assert.equal(runner.state.files["Hits/Big/c.wav"].binPath, "SFX");
-        await runner.tick();
-        assert.equal(runner.state.appliedRevision, 2, "settled once nothing is left to move");
-        assert.equal(runner.state.approvals.refile, undefined);
+        await runner.tick();                                    /* the type colours (phase 5) */
 
         context.binAt("SFX").name = "Sound FX";
         var dPath = require("path").join(root, "Hits", "d.wav");
@@ -626,7 +614,7 @@ test("step 9 end to end: nest -> flatten, yes moves the items through the real m
         require("fs").utimesSync(dPath, old, old);              /* settled; the others keep their dates */
         var after = await runner.tick();
         assert.deepEqual(after.binRenames, [{ from: "SFX", to: "Sound FX" }]);
-        assert.ok(context.itemAt("Sound FX", "d.wav"), "the new file lands in the renamed bin");
+        assert.ok(context.itemAt("Sound FX/Hits", "d.wav"), "the new file lands in the renamed bin (Hits nested in it)");
         assert.equal(after.actions.filter(function (a) { return a.type === "ensureBin"; }).length, 0);
         assert.deepEqual(context.allBins().filter(function (b) { return /^SFX/.test(b); }), [], "SFX is not rebuilt");
         assert.deepEqual(runner.state.binAliases, { "SFX": "Sound FX" });

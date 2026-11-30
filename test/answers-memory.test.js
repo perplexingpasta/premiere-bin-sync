@@ -12,7 +12,7 @@ var os = require("os");
 var path = require("path");
 
 var memory = require("../extension/engine/memory");
-var needsyou = require("../extension/engine/needsyou");
+var questions = require("../extension/engine/questions");
 var problems = require("../extension/engine/problems");
 
 var PROJECT = "C:\\Edits\\Edit.prproj";
@@ -73,7 +73,7 @@ test("an item removed in Premiere is marked left out once, stays out when its fi
 
         var changed = memory.applyPlanResult(block, { actions: [], conflicts: [removed("31:5000")] }, {}, { files: {} });
         assert.deepEqual(changed.leftOut, [], "marked once, not again when the file changes");
-        assert.ok(needsyou.build({ plan: { conflicts: [removed("31:5000")] }, folders: FOLDERS, memory: { folders: { "f-foot": block } } })
+        assert.ok(questions.build({ plan: { conflicts: [removed("31:5000")] }, folders: FOLDERS, memory: { folders: { "f-foot": block } } })
             .length === 0, "never a question");
 
         memory.applyPlanResult(block, { actions: [], observations: [{ rel: "Talk/interview_02.mp4", binPath: "Selects",

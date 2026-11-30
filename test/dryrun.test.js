@@ -1,7 +1,7 @@
 /*
- * dryrun --project - the offline, exact Preview of a real project: its sidecar (or the one the
- * migration would create), its memory, and its real index exported from the panel. Read-only by
- * contract: a dry run that wrote a sidecar or retired a memory file would change what it previews.
+ * dryrun --project - the offline, exact dry run of a real project: its sidecar (or its home folder
+ * when it has none), its memory, and its real index exported from the panel. Read-only by contract:
+ * a dry run that wrote a sidecar or retired a memory file would change what it shows.
  */
 "use strict";
 
@@ -41,20 +41,22 @@ function setup() {
 
 function cleanup(t) { fixture.remove(t.root); fixture.remove(t.stateDir); }
 
-test("dryrun --project: no sidecar yet in ads/ previews what the migration would create, and writes nothing", function () {
+/* Phase 8: was "no sidecar yet in ads/ previews what the migration would create, and writes nothing".
+   The old ads/ migration and --legacy-root are gone; a project with no sidecar is its home folder. */
+test("dryrun --project: no sidecar previews the home folder against the index, and writes nothing", function () {
     var t = setup();
+    var project = path.join(t.root, "1 - Project Files", "P.prproj");
+    fs.mkdirSync(path.dirname(project), { recursive: true });
     try {
-        var result = JSON.parse(run(["--project", t.project, "--index", t.index, "--state-dir", t.stateDir,
-                                     "--legacy-root", t.root, "--json"]));
-        assert.equal(result.sidecar, "would be created by the migration");
+        var result = JSON.parse(run(["--project", project, "--index", t.index, "--state-dir", t.stateDir, "--json"]));
+        assert.equal(result.sidecar, "none: the home folder alone");
         assert.equal(result.folders.length, 1);
+        assert.equal(result.folders[0].id, "home");
         assert.equal(result.folders[0].root, path.resolve(t.root));
         assert.equal(result.stats.imports, 1, "statics/new.png is genuinely not in the project");
         assert.equal(result.stats.adopts, 1, "b-rolls/clip.mp4 is already there");
-        assert.equal(result.stats.binsToCreate, 1, "statics");
-        assert.equal(result.actions.filter(function (a) { return a.type === "move"; }).length, 0);
 
-        assert.equal(fs.existsSync(watchconfig.sidecarPath(t.project)), false, "no sidecar written");
+        assert.equal(fs.existsSync(watchconfig.sidecarPath(project)), false, "no sidecar written");
         assert.deepEqual(fs.readdirSync(t.stateDir), ["index.tsv"], "no memory written");
     } finally { cleanup(t); }
 });
@@ -62,8 +64,8 @@ test("dryrun --project: no sidecar yet in ads/ previews what the migration would
 test("dryrun --project: reads the sidecar and that project's memory", function () {
     var t = setup();
     try {
-        var doc = watchconfig.migrationDoc(t.root);
-        doc.folders[0].id = "f-abcdef";
+        var doc = watchconfig.emptyDoc();
+        doc.folders.push(require("./helpers/folders").entry(t.root, {}, "f-abcdef"));     /* the old ads/ setup, hand-made */
         watchconfig.write(t.project, doc);
 
         var m = memory.emptyMemory(t.project);
@@ -72,8 +74,7 @@ test("dryrun --project: reads the sidecar and that project's memory", function (
         };
         memory.save(t.stateDir, m);
 
-        var result = JSON.parse(run(["--project", t.project, "--index", t.index, "--state-dir", t.stateDir,
-                                     "--legacy-root", t.root, "--json"]));
+        var result = JSON.parse(run(["--project", t.project, "--index", t.index, "--state-dir", t.stateDir, "--json"]));
         assert.equal(result.sidecar, watchconfig.sidecarPath(t.project));
         assert.equal(result.folders[0].id, "f-abcdef");
         assert.equal(result.stats.adopts, 0, "tracked already, so not adopted again");
@@ -91,7 +92,7 @@ test("dryrun --project: a project with no sidecar previews its home folder, a bi
     fixture.ageTree(ad, 60);
     try {
         var result = JSON.parse(run(["--project", path.join(ad, "1 - Project Files", "X.prproj"), "--state-dir", t.stateDir,
-                                     "--legacy-root", t.root, "--json"]));
+                                     "--json"]));
         assert.equal(result.folders.length, 1);
         assert.equal(result.folders[0].id, "home");
         assert.equal(result.folders[0].root, ad);

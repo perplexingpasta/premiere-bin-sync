@@ -32,10 +32,9 @@
  * loop can merge several folders' plans and still hand each answer back to the right memory block.
  * The unmounted-drive guard is per folder: one offline drive blocks only its own folder's removals.
  *
- * Step 9 adds two things the editor can do to the mirror's work (D12, D13): rename or delete a bin
- * the mirror made (section 0: a rename is followed silently, a deletion plans nothing at all so the
- * panel can pause the folder and ask), and change a folder's placement settings (section 2d: one
- * "Re-file N items?" question per revision, moves only after a yes).
+ * Step 9 adds what the editor can do to a bin the mirror made (D12, D13): rename it or delete it
+ * (section 0: a rename is followed silently, a deletion plans nothing at all so the panel can skip
+ * that folder).
  */
 "use strict";
 
@@ -76,9 +75,7 @@ function emptyStats() {
         labels: 0,
         sequenceImports: 0,
         sequencesWaiting: 0,
-        sequenceQuestions: 0,
-        moves: 0,
-        refileQuestions: 0
+        sequenceQuestions: 0
     };
 }
 
@@ -499,7 +496,7 @@ function plan(input) {
 
         /* Present in the project. */
         if (!tracked || (state.leftOut && state.leftOut[rel])) {
-            /* Adoption: record it exactly where it is. Never re-filed, never asked about. A file
+            /* Adoption: record it exactly where it is. Never moved, never asked about. A file
                left out and dragged back in by hand is adopted the same way (D12). */
             stats.adopts++;
             observations.push({
@@ -662,60 +659,6 @@ function plan(input) {
         if (u.entry.importedFrames) { labelItem(u.entry.firstRel, "sequence", sequenceMemory[u.key] || {}, u.key); }
     });
 
-    /* ---------- 2d. re-file after a placement change (D12) ---------- */
-    /* A change to target / subfolders / looseFilesBin raises the folder's revision. Items still in
-       the bin the mirror recorded, whose bin under the new settings differs, are asked about ONCE
-       per revision. Yes moves them (over as many cycles as the budget needs); the revision is settled
-       when nothing is left to move, or on a no. New files follow the new settings either way. */
-    var revision = typeof settings.revision === "number" ? settings.revision : 1;
-    var appliedRevision = typeof state.appliedRevision === "number" ? state.appliedRevision : 1;
-    var settledRevision;
-    if (revision > appliedRevision) {
-        var toMove = [];
-        Object.keys(state.files).sort().forEach(function (rel) {
-            var record = state.files[rel];
-            if (!record || !snapshot.files[rel]) { return; }        /* gone from disk: removal's business */
-            var item = itemForRel(rel);
-            if (!item || item.binPath !== record.binPath) { return; } /* moved by hand: yours to keep */
-            var target = mapping.binPathFor(settings, rel, aliases);
-            if (target === null || target === record.binPath) { return; }
-            if (isGivenUp(rel)) { flag(rel, "re-filing keeps failing"); return; }
-            toMove.push({ rel: rel, item: item, target: target });
-        });
-        var refileAnswer = approvals.refile;
-        var refileDecision = refileAnswer && refileAnswer.fingerprint === String(revision) ? refileAnswer.decision : null;
-        if (!toMove.length || refileDecision === "deny") {
-            settledRevision = revision;
-        } else if (refileDecision === "approve") {
-            toMove.forEach(function (m) {
-                needBin(m.target);
-                stats.moves++;
-                actions.push({
-                    type: "move",
-                    rel: m.rel,
-                    nodeId: m.item.nodeId,                       /* display only - identity travels by path */
-                    mediaPath: mediaPathFor(m.rel),
-                    binPath: m.target,
-                    fromBin: m.item.binPath,
-                    approved: true,
-                    update: { rel: m.rel, binPath: m.target }
-                });
-            });
-        } else {
-            stats.refileQuestions++;
-            actions.push({
-                type: "refile",
-                revision: revision,
-                count: toMove.length,
-                examples: toMove.slice(0, 3).map(function (m) { return m.rel + "  ->  " + (m.target || "(project root)"); }),
-                fingerprint: String(revision),
-                needsApproval: true,                     /* re-filing still asks; it goes in phase 8 (R2) */
-                approved: false,
-                update: {}
-            });
-        }
-    }
-
     /* ---------- 3. project <- disk (files that vanished) ---------- */
 
     /* Root sanity first. An unmounted drive looks exactly like "every file was deleted", and the
@@ -777,8 +720,8 @@ function plan(input) {
 
     /* ---------- 4. bins that no longer correspond to anything on disk ---------- */
     var liveBins = removalsBlocked ? {} : binsOnDisk(snapshot, settings, aliases);
-    /* A bin still holding the mirror's own items whose files are on disk is not orphaned - after a
-       "no" to re-filing, the old bins keep their items, and the host would only refuse to delete them.
+    /* A bin still holding the mirror's own items whose files are on disk is not orphaned - an item
+       sitting in a bin the mapping no longer makes keeps it, and the host would only refuse to delete it.
        Nor is a bin holding an item whose file is gone but which you chose to keep (Keep it). */
     Object.keys(state.files).forEach(function (rel) {
         var record = state.files[rel];
@@ -843,7 +786,6 @@ function plan(input) {
         generatedAt: now,
         binRenames: binCheck.renames,                           /* memory.applyPlanResult follows them */
         deletedBins: [],
-        appliedRevision: settledRevision,                       /* undefined while a re-file is open */
         /* Settled once no item is left wearing an old type colour: until then, undefined. */
         appliedTypeColours: recolouring ? undefined : Object.assign({}, typeColours),
         learnedColours: learnedColours,                         /* [{ kind, label }] Premiere gave an import */

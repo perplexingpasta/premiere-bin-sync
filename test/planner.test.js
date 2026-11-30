@@ -923,11 +923,11 @@ test("labels: an imported sequence's clip gets the image sequence colour, once",
     assert.deepEqual(types(again), [], "a colour picked by hand stays");
 });
 
-/* ---------- step 9: re-file (D12), following bin renames and deletions (D13) ---------- */
+/* ---------- step 9: following bin renames and deletions (D13) ---------- */
 
 /* SFX mirrored with nest: a.wav in SFX, Hits/b.wav and Hits/Big/c.wav below it, all where the
    mirror put them, plus Hits/d.wav, which you moved into a bin of your own. */
-function refileSetup() {
+function nestedSetup() {
     var state = stateModule.emptyFolder();
     tracked(state, "a.wav", "SFX");
     tracked(state, "Hits/b.wav", "SFX/Hits");
@@ -943,48 +943,16 @@ function refileSetup() {
     return { state: state, files: files, project: project };
 }
 
-test("re-file: a placement change asks once, counting only the items still where the mirror put them", function () {
-    var s = refileSetup();
-    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
-                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
-    var questions = result.actions.filter(function (a) { return a.type === "refile"; });
-    assert.equal(questions.length, 1, types(result).join(","));
-    assert.equal(questions[0].count, 2, "b and c move; a is already in SFX; d was moved by hand");
-    assert.equal(questions[0].needsApproval, true);
-    assert.equal(questions[0].fingerprint, "2");
-    assert.equal(result.actions.filter(function (a) { return a.type === "move"; }).length, 0, "nothing moves before a yes");
-    assert.equal(result.appliedRevision, undefined, "still unanswered");
-});
-
-test("re-file: yes moves them, and only once they are all moved is the revision settled", function () {
-    var s = refileSetup();
-    s.state.approvals.refile = { decision: "approve", fingerprint: "2" };
-    var folder = sfxFolder({ subfolders: "flatten", revision: 2 });
-    var yes = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state, folder: folder });
-    var moves = yes.actions.filter(function (a) { return a.type === "move"; });
-    assert.deepEqual(moves.map(function (m) { return m.rel + ">" + m.binPath; }).sort(), ["Hits/Big/c.wav>SFX", "Hits/b.wav>SFX"]);
-    assert.ok(moves.every(function (m) { return m.approved === true && !m.needsApproval; }));
-    assert.equal(moves[0].mediaPath, path.join(SFX_ROOT, moves[0].rel));
-    assert.equal(yes.actions.filter(function (a) { return a.type === "refile"; }).length, 0);
-    assert.equal(yes.appliedRevision, undefined, "not settled while moves are still to do");
-
-    /* The moves landed. */
-    s.state.files["Hits/b.wav"].binPath = "SFX";
-    s.state.files["Hits/Big/c.wav"].binPath = "SFX";
-    s.project.items[1].binPath = "SFX";
-    s.project.items[2].binPath = "SFX";
-    var after = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state, folder: folder });
-    assert.equal(after.appliedRevision, 2);
-    assert.equal(after.actions.filter(function (a) { return a.type === "move" || a.type === "refile"; }).length, 0);
-});
-
-test("re-file: no settles the revision with no moves, and a new file follows the new setting", function () {
-    var s = refileSetup();
-    s.state.approvals.refile = { decision: "deny", fingerprint: "2" };
+/* Phase 8: the re-file question is gone with the folder settings screen (R2). "re-file: a placement
+   change asks once…", "…yes moves them…", "…an answer about an older revision…" and "…nothing to
+   move settles the revision silently" are removed. What stays true is this one, rewritten from
+   "re-file: no settles the revision with no moves, and a new file follows the new setting": a
+   hand-made sidecar whose placement was changed by hand moves nothing. */
+test("a hand-made sidecar's placement changed by hand moves nothing, and a new file follows the new setting", function () {
+    var s = nestedSetup();
     s.files["Hits/new.wav"] = f(10, OLD);
     var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
-                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
-    assert.equal(result.appliedRevision, 2);
+                       folder: sfxFolder({ subfolders: "flatten" }) });
     assert.equal(result.actions.filter(function (a) { return a.type === "move" || a.type === "refile"; }).length, 0);
     var imp = result.actions.filter(function (a) { return a.type === "import"; });
     assert.equal(imp.length, 1);
@@ -993,30 +961,12 @@ test("re-file: no settles the revision with no moves, and a new file follows the
                  "old items are not a conflict: they are where the mirror recorded them");
 });
 
-test("re-file: an answer about an older revision does not count for a newer one", function () {
-    var s = refileSetup();
-    s.state.approvals.refile = { decision: "deny", fingerprint: "2" };
-    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
-                       folder: sfxFolder({ subfolders: "flatten", revision: 3 }) });
-    assert.equal(result.actions.filter(function (a) { return a.type === "refile"; }).length, 1);
-    assert.equal(result.appliedRevision, undefined);
-});
-
-test("re-file: nothing to move settles the revision silently", function () {
-    var state = stateModule.emptyFolder();
-    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, { "a.wav": f(10, OLD) }), state: state,
-                       folder: sfxFolder({ subfolders: "flatten", revision: 4 }) });
-    assert.equal(result.appliedRevision, 4);
-    assert.equal(result.actions.filter(function (a) { return a.type === "refile"; }).length, 0);
-});
-
 test("a mirror bin that still holds items whose files are on disk is not proposed for deletion", function () {
-    /* After "no" to re-filing nest -> flatten, SFX/Hits no longer maps to anything, but it still
-       holds the mirror's own items: deleting it would only ever be refused. */
-    var s = refileSetup();
-    s.state.appliedRevision = 2;
+    /* After nest -> flatten, SFX/Hits no longer maps to anything, but it still holds the mirror's
+       own items: deleting it would only ever be refused. */
+    var s = nestedSetup();
     var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, s.files), project: s.project, state: s.state,
-                       folder: sfxFolder({ subfolders: "flatten", revision: 2 }) });
+                       folder: sfxFolder({ subfolders: "flatten" }) });
     assert.equal(result.actions.filter(function (a) { return a.type === "removeBin"; }).length, 0, types(result).join(","));
 });
 

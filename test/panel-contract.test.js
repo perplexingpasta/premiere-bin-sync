@@ -81,7 +81,8 @@ test("opening another project mirrors the folder into it too, and each keeps its
         });
         app.byId.btnPause.onclick();
 
-        /* Same files, different project (also inside ads/), nothing in it. */
+        /* Same files, different project, nothing in it. Phase 8: it has no sidecar (the old ads/
+           migration is gone), so it mirrors its home folder, which is the same folder (ADR 0009). */
         var second = path.join(app.root, "second.prproj");
         app.context.resetProject(second);
         assert.equal(app.context.allClips().length, 0, "the new project is empty");
@@ -92,11 +93,11 @@ test("opening another project mirrors the folder into it too, and each keeps its
         });
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "placed in the right bin again");
         assert.equal(needsYou(app), "", "no 'on disk but not in the project' noise: " + needsYou(app));
-        assert.ok(fs.existsSync(watchconfig.sidecarPath(second)), "the second project got its own sidecar");
+        assert.equal(fs.existsSync(watchconfig.sidecarPath(second)), false, "no sidecar is made for it");
 
         await waitFor("the second project's memory to be written", function () {
-            var recorded = readState(app, second);
-            return recorded && Object.keys(recorded.files).length === 2;
+            var recorded = readMemory(app, second);
+            return recorded && recorded.folders.home && Object.keys(recorded.folders.home.files).length === 2;
         });
         assert.equal(Object.keys(readState(app).files).length, 2, "the first project's memory is untouched");
         assert.ok(panel.logFileText(app).indexOf("start fresh") < 0, "nothing was wiped: " + panel.logFileText(app));
@@ -253,23 +254,9 @@ test("opening another project leaves the first project's memory alone, and write
     }
 });
 
-test("a project inside ads/ gets its sidecar on first sight, and the log says so", async function () {
-    var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
-    try {
-        await whenReady(app);
-        await waitFor("the sidecar to be created", function () {
-            return fs.existsSync(watchconfig.sidecarPath(app.projectPath));
-        });
-        var doc = JSON.parse(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8"));
-        assert.equal(doc.folders.length, 1);
-        assert.deepEqual(doc.folders[0].target, { kind: "root" });
-        assert.equal(doc.folders[0].looseFilesBin, "ads");
-        assert.ok(panel.logFileText(app).indexOf("Created test.binsync.json from the old ads/ setup") >= 0,
-            panel.logFileText(app));
-    } finally {
-        app.stop();
-    }
-});
+/* Phase 8: "a project inside ads/ gets its sidecar on first sight, and the log says so" is removed with
+   the old ads/ migration. A project with no sidecar mirrors its home folder instead (ADR 0009:
+   panel-home.test.js). */
 
 test("a project anywhere with its own sidecar mirrors the folder it names", async function () {
     var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-anywhere-"));

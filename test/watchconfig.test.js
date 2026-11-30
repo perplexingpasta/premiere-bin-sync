@@ -210,85 +210,10 @@ test("watchconfig: a folder's own file types replace the global list, null keeps
     assert.deepEqual(resolved[1].rules.mediaExtensions, [".mp4", ".wav"]);
 });
 
-/* ---------- migration (D20): the projects that already live inside ads/ ---------- */
-
-test("migration: a saved project inside ads/ with no sidecar gets one, with exactly today's setup", function () {
-    var ads = tmpDir("binsync-ads-");
-    try {
-        var project = path.join(ads, "projects", "B2A4", "B2A4_26.prproj");
-        fs.mkdirSync(path.dirname(project), { recursive: true });
-
-        var result = watchconfig.migrateIfNeeded(project, ads);
-        assert.equal(result.created, true, result.reason);
-        assert.equal(result.file, path.join(path.dirname(project), "B2A4_26.binsync.json"));
-
-        var written = JSON.parse(fs.readFileSync(result.file, "utf8"));
-        assert.equal(written.binsync, 1);
-        assert.equal(written.autoStart, true);
-        assert.equal(written.folders.length, 1);
-        var f = written.folders[0];
-        assert.match(f.id, /^f-[0-9a-f]{6}$/);
-        assert.equal(f.path, ads.split(path.sep).join("/"), "stored absolute: ads/ is an ancestor of the project");
-        assert.equal(f.pathMode, "absolute");
-        assert.equal(f.enabled, true);
-        assert.deepEqual(f.target, { kind: "root" });
-        assert.equal(f.looseFilesBin, "ads");
-        assert.equal(f.subfolders, "nest");
-        assert.equal(f.label, null);
-        assert.equal(f.imageSequences, false);
-        assert.equal(f.allowedExtensions, null);
-        assert.deepEqual(f.ignoreFolders, []);
-        assert.equal(f.revision, 1);
-        assert.deepEqual(watchconfig.validate(written), []);
-        assert.equal(watchconfig.resolve(written, path.dirname(project))[0].root, path.resolve(ads));
-    } finally { rm(ads); }
-});
-
-test("migration: an existing sidecar is never touched", function () {
-    var ads = tmpDir("binsync-ads-");
-    try {
-        var project = path.join(ads, "MyEdit.prproj");
-        var file = watchconfig.sidecarPath(project);
-        fs.writeFileSync(file, "{\"binsync\":1,\"folders\":[]}");
-        var result = watchconfig.migrateIfNeeded(project, ads);
-        assert.equal(result.created, false);
-        assert.equal(fs.readFileSync(file, "utf8"), "{\"binsync\":1,\"folders\":[]}");
-
-        /* Not even a corrupt one: that is the user's file to look at. */
-        fs.writeFileSync(file, "{ broken");
-        assert.equal(watchconfig.migrateIfNeeded(project, ads).created, false);
-        assert.equal(fs.readFileSync(file, "utf8"), "{ broken");
-
-        /* And once the broken one has been moved aside, the defaults do not quietly replace it. */
-        assert.equal(watchconfig.read(project).status, "corrupt");
-        var again = watchconfig.migrateIfNeeded(project, ads);
-        assert.equal(again.created, false);
-        assert.match(again.reason, /moved aside/);
-        assert.equal(fs.existsSync(file), false);
-    } finally { rm(ads); }
-});
-
-test("migration: a project outside ads/, or unsaved, gets nothing", function () {
-    var ads = tmpDir("binsync-ads-");
-    var elsewhere = tmpDir("binsync-elsewhere-");
-    try {
-        var outside = path.join(elsewhere, "Other.prproj");
-        assert.equal(watchconfig.migrateIfNeeded(outside, ads).created, false);
-        assert.deepEqual(fs.readdirSync(elsewhere), []);
-
-        /* ads-old is not ads. */
-        var sibling = ads + "-old";
-        fs.mkdirSync(sibling);
-        try {
-            assert.equal(watchconfig.migrateIfNeeded(path.join(sibling, "X.prproj"), ads).created, false);
-            assert.deepEqual(fs.readdirSync(sibling), []);
-        } finally { rm(sibling); }
-
-        assert.equal(watchconfig.migrateIfNeeded("", ads).created, false);
-        assert.equal(watchconfig.migrateIfNeeded(null, ads).created, false);
-        assert.deepEqual(fs.readdirSync(ads), []);
-    } finally { rm(ads); rm(elsewhere); }
-});
+/* Phase 8: the three "migration: …" tests are removed with the old ads/ migration (the shipped panel
+   never ran it, and the home folder replaces it: ADR 0009, panel-home.test.js). That a broken sidecar
+   moved aside is never quietly replaced is still covered when a folder is added (panel-contract) and
+   by the home folder ("a corrupt sidecar moved aside means no home folder", phase 2). */
 
 test("watchconfig: an ignore rule that is not a usable regex is refused before anything scans with it", function () {
     var good = watchconfig.emptyDoc();
@@ -319,53 +244,11 @@ test("watchconfig: resolve hands the scanner each folder's own subfolder mode an
 
 /* ---------- step 6: editing a folder from the panel ---------- */
 
-test("watchconfig: updateFolder changes one folder and bumps the revision only for placement", function () {
-    var doc = watchconfig.emptyDoc();
-    doc.folders.push(folder());
-    var labelled = watchconfig.updateFolder(doc, "f-aaaaaa", { label: 3 });
-    assert.equal(labelled.ok, true, labelled.error);
-    assert.equal(doc.folders[0].label, 3);
-    assert.equal(doc.folders[0].revision, 1, "a colour is not a placement change");
-
-    var flat = watchconfig.updateFolder(doc, "f-aaaaaa", { subfolders: "flatten" });
-    assert.equal(flat.ok, true, flat.error);
-    assert.equal(doc.folders[0].subfolders, "flatten");
-    assert.equal(doc.folders[0].revision, 2, "subfolder mode moves items: new revision");
-
-    var target = watchconfig.updateFolder(doc, "f-aaaaaa", { target: { kind: "bin", binPath: "Footage/Day 1" } });
-    assert.equal(target.ok, true, target.error);
-    assert.equal(doc.folders[0].revision, 3);
-
-    var same = watchconfig.updateFolder(doc, "f-aaaaaa", { subfolders: "flatten" });
-    assert.equal(same.ok, true);
-    assert.equal(doc.folders[0].revision, 3, "setting the same value again is not a change");
-});
-
-test("watchconfig: updateFolder refuses a bad value or a shared target, and leaves the doc as it was", function () {
-    var doc = watchconfig.emptyDoc();
-    doc.folders.push(folder());
-    doc.folders.push(folder({ id: "f-bbbbbb", path: "media/Music", target: { kind: "wrapper", binName: "Music" } }));
-    var before = JSON.stringify(doc);
-
-    var bad = watchconfig.updateFolder(doc, "f-aaaaaa", { label: 99 });
-    assert.equal(bad.ok, false);
-    assert.match(bad.error, /label/);
-
-    var clash = watchconfig.updateFolder(doc, "f-aaaaaa", { target: { kind: "wrapper", binName: "Music" } });
-    assert.equal(clash.ok, false);
-    assert.match(clash.error, /same bin/);
-
-    var missing = watchconfig.updateFolder(doc, "f-nope00", { label: 1 });
-    assert.equal(missing.ok, false);
-
-    var regex = watchconfig.updateFolder(doc, "f-aaaaaa", { ignoreFolders: ["/([/"] });
-    assert.equal(regex.ok, false, "an invalid pattern is refused when it is saved");
-
-    var id = watchconfig.updateFolder(doc, "f-aaaaaa", { id: "f-cccccc", path: "elsewhere" });
-    assert.equal(id.ok, false, "id and path are not editable fields");
-
-    assert.equal(JSON.stringify(doc), before, "nothing changed");
-});
+/* Phase 8: "updateFolder changes one folder and bumps the revision only for placement" and "updateFolder
+   refuses a bad value or a shared target…" are removed with the folder settings screen (R2): nothing
+   edits a folder any more. Bad values stay refused when a sidecar is read or written ("a sidecar
+   with invalid fields is reported…" and the ignoreFolders pattern tests above), and a shared
+   target when a folder is added ("two folders aimed at the same bin…"). */
 
 test("watchconfig: removeFolder drops exactly that folder", function () {
     var doc = watchconfig.emptyDoc();
@@ -441,4 +324,16 @@ test("watchconfig: an old hand-made sidecar keeps its folders exactly, with no h
     var list = watchconfig.foldersFor(doc, project, {});
     assert.deepEqual(list.map(function (r) { return r.id; }), ["f-3c9a1e"]);
     assert.deepEqual(list, watchconfig.resolve(doc, path.dirname(project), {}));
+
+    /* Phase 8: the same file on disk (a temp copy) still reads with no errors, its old fields
+       (revision, label, imageSequences) included, though nothing edits them any more. */
+    var dir = tmpDir();
+    try {
+        var copy = path.join(dir, "Old_26.prproj");
+        fs.writeFileSync(watchconfig.sidecarPath(copy), JSON.stringify(doc, null, 2));
+        var read = watchconfig.read(copy);
+        assert.equal(read.status, "ok", read.notes.join("; "));
+        assert.deepEqual(read.errors, []);
+        assert.deepEqual(read.doc, doc);
+    } finally { rm(dir); }
 });

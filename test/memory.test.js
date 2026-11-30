@@ -360,7 +360,6 @@ test("memory: a removal forgets both the absence and the answer it was given", f
     block.files["b-rolls/x.mp4"] = { nodeId: "n1", binPath: "b-rolls", size: 1, mtimeMs: 1 };
     memory.updateAbsence(block, { files: {} }, 1000);
     memory.setApproval(block, "b-rolls/x.mp4", "approve", "1:1", "test");
-    memory.setApproval(block, "bin:b-rolls", "approve", "bin-empty", "test");
     block.binsCreated = ["b-rolls"];
 
     memory.applyPlanResult(block, {
@@ -375,7 +374,6 @@ test("memory: a removal forgets both the absence and the answer it was given", f
     assert.equal(block.files["b-rolls/x.mp4"], undefined);
     assert.equal(block.absent["b-rolls/x.mp4"], undefined);
     assert.equal(block.approvals["b-rolls/x.mp4"], undefined);
-    assert.equal(block.approvals["bin:b-rolls"], undefined);
     assert.deepEqual(block.binsCreated, []);
 });
 
@@ -421,14 +419,14 @@ test("memory: a failed importSequence is counted against its first frame, and no
     assert.equal(block.failures["f_001.png"].attempts, 1);
 });
 
-test("memory: a confirmed extendSequence records the longer range and forgets the answer", function () {
+/* Phase 8: no longer "…and forgets the answer": a grown sequence is not asked about (ADR 0007), and an
+   old file's "seq:" answers are dropped when it loads ("an old memory file loads…"). */
+test("memory: a confirmed extendSequence records the longer range", function () {
     var block = freshBlock();
     block.sequences.k = { firstRel: "f_001.png", frames: 90, signature: "s", quietSince: 1, importedFrames: 60 };
-    block.approvals["seq:k"] = { decision: "approve", fingerprint: "90" };
     memory.applyPlanResult(block, { actions: [{ type: "extendSequence", rel: "f_001.png", seqKey: "k", frames: 90, update: {} }] },
                            { 0: { status: "ok", payload: "n1" } }, null);
     assert.equal(block.sequences.k.importedFrames, 90);
-    assert.equal(block.approvals["seq:k"], undefined);
 });
 
 test("memory: a label is a change to the project, but a failed one is never held against the file", function () {
@@ -459,41 +457,57 @@ test("memory: a followed bin rename is written down before the cycle's own resul
     assert.equal(applied.renamesFollowed, 1, "so the panel can say so and write the memory");
 });
 
-test("memory: a settled re-file records the revision and forgets the answer; a move records its new bin", function () {
-    var block = memory.emptyFolder();
-    block.files["Hits/b.wav"] = { size: 1, mtimeMs: 1, binPath: "SFX/Hits", nodeId: "n1" };
-    block.approvals.refile = { decision: "approve", fingerprint: "2" };
-    memory.applyPlanResult(block, {
-        actions: [{ type: "move", rel: "Hits/b.wav", mediaPath: "C:\\m\\Hits\\b.wav", binPath: "SFX", nodeId: "n1", update: {} }]
-    }, { 0: { status: "ok", payload: "n1" } }, { files: { "Hits/b.wav": { size: 1, mtimeMs: 1 } } });
-    assert.equal(block.files["Hits/b.wav"].binPath, "SFX");
-    assert.equal(block.appliedRevision, 1, "not settled by a move alone");
-
-    var applied = memory.applyPlanResult(block, { actions: [], appliedRevision: 2 }, {}, { files: {} });
-    assert.equal(block.appliedRevision, 2);
-    assert.equal(block.approvals.refile, undefined);
-    assert.equal(applied.revisionSettled, true);
-});
+/* Phase 8: "memory: a settled re-file records the revision and forgets the answer; a move records its
+   new bin" is removed: re-filing is gone (R2), so nothing plans a move or settles a revision. */
 
 /* Simple redesign phase 6. Rewrites "a block from before step 9 gains deletedBins on load" and "a
    memory file written before folder pausedAt existed loads every folder as not paused": Pause one
-   folder only is gone (R3), and a deleted bin now skips its folder in the sidecar (D13). */
-test("memory: an old memory file with a folder's pausedAt and deletedBins still loads, without them", function () {
+   folder only is gone (R3), and a deleted bin now skips its folder in the sidecar (D13).
+   Phase 8 widens it to a whole old file, written here as text (never read from the real
+   %LOCALAPPDATA%): its open re-file and stop-watching questions, its settled revision and its
+   answers of kinds that no longer exist are dropped; a removal's Keep stays. */
+test("memory: an old memory file loads, without the parts of removed features, and keeps a removal's Keep", function () {
     var dir = tmpDir();
     try {
-        var m = memory.emptyMemory(PROJECT_A);
-        m.folders["f-1"] = memory.emptyFolder();
-        m.folders["f-1"].files["a.wav"] = { size: 10, mtimeMs: 1, binPath: "SFX", nodeId: "n1" };
-        m.folders["f-1"].pausedAt = 1764320520000;
-        m.folders["f-1"].deletedBins = { "SFX/Hits": ["Hits/b.wav"] };
-        m.pending.unwatch = { "f-old": { label: "Old", files: {}, binsCreated: [] } };
-        memory.save(dir, m);
+        var old = {
+            version: 2,
+            projectPath: memory.emptyMemory(PROJECT_A).projectPath,
+            lastStartedAt: 1764320000000,
+            pausedAt: 0,
+            updatedAt: 1764320520000,
+            pending: { refile: { "f-1": { revision: 2 } }, unwatch: { "f-old": { label: "Old", files: {}, binsCreated: [] } } },
+            folders: {
+                "f-1": {
+                    files: { "a.wav": { size: 10, mtimeMs: 1, binPath: "SFX", nodeId: "n1" } },
+                    binsCreated: ["SFX", "SFX/Hits"],
+                    binAliases: {}, failures: {}, retryRequested: {}, absent: {}, sequences: {}, leftOut: {},
+                    approvals: {
+                        "gone.wav": { decision: "deny", fingerprint: "10:1", reason: "remove" },
+                        "refile": { decision: "approve", fingerprint: "2", reason: "refile" },
+                        "bigImport": { decision: "approve", fingerprint: "201", reason: "bigImport" },
+                        "bin:SFX/Hits": { decision: "deny", fingerprint: "", reason: "removeBin" },
+                        "seq:shot_": { decision: "approve", fingerprint: "12", reason: "extendSequence" }
+                    },
+                    appliedRevision: 2,
+                    pausedAt: 1764320520000,
+                    deletedBins: { "SFX/Hits": ["Hits/b.wav"] }
+                }
+            },
+            counters: { cycles: 4, imports: 1, refreshes: 0, renames: 0, removals: 0, failed: 0 }
+        };
+        fs.mkdirSync(path.dirname(memory.memoryPath(dir, PROJECT_A)), { recursive: true });
+        fs.writeFileSync(memory.memoryPath(dir, PROJECT_A), JSON.stringify(old, null, 2), "utf8");
+
         var loaded = memory.load(dir, PROJECT_A);
+        assert.deepEqual(loaded.notes, [], "it loads with nothing to say");
         var block = loaded.memory.folders["f-1"];
         assert.deepEqual(Object.keys(block.files), ["a.wav"], "its records are kept");
+        assert.deepEqual(block.binsCreated, ["SFX", "SFX/Hits"]);
         assert.equal("pausedAt" in block, false);
         assert.equal("deletedBins" in block, false);
-        assert.equal("unwatch" in loaded.memory.pending, false, "the old stop-watching question is dropped too");
+        assert.equal("appliedRevision" in block, false);
+        assert.equal("pending" in loaded.memory, false, "the old re-file and stop-watching questions are dropped");
+        assert.deepEqual(Object.keys(block.approvals), ["gone.wav"], "only the removal's Keep stays");
     } finally {
         cleanup(dir);
     }

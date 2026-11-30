@@ -87,8 +87,7 @@ test("a re-file is never asked any more", async function () {
     try {
         var watchconfig = require("../extension/engine/watchconfig");
         var doc = sidecarOf(app);
-        var changed = watchconfig.updateFolder(doc, "f-foot01", { subfolders: "flatten" });
-        assert.ok(changed.ok && changed.placementChanged);
+        doc.folders[0].subfolders = "flatten";      /* edited by hand (phase 8: nothing in the panel edits it) */
         watchconfig.write(app.projectPath, doc);
         for (var i = 0; i < 3; i++) {
             app.byId.btnScan.onclick();
