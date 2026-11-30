@@ -92,18 +92,17 @@ simply be deleted.
    anywhere on the panel, or press **Choose a folder…** or **Watch this project's folder**. Later,
    **+ Add** next to **Folders** adds more. A project can have any number, as long as none sits
    inside another and no two go into the same bin.
-3. **That's it.** The mirror starts on its own. A folder with more than 200 files to bring in asks
-   first (**Import 1,840 files from Shoot_Day2?**), so a big folder never floods the project by
-   surprise.
+3. **That's it.** The mirror starts on its own, however many files a folder holds.
 4. **Drop files in.** They appear within a few seconds, and the top of the panel says what it is
    doing: **Adding 12 files…**, then **Up to date** with how many files it holds and when the last
    change was. It also does a full check every minute in case it missed a change. Each check that
    brings something in leaves one line in `Window > Events` (`Bin Sync: 5 imported into stills`),
    and every item gets an **Import Date** (add the column through the Project panel's Metadata
    Display).
-5. **Answer what it asks** under **Needs you**. Each card says what happened, what the answer does,
-   and has a button for each answer. Questions of the same kind from the same folder come as one
-   card (**12 files were deleted from Footage**: **Remove all 12**, **Keep all**, **Review each…**).
+5. **It rarely asks anything.** Renames, moves and deletions on disk are followed by themselves
+   (see below). When it does ask, the card is under **Needs you**, with a button for each answer:
+   for example, more than 10 files deleted at once (**14 files were deleted from disk**: **Remove
+   14 items**, **Keep them**).
 
 **Pause** (top right) stops the mirror for this project until you press **Resume**, even after
 closing Premiere. The **⋯** menu has **Scan now**, **Preview changes** (what the next check would do,
@@ -121,7 +120,7 @@ shows where one of the folder's own files lands with the settings as they are.
 | **Colour label for new items** | The colour for the items and bins the folder brings in. *(under More options)* |
 | **Only these file types** | Empty = all media files. Otherwise only these, for example `mov, mp4, wav`. *(under More options)* |
 | **Skip folders named** | Folder names to skip, for example `Proxies, _old`. *(under More options)* |
-| **Treat numbered images as one clip** | Numbered stills (`frame_001.png` …) come in as **one** clip once no frame has changed for 10 s. If the render later grows, it asks before updating the clip. *(under More options)* |
+| **Treat numbered images as one clip** | Numbered stills (`frame_001.png` …) come in as **one** clip once no frame has changed for 10 s. If the render later grows, the clip is updated by itself. *(under More options)* |
 | **Pause this folder only** | Stops this folder; the others carry on. Nothing it brought in is touched. |
 | **Stop watching…** | Takes the folder off the list, then asks under **Needs you**: keep what it brought in, or remove it. |
 
@@ -135,16 +134,29 @@ puts the old values back.
 - **Rename a bin the mirror made:** it follows the new name. No question.
 - **Move an item into another bin yourself:** it stays where you put it, and moving files later
   skips it.
-- **Remove an item the mirror brought in:** it asks once (**You removed interview_02.mp4 from the
-  project**): **Import it again** or **Leave it out**. Left out stays out, even after reopening.
+- **Remove an item the mirror brought in:** it is left out, with no question. It is never imported
+  again, even after reopening, and Activity says so once. Drag it back into any bin and the mirror
+  takes it on again.
 - **Delete a bin the mirror made, with its items:** that folder stops adding, and it asks:
   **Recreate the bin** (the files come back) or **Stop watching…** (the project stays as it is).
 
+### What it does when you change things on disk
+
+All of these happen with no question, and each leaves a line in **Activity**:
+
+- **Rename or move a file:** its item follows the new name or place, so clips in sequences stay
+  linked.
+- **Add frames to an image sequence:** the clip is updated.
+- **Delete a folder:** its empty bin is deleted (a bin that still holds anything stays).
+- **Delete a file:** its item is removed once the file has been missing for 5 checks **and** 60 s.
+  An item used in a sequence is always kept (Premiere refuses, and the mirror never tries again).
+  More than 10 at once is usually an unplugged drive or a renamed folder, so it asks first, once.
+  A folder that is offline never loses anything.
+
 ### What it never does
 
-- Remove, move or re-point anything without asking: a file deleted on disk, a file renamed or moved
-  on disk, an empty bin whose folder is gone, a change of where a folder's items go. All of these
-  are questions.
+- Move items already in your project to a new place without asking, when you change where a
+  folder's items go.
 - Write into your watch folders, with **one exception**: **Rename it for me**, on a file whose name
   lies about its contents (a JPEG named `.png`). It renames that one file, only when you click, only
   to the type its contents show, and refuses if a file with the new name is already there
@@ -176,7 +188,6 @@ A plain JSON object. Every key is optional; leave out what you don't want to cha
 | `safetyScanMs` | `60000` | How often the full check runs, in ms. |
 | `watchDebounceMs` | `750` | How long a folder has to be quiet after a change before it is looked at, in ms. |
 | `watchFallbackPollMs` | `5000` | How often a folder that cannot be watched is read instead, in ms. |
-| `bigImportFiles` | `200` | A new folder with more files than this asks before importing. |
 | `settleMs` | `3000` | How soon it looks again while a file is still being written, in ms. |
 | `batchSize` | `20` | The most changes sent to Premiere at once. |
 | `maxAttempts` | `3` | How many times an import is tried before it waits for you. |
@@ -187,7 +198,7 @@ A plain JSON object. Every key is optional; leave out what you don't want to cha
 
 Numbers must be above 0. Anything else (a wrong kind of value, a key it does not know) is ignored
 and named in **Activity**. A file that is not valid JSON is ignored as a whole. Nothing in this file
-can make the mirror remove or move anything without asking.
+can turn off the removal guards (the 5-check wait, the offline rule, the in-use refusal).
 
 ## Layout
 
@@ -211,12 +222,14 @@ extension/             the panel, engine included (this is what gets copied into
     paths.js           path rules (case, separators, "is under")
     protocol.js        the wire format between Node and ExtendScript
     scanner.js         reads a folder; sniff.js checks contents against the file name
-    planner.js         one folder's plan: imports, refreshes, re-points, removals, questions
+    planner.js         one folder's plan: imports, refreshes, re-points, removals
+    questions.js       more than 10 removals at once become one question
     mapping.js         which bin a file goes in; following bin renames
     loop.js            every folder per cycle, one shared work budget, save when quiet
     watcher.js         reacts to changes on disk
     memory.js          one memory file per project
     watchconfig.js     the .binsync.json file, its edits, and the ads/ migration
+    home.js            the home folder: the project's own folder, and when it is risky
     unwatch.js         keep or remove what a folder brought in once it is not watched
     needsyou.js        turns what is waiting into the Needs you cards, grouped per folder
     fixname.js         Rename it for me: the one write into a watch folder (ADR 0006)
