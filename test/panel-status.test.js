@@ -254,10 +254,12 @@ test("after a check with no changes, the panel's buttons are the same ones as be
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        fs.unlinkSync(path.join(app.root, "SFX", "a.wav"));
-        await waitFor("the removal question", function () {
+        /* A card on screen: a JPEG under a .png name (removals no longer ask, ADR 0007). */
+        fs.writeFileSync(path.join(app.root, "SFX", "logo.png"),
+            Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
+        await waitFor("the logo card", function () {
             app.byId.btnScan.onclick();
-            return findButton(app.byId.needsYou, "Remove it");
+            return findButton(app.byId.needsYou, "Rename it for me");
         });
 
         await new Promise(function (resolve) { setTimeout(resolve, 100); });

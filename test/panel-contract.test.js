@@ -420,7 +420,9 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
 /* "the panel shows a question, and the button in the list gets the removal done" is now "Remove all removes
    every item in the group in one go" in panel-needsyou.test.js (redesign phase 3), double-click check included. */
 
-test("a file moved on disk whose old item is offline: asked as Moved, and yes re-points the item", async function () {
+/* Rewrites "a file moved on disk whose old item is offline: asked as Moved, and yes re-points the
+   item": the move is followed with no question (ADR 0007). */
+test("a file moved on disk whose old item is offline: the item is re-pointed with no question", async function () {
     /* B2A4_26's case: the item was imported before the mirror ever ran, then its file was moved. */
     var app = boot({
         files: { "refs/extra/girl 1.mp4": 50, "b-rolls/clip.mp4": 50 },
@@ -428,27 +430,18 @@ test("a file moved on disk whose old item is offline: asked as Moved, and yes re
     });
     try {
         await whenReady(app);
-        await waitFor("the question to appear", function () {
-            app.byId.btnScan.onclick();
-            return / moved from /.test(needsYou(app));
-        });
-        var rendered = needsYou(app);
-        assert.ok(rendered.indexOf("girl 1.mp4 moved from refs to extra in " + path.basename(app.root)) >= 0, rendered);
-        assert.ok(rendered.indexOf("Following the move keeps every clip in your sequences linked.") >= 0, "says why in plain words: " + rendered);
         function copies() {
             return app.context.allClips().filter(function (c) { return c.name === "girl 1.mp4"; }).length;
         }
-        assert.equal(copies(), 1, "not imported a second time");
-
-        panel.findButton(app.byId.needsYou, "Follow the move").onclick();
-
         await waitFor("the item to point at the new place", function () {
+            app.byId.btnScan.onclick();
+            assert.ok(!/ moved from /.test(needsYou(app)), "no question: " + needsYou(app));
             var moved = app.context.itemAt("refs", "girl 1.mp4");
             return !!moved && moved.mediaPath === path.join(app.root, "refs", "extra", "girl 1.mp4");
         });
         app.byId.btnScan.onclick();
         await new Promise(function (r) { setTimeout(r, 50); });
-        assert.equal(copies(), 1, "and still no second copy");
+        assert.equal(copies(), 1, "not imported a second time");
     } finally {
         app.byId.btnPause.onclick();
         app.stop();
@@ -721,7 +714,7 @@ test("text from disk is shown as text: a bin name that looks like markup stays a
 
 /* ---------- step 7 ---------- */
 
-test("an image sequence lands as one clip, gets the folder's colour, and a longer run asks before it is re-read", async function () {
+test("an image sequence lands as one clip, gets the folder's colour, and a longer run is re-read with no question (ADR 0007)", async function () {
     var folders = require("./helpers/folders");
     var files = {};
     for (var n = 1; n <= 5; n++) { files["Shots/frame_00" + n + ".png"] = 10; }
@@ -753,14 +746,15 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
                   JSON.stringify(app.context.events));
 
         for (var m = 6; m <= 8; m++) { fs.writeFileSync(path.join(app.root, "Shots", "frame_00" + m + ".png"), "x"); }
-        await waitFor("the question", function () { return /grew from 5 to 8 frames/.test(needsYou(app)); });
-        assert.equal(app.context.log.indexOf("changeMediaPath:frame_001.png"), -1, "nothing re-read before the yes");
-        buttonIn(app.byId.needsYou, /^Update the clip/).onclick();
-        await waitFor("the re-read", function () { return app.context.log.indexOf("changeMediaPath:frame_001.png") >= 0; });
-        await waitFor("the answer to be settled", function () {
+        await waitFor("the re-read", function () {
+            app.byId.btnScan.onclick();
+            assert.ok(!/grew from/.test(needsYou(app)), "no question: " + needsYou(app));
+            return app.context.log.indexOf("changeMediaPath:frame_001.png") >= 0;
+        });
+        await waitFor("the memory to know 8 frames", function () {
             var block = readMemory(app).folders["f-shots1"];
             var seq = block.sequences[Object.keys(block.sequences)[0]];
-            return seq.importedFrames === 8 && !/grew from/.test(needsYou(app));
+            return seq.importedFrames === 8;
         });
         assert.equal(app.context.allClips().length, 1);
         app.byId.btnPause.onclick();

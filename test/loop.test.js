@@ -239,7 +239,9 @@ test("a slow chunk halves itself, and grows back when the machine keeps up", asy
 
 /* ---------- trust: what runs by itself and what waits ---------- */
 
-test("additive work runs; a question waits; an approved answer runs", async function () {
+/* Rewrites "additive work runs; a question waits; an approved answer runs": removals, re-points and
+   empty bin deletions run by themselves now (ADR 0007); only an action held as a question waits. */
+test("safe work runs by itself, bin deletions included; an action held as a question waits", async function () {
     var h = harness({
         plans: [planOf([
             action("ensureBin", { rel: undefined, binPath: "b-rolls" }),
@@ -259,11 +261,12 @@ test("additive work runs; a question waits; an approved answer runs", async func
         "ensureBin:b-rolls",
         "import:import.mp4",
         "refresh:refresh.mp4",
+        "removeBin:b-rolls",
         "remove:approved.mp4",
         "removeBin:old"
-    ], "imports run, removals and re-points wait, an approved removal goes through");
-    assert.equal(h.loop.stats.lastHeld, 3, "one question, one re-point and one unapproved bin stay back");
-    assert.equal(h.loop.getPlan().held.length, 3);
+    ], "everything not held runs");
+    assert.equal(h.loop.stats.lastHeld, 2, "the two actions held as questions stay back");
+    assert.equal(h.loop.getPlan().held.length, 2);
 });
 
 test("the state file is written on a changing tick and never on a quiet one", async function () {

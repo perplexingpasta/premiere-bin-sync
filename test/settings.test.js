@@ -22,13 +22,13 @@ function stateDirWith(text) {
 function clean(dir) { fs.rmSync(dir, { recursive: true, force: true }); }
 
 test("settings.json values override the defaults", function () {
-    var dir = stateDirWith(JSON.stringify({ safetyScanMs: 30000, bigImportFiles: 50, mediaExtensions: [".mov", ".wav"], dev: true }));
+    var dir = stateDirWith(JSON.stringify({ safetyScanMs: 30000, maxAttempts: 5, mediaExtensions: [".mov", ".wav"], dev: true }));
     try {
         var read = config.readSettings(dir);
         assert.deepEqual(read.notes, []);
         var merged = config.defaults(read.values);
         assert.equal(merged.safetyScanMs, 30000);
-        assert.equal(merged.bigImportFiles, 50);
+        assert.equal(merged.maxAttempts, 5);
         assert.deepEqual(merged.mediaExtensions, [".mov", ".wav"]);
         assert.equal(merged.dev, true);
         assert.equal(merged.settleMs, 3000, "a value the file does not name keeps its default");
@@ -50,7 +50,7 @@ test("an unknown or bad value is ignored and reported", function () {
         var merged = config.defaults(read.values);
         assert.equal(merged.safetyScanMs, 60000);
         assert.equal(merged.dev, false);
-        assert.equal(merged.autoApply.remove, false, "a settings file never lets the mirror remove without asking");
+        assert.deepEqual(merged.autoApply, config.defaults().autoApply, "a settings file never changes what the mirror does by itself");
         assert.equal(merged.settleMs, 5000, "the good value next to the bad ones still counts");
     } finally { clean(dir); }
 });

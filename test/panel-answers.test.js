@@ -92,57 +92,10 @@ test("Ignore removes the entry, and reopening the panel does not bring it back",
 });
 
 /* Delete an item in the mock project, as the user does in Premiere. */
-function removeInProject(app, bin, name) {
-    var clip = app.context.itemAt(bin, name);
-    clip.parent.children.splice(clip.parent.children.indexOf(clip), 1);
-}
-
-async function bootRemoved() {
-    var app = bootFootage({ "Footage/a.mov": 10, "Footage/keep.mov": 10 });
-    await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
-    removeInProject(app, "Footage", "a.mov");
-    await waitFor("the question", function () {
-        app.byId.btnScan.onclick();
-        return needsYou(app).indexOf("You removed a.mov from the project") >= 0;
-    });
-    return app;
-}
-
-test("Import it again brings back an item removed in Premiere", async function () {
-    var app = await bootRemoved();
-    try {
-        assert.ok(needsYou(app).indexOf("The file is still in Footage. Bin Sync won't add it back unless you say so.") >= 0);
-        findButton(app.byId.needsYou, "Import it again").onclick();
-        await waitFor("a.mov back in the project", function () { return app.context.itemAt("Footage", "a.mov"); });
-        await waitFor("the card to go", function () { return needsYou(app).indexOf("a.mov") < 0; });
-        assert.equal(app.context.allClips().length, 2);
-    } finally {
-        app.stop();
-    }
-});
-
-test("Leave it out is remembered; the entry does not come back after reopening", async function () {
-    var app = await bootRemoved();
-    try {
-        findButton(app.byId.needsYou, "Leave it out").onclick();
-        await waitFor("the card to go", function () { return needsYou(app).indexOf("a.mov") < 0; });
-        for (var i = 0; i < 3; i++) { app.byId.btnScan.onclick(); await quietly(80); }
-        assert.equal(needsYou(app).indexOf("a.mov"), -1, "not asked again: " + needsYou(app));
-        assert.equal(app.context.itemAt("Footage", "a.mov"), null, "and not added back");
-
-        app = await panel.reopen(app);
-        await panel.whenReady(app);
-        await waitFor("a check in the new panel", function () {
-            app.byId.btnScan.onclick();
-            return panel.statusOf(app) === "Up to date";
-        });
-        assert.equal(needsYou(app).indexOf("a.mov"), -1, "still not asked: " + needsYou(app));
-        assert.equal(app.context.itemAt("Footage", "a.mov"), null, "still left out");
-        assert.ok(fs.existsSync(path.join(app.root, "Footage", "a.mov")), "and the file is left as it is");
-    } finally {
-        app.stop();
-    }
-});
+/* "Import it again brings back an item removed in Premiere" and "Leave it out is remembered" are
+   gone: an item removed in Premiere is left out with no question (D12), covered by panel-decides
+   "an item removed in Premiere is left out with no question, said once; dragged back in, it is
+   adopted". */
 
 test("an item moved to another bin in Premiere adds one Activity line and no entry", async function () {
     var app = bootFootage({ "Footage/a.mov": 10, "Footage/keep.mov": 10 });

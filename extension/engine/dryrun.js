@@ -120,8 +120,6 @@ function describeAction(action) {
             return "remove empty bin  " + action.binPath;
         case "refile":
             return "question: re-file " + action.count + " item(s) to match settings revision " + action.revision;
-        case "bigImport":
-            return "question: import " + action.count + " files from this folder (asked before any bin is made)";
         default:
             return action.type + " " + JSON.stringify(action);
     }

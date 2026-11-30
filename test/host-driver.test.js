@@ -184,13 +184,11 @@ test("a file deleted on disk is removed once the grace window has passed, and it
         assert.equal(tooSoon.stats.removalsDeferred, 1);
         assert.ok(t.context.itemAt("b-rolls", "doomed.mp4"), "wall-clock time is half of the window");
 
-        /* Both windows satisfied. This runner applies whatever the planner returns, so the removal
-           goes through here; that the planner marked it as a question is asserted below, and the
-           real loop's handling of that question is covered by the approval test further down. */
+        /* Both windows satisfied: removed with no question (ADR 0007). */
         t.runner.state.absent[rel] = { sinceMs: Date.now() - 120000, scans: 20 };
         var ready = await t.runner.tick();
         assert.equal(ready.stats.removals, 1);
-        assert.equal(ready.actions[0].needsApproval, true, "removals are never automatic");
+        assert.ok(!ready.actions[0].needsApproval, "no question");
         assert.equal(t.context.itemAt("b-rolls", "doomed.mp4"), null, "the item is gone from the project");
         assert.equal(t.runner.state.files[rel], undefined);
         assert.equal(t.context.allBins().indexOf("b-rolls"), -1, "the bin the mirror created went with it");
@@ -220,7 +218,9 @@ test("a bin you made by hand is never deleted, even when it empties", async func
     }
 });
 
-test("media used in a sequence is refused, then flagged - never deleted", async function () {
+/* Rewrites "media used in a sequence is refused, then flagged - never deleted": a refusal because a
+   sequence uses the item is taken as "keep", silently, and never retried (ADR 0007). */
+test("media used in a sequence is refused once, then kept - never deleted, never tried again", async function () {
     var t = setup({ "b-rolls/used.mp4": 50, "statics/keep.png": 20 }, { maxAttempts: 3 });
     var rel = "b-rolls/used.mp4";
     try {
@@ -237,17 +237,15 @@ test("media used in a sequence is refused, then flagged - never deleted", async 
 
         var attempt1 = await t.runner.tick();                     /* refused by the host */
         assert.equal(attempt1.stats.removals, 1);
-        assert.equal(t.runner.state.failures[rel].attempts, 1);
+        assert.equal(t.runner.state.approvals[rel].decision, "deny", "kept");
+        assert.equal(t.runner.state.failures[rel], undefined, "not a failure");
         assert.ok(t.context.itemAt("b-rolls", "used.mp4"), "the item is still there - it is on a timeline");
 
-        await t.runner.tick();                                    /* attempt 2 */
-        await t.runner.tick();                                    /* attempt 3 */
-        assert.equal(t.runner.state.failures[rel].attempts, 3);
-
-        var after = await t.runner.tick();                        /* now it is flagged, not retried */
-        assert.equal(after.stats.removals, 0, "no more doomed attempts");
-        assert.equal(after.flagged.length, 1);
-        assert.equal(after.flagged[0].rel, rel);
+        for (var i = 0; i < 3; i++) {
+            var after = await t.runner.tick();
+            assert.equal(after.stats.removals, 0, "never tried again");
+            assert.equal(after.flagged.length, 0, "and never flagged");
+        }
         assert.ok(t.context.itemAt("b-rolls", "used.mp4"), "still on the timeline, exactly as it should be");
     } finally {
         fixture.remove(t.root);
@@ -295,7 +293,8 @@ test("an in-use item is refused, and only a deliberate force removes it", async 
     }
 });
 
-test("the loop holds a removal for approval, and only then applies it", async function () {
+/* Rewrites "the loop holds a removal for approval, and only then applies it" (ADR 0007). */
+test("the loop applies a removal by itself through the real host", async function () {
     var loopModule = require("../extension/engine/loop");
     var t = setup({ "b-rolls/doomed.mp4": 50, "statics/keep.png": 20 });
     var rel = "b-rolls/doomed.mp4";
@@ -333,14 +332,8 @@ test("the loop holds a removal for approval, and only then applies it", async fu
         });
 
         await loop.tick();
-        assert.ok(t.context.itemAt("b-rolls", "doomed.mp4"), "the loop only asks - nothing was removed");
-        var held = loop.getPlan().held.filter(function (a) { return a.type === "remove"; });
-        assert.equal(held.length, 1, "the removal is waiting for you");
-
-        /* Approving it is the only thing that lets it through. */
-        stateModule.setApproval(t.runner.state, rel, "approve", held[0].fingerprint, "test");
-        await loop.tick();
-        assert.equal(t.context.itemAt("b-rolls", "doomed.mp4"), null, "approved removals run");
+        assert.equal(loop.getPlan().held.length, 0, "nothing waits for you");
+        assert.equal(t.context.itemAt("b-rolls", "doomed.mp4"), null, "removed");
         assert.equal(t.runner.state.files[rel], undefined);
     } finally {
         fixture.remove(t.root);
@@ -533,7 +526,8 @@ test("step 7 end to end: a quiet run is ONE clip, imports get an Import Date and
     }
 });
 
-test("step 7: a grown sequence is re-read in place when you say yes, keeping its project item", async function () {
+/* Rewrites "step 7: a grown sequence is re-read in place when you say yes" (ADR 0007). */
+test("step 7: a grown sequence is re-read in place with no question, keeping its project item", async function () {
     var spec = {};
     for (var n = 1; n <= 5; n++) { spec["frame_00" + n + ".png"] = 10; }
     var root = fixture.makeTree(spec);
@@ -548,13 +542,10 @@ test("step 7: a grown sequence is re-read in place when you say yes, keeping its
         assert.ok(clip);
         for (var m = 6; m <= 8; m++) { require("fs").writeFileSync(require("path").join(root, "frame_00" + m + ".png"), "x"); }
         fixture.ageTree(root, 60);
-        var asked = await runner.tick();
-        var question = asked.actions.filter(function (a) { return a.type === "extendSequence"; })[0];
-        assert.ok(question && question.needsApproval, "a question, not a chore");
-
-        runner.state.approvals["seq:" + question.seqKey] = { decision: "approve", fingerprint: question.fingerprint };
         var answered = await runner.tick();
         assert.deepEqual(answered.actions.map(function (a) { return a.type; }), ["extendSequence"]);
+        var question = answered.actions[0];
+        assert.ok(!question.needsApproval, "no question");
         assert.ok(context.log.indexOf("changeMediaPath:frame_001.png") >= 0, "re-pointed at its own first frame");
         assert.ok(clip.refreshed >= 1, "and refreshed");
         assert.equal(context.itemAt("Seq", "frame_001.png"), clip, "the same project item");

@@ -48,9 +48,6 @@ function defaults(overrides) {
         watchDebounceMs: 750,
         watchFallbackPollMs: 5000,
 
-        /* A newly added folder with more new files than this asks once before importing (L5, ADR 0005). */
-        bigImportFiles: 200,
-
         /* A file must look identical in two consecutive scans (or already be this old on the very
            first sighting) before the mirror will touch it - so half-written downloads are invisible.
            While anything is still settling (or work is left over from the budget, or an image
@@ -67,22 +64,21 @@ function defaults(overrides) {
            the host forever. */
         maxAttempts: 3,
 
-        /* What the loop may apply on its own. Only additive work: a bin that should exist, a file
-           that should be imported, a file whose contents were replaced. Anything that can change or
-           remove something the editor already has - a removal, a re-point after a rename - is
-           queued for a human instead. */
+        /* What the loop may apply on its own (ADR 0007): following a rename or move, removing an
+           unused item whose file was deleted (Premiere refuses one a sequence uses), deleting an
+           empty mirror bin whose folder is gone, and re-reading a grown image sequence. The removal
+           grace and the offline-folder rule still guard removals, and more than 10 at once ask
+           (questions.js). */
         autoApply: {
             ensureBin: true,
             import: true,
             refresh: true,
-            changePath: false,
-            remove: false,
-            removeBin: false,
-            /* Step 7: a colour is harmless (D12) and a quiet image sequence is an import; a sequence
-               that grew after it was imported is re-read only after a yes. */
+            changePath: true,
+            remove: true,
+            removeBin: true,
             setLabel: true,
             importSequence: true,
-            extendSequence: false,
+            extendSequence: true,
             /* Step 9: re-filing moves items you already have, so it runs only after a yes to the
                "Re-file N items?" question (D12). */
             refile: false,
@@ -130,7 +126,7 @@ function defaults(overrides) {
    the mirror may do on its own (autoApply), so a settings file cannot make it remove without asking. */
 var SETTING_KINDS = {
     safetyScanMs: "number", watchDebounceMs: "number", watchFallbackPollMs: "number",
-    bigImportFiles: "number", settleMs: "number", batchSize: "number", maxAttempts: "number",
+    settleMs: "number", batchSize: "number", maxAttempts: "number",
     sequenceMinFrames: "number", sequenceQuietMs: "number",
     mediaExtensions: "types",
     dev: "boolean"

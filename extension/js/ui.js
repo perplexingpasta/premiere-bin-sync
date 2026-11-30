@@ -304,7 +304,7 @@
             var state = rowState(entry, !!view.pausedAt);
             if (fs$.name) { fs$.name.textContent = entry.name; }
             if (fs$.dot) { fs$.dot.className = "dot" + (state.dot ? " " + state.dot : ""); }
-            if (fs$.state) { fs$.state.textContent = entry.waiting ? "Waiting for your OK" : STATE_WORDS[entry.status] || ""; }
+            if (fs$.state) { fs$.state.textContent = STATE_WORDS[entry.status] || ""; }
             if (fs$.path) { fs$.path.textContent = entry.root + " · " + files(entry.files || 0); }
             if (pauseFolderBtn) {
                 pauseFolderBtn.textContent = entry.status === "paused" ? "Resume this folder" : "Pause this folder only";
@@ -336,7 +336,7 @@
             };
         }
 
-        /* "Change settings first" (screens.md section 4), or a row: open that folder's settings. */
+        /* A row: open that folder's settings. */
         function openFolder(id) {
             openFolderId = id;
             setNote("");
@@ -371,7 +371,6 @@
             if (entry.status === "error" && entry.overlaps) { return { dot: "red", line: "Not watched: it overlaps " + entry.overlaps }; }
             if (entry.status === "paused") { return { dot: "", line: "Paused · " + files(entry.files || 0) }; }
             if (mirrorPaused) { return { dot: "", line: whereInto(entry.settings) + " · " + files(entry.files || 0) }; }
-            if (entry.waiting) { return { dot: "ring", line: "Waiting for your OK · " + files(entry.waiting) }; }
             if (entry.status === "offline") { return { dot: "amber", line: "Offline · " + files(entry.files || 0) + " kept as they are" }; }
             if (entry.status === "error") { return { dot: "red", line: "Not watched: " + (entry.statusText || "") }; }
             return { dot: "green", line: whereInto(entry.settings) + " · " + files(entry.files || 0) };
@@ -602,8 +601,6 @@
                 }
                 var node = button(answer.label, "small" + (answer.primary ? " primary" : "") + (answer.quiet ? " quiet" : ""), function () {
                     if (answered) { return; }
-                    /* "Change settings first" (screens.md section 4) opens that folder's settings. */
-                    if (answer.decision === "settings") { openFolder(entry.folderId); return; }
                     answered = true;
                     var buttons = buttonsOf(box);
                     var was = buttons.map(function (b) { return b.disabled; });

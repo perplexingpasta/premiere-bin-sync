@@ -146,22 +146,9 @@ test("Activity: a bin renamed in Premiere is followed", async function () {
     }
 });
 
-test("Activity: removals done after a yes", async function () {
-    var app = panel.bootFootage({ "Footage/a.mov": 10, "Footage/b.mov": 10, "Footage/keep.mov": 10 });
-    try {
-        await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        fs.unlinkSync(path.join(app.root, "Footage", "a.mov"));
-        fs.unlinkSync(path.join(app.root, "Footage", "b.mov"));
-        await waitFor("the question", function () {
-            app.byId.btnScan.onclick();
-            return panel.findButton(app.byId.needsYou, "Remove all 2");
-        });
-        panel.findButton(app.byId.needsYou, "Remove all 2").onclick();
-        await lineShows(app, "Removed 2 items from the project (you said yes)", "dot green");
-    } finally {
-        app.stop();
-    }
-});
+/* "Activity: removals done after a yes" is gone: removals need no yes (ADR 0007). Covered by
+   panel-decides "3 files deleted on disk: their items are removed with no question, and Activity
+   says so". */
 
 test("Activity: an item moved to another bin in Premiere, said once", async function () {
     var app = panel.bootFootage({ "Footage/a.mov": 10, "Footage/keep.mov": 10 });
@@ -344,12 +331,8 @@ test("no Activity line shows an internal word", async function () {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
         app.context.binAt("Footage/Day1").name = "Day One";
         fs.unlinkSync(path.join(app.root, "Footage", "b.mov"));
-        await waitFor("the question", function () {
-            app.byId.btnScan.onclick();
-            return panel.findButton(app.byId.needsYou, "Remove it");
-        });
-        panel.findButton(app.byId.needsYou, "Remove it").onclick();
-        await lineShows(app, "Removed 1 item from the project (you said yes)", "dot green");
+        /* Removed with no question now (ADR 0007). */
+        await lineShows(app, "Removed 1 item whose file was deleted", "dot green", scan(app));
         app.byId.btnPause.onclick();
         await lineShows(app, "Paused", "dot");
         assert.ok(panel.activityTexts(app).length >= 6, panel.activityTexts(app).join(" | "));

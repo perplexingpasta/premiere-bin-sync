@@ -196,13 +196,21 @@ test("a removal waits for the grace window - enough scans AND enough wall-clock 
     assert.deepEqual(types(tooFew), []);
     assert.equal(tooFew.stats.removalsDeferred, 1);
 
-    /* Both windows satisfied -> proposed, and it is a question rather than an action. */
+    /* Both windows satisfied -> proposed (ADR 0007: with no question). */
     var ready = planDisappearance();
     assert.deepEqual(types(ready), ["remove"]);
     assert.equal(ready.actions[0].nodeId, "n1");
-    assert.equal(ready.actions[0].needsApproval, true, "removals never run unattended");
     assert.equal(ready.actions[0].fingerprint, planner.sizeTimeKey(10, OLD));
     assert.equal(ready.stats.removals, 1);
+});
+
+test("an unused tracked file missing beyond the grace is removed with no question (ADR 0007)", function () {
+    var ready = planDisappearance();
+    assert.deepEqual(types(ready), ["remove"]);
+    assert.ok(!ready.actions[0].needsApproval, "no question");
+    var parts = require("../extension/engine/loop").partitionActions(ready, cfg());
+    assert.equal(parts.auto.length, 1, "it runs by itself");
+    assert.equal(parts.held.length, 0);
 });
 
 test("an unreadable or empty watched folder suppresses every removal and says why", function () {
@@ -234,30 +242,29 @@ test("an unreadable or empty watched folder suppresses every removal and says wh
 
 /* ---------- approvals: a question you already answered is not asked again ---------- */
 
-test("a denied removal is remembered, not re-asked every cycle", function () {
-    var denied = planDisappearance({ approval: "deny" });
-    assert.deepEqual(types(denied), []);
-    assert.equal(denied.stats.suppressed, 1);
+test("a kept file is never removed; a yes to the mass-removal question marks the removal approved", function () {
+    var kept = planDisappearance({ approval: "deny" });
+    assert.deepEqual(types(kept), []);
+    assert.equal(kept.stats.suppressed, 1);
 
     var approved = planDisappearance({ approval: "approve" });
-    assert.deepEqual(types(approved), ["remove"], "an approved removal needs no further asking");
-    assert.equal(approved.actions[0].needsApproval, false);
-    assert.equal(approved.actions[0].force, false);
-
-    var forced = planDisappearance({ approval: "force" });
-    assert.equal(forced.actions[0].force, true, "only 'Remove anyway' sets force");
+    assert.deepEqual(types(approved), ["remove"]);
+    assert.equal(approved.actions[0].approved, true);
+    assert.ok(!("force" in approved.actions[0]), "no Remove anyway any more (ADR 0007)");
 });
 
-test("a decision about one file does not carry over to a different file at the same path", function () {
+test("a Keep about one file does not carry over to a different file at the same path", function () {
     var setup = disappearance({ approval: "deny" });
     setup.state.files["b-rolls/x.mp4"] = { size: 999, mtimeMs: OLD + 5000, binPath: "b-rolls", nodeId: "n1" };
 
     var result = run({ previous: setup.previous, snapshot: setup.snapshot, project: setup.project, state: setup.state });
-    assert.deepEqual(types(result), ["remove"], "a different file deserves a fresh question");
-    assert.equal(result.actions[0].needsApproval, true);
+    assert.deepEqual(types(result), ["remove"], "a different file is removed as usual");
+    assert.ok(!result.actions[0].approved);
+    assert.equal(result.stats.suppressed, 0);
 });
 
-test("a rename is a question, and saying no falls back to a plain import", function () {
+/* Rewrites "a rename is a question, and saying no falls back to a plain import" (ADR 0007). */
+test("a rename is followed with no question", function () {
     var state = stateModule.emptyFolder();
     state.files["b-rolls/old.mp4"] = { size: 10, mtimeMs: OLD, binPath: "b-rolls", nodeId: "n1",
                                         mediaPath: path.join(ROOT, "b-rolls/old.mp4") };
@@ -272,13 +279,9 @@ test("a rename is a question, and saying no falls back to a plain import", funct
         state: state
     };
 
-    var question = run(input);
-    assert.deepEqual(types(question), ["changePath"]);
-    assert.equal(question.actions[0].needsApproval, true, "a re-point is never automatic");
-
-    stateModule.setApproval(state, "b-rolls/new.mp4", "deny", planner.sizeTimeKey(10, OLD), "test");
-    var denied = run(input);
-    assert.deepEqual(types(denied), ["import"], "the file still has to reach the project somehow");
+    var result = run(input);
+    assert.deepEqual(types(result), ["changePath"]);
+    assert.ok(!result.actions[0].needsApproval, "no question");
 });
 
 test("a replaced file is refreshed in place, not re-imported", function () {
@@ -511,7 +514,7 @@ function offlineItem(nodeId, rel) {
     return { nodeId: nodeId, name: path.basename(rel), binPath: "refs", mediaPath: path.join(ROOT, rel) };
 }
 
-test("a moved file whose old item is offline is a re-point question, not a second import", function () {
+test("a moved file whose old item is offline is re-pointed with no question, not a second import", function () {
     var result = run({
         snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
         project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] }
@@ -519,7 +522,7 @@ test("a moved file whose old item is offline is a re-point question, not a secon
 
     assert.deepEqual(types(result), ["changePath"], "no import, and no bin made for the new folder");
     var action = result.actions[0];
-    assert.equal(action.needsApproval, true, "a re-point is never automatic");
+    assert.ok(!action.needsApproval, "no question (ADR 0007)");
     assert.equal(action.matchedBy, "name");
     assert.equal(action.nodeId, "n1");
     assert.equal(action.fromRel, "refs/girl 1.mp4");
@@ -574,16 +577,9 @@ test("an offline item outside the watch folder is never matched", function () {
     assert.equal(result.stats.imports, 1);
 });
 
-test("saying no to the name match imports the file as a new item", function () {
-    var state = stateModule.emptyFolder();
-    stateModule.setApproval(state, "refs/extra/girl 1.mp4", "deny", planner.sizeTimeKey(10, OLD), "test");
-    var result = run({
-        snapshot: snap({ "refs/extra/girl 1.mp4": f(10, OLD) }),
-        project: { items: [offlineItem("n1", "refs/girl 1.mp4")], bins: ["refs"] },
-        state: state
-    });
-    assert.deepEqual(types(result), ["ensureBin", "import"]);
-});
+/* "saying no to the name match imports the file as a new item" is gone: a move is followed with no
+   question (ADR 0007), so there is no no. Covered by "a moved file whose old item is offline is
+   re-pointed with no question". */
 
 /* ---------- backoff: failing work must not hammer the host every three seconds ---------- */
 
@@ -865,27 +861,20 @@ test("sequences: a quiet run becomes ONE importSequence of its first frame, into
                  "a still that is not part of a run imports as usual");
 });
 
-test("sequences: growth after import is a question; yes is remembered by frame count, no stays quiet", function () {
+/* Rewrites "sequences: growth after import is a question; yes is remembered by frame count, no stays
+   quiet" (ADR 0007). */
+test("sequences: growth after import is re-read with no question", function () {
     var files = frameFiles(1, 90);
     var q = quietState(files, { importedFrames: 60 });
     var project = { items: [sfxItem("Shots/frame_001.png", { binPath: "SFX/Shots" })], bins: ["SFX", "SFX/Shots"] };
     var folder = sfxFolder({ imageSequences: true });
-    var asked = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
-    assert.deepEqual(types(asked), ["extendSequence"]);
-    var question = asked.actions[0];
-    assert.equal(question.needsApproval, true);
-    assert.equal(question.fromFrames, 60);
-    assert.equal(question.frames, 90);
-    assert.equal(question.name, "Shots/frame_[001-090].png");
-
-    q.state.approvals["seq:" + q.key] = { decision: "approve", fingerprint: "90" };
-    var yes = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
-    assert.equal(yes.actions[0].approved, true);
-    assert.equal(yes.actions[0].needsApproval, false);
-
-    q.state.approvals["seq:" + q.key] = { decision: "deny", fingerprint: "90" };
-    var no = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
-    assert.equal(no.actions.length, 0);
+    var result = run({ snapshot: fixture.snapshotOf(SFX_ROOT, files), folder: folder, state: q.state, project: project });
+    assert.deepEqual(types(result), ["extendSequence"]);
+    var action = result.actions[0];
+    assert.ok(!action.needsApproval, "no question");
+    assert.equal(action.fromFrames, 60);
+    assert.equal(action.frames, 90);
+    assert.equal(action.name, "Shots/frame_[001-090].png");
 });
 
 test("sequences: frames removed after import are left alone, said as a warning", function () {
@@ -1083,77 +1072,20 @@ test("a nested mirror bin deleted with its items: also stops the folder", functi
     assert.equal(result.actions.length, 0);
 });
 
-/* ---------- a big import asks first (redesign phase 2, L5, ADR 0005) ---------- */
+/* ---------- a big import no longer asks (ADR 0007, R4) ----------
+   Rewrites the four bigImport tests ("holds them as one bigImport question", "exactly 200 files
+   import without asking", "files already in the project are adopted, not counted toward a big
+   import", "once bigImport is approved"). Panel side: panel-decides "a big folder (more than 200
+   files) imports with no question". */
 
-/* n settled files spread over CamA, CamB and Audio: what a freshly copied shoot looks like. */
-function shoot(n) {
+test("a folder the mirror has never imported into imports more than 200 files with no question", function () {
     var files = {};
     var dirs = ["CamA", "CamB", "Audio"];
-    for (var i = 0; i < n; i++) {
-        files[dirs[i % 3] + "/clip" + String(1000 + i) + ".mov"] = f(10, OLD);
-    }
-    return files;
-}
-var SHOOT = folders.resolved(ROOT, { target: { kind: "wrapper", binName: "Shoot_Day2" }, looseFilesBin: null }, "f-shoot1");
-
-test("a folder the mirror has never imported into, with more than 200 files to import, holds them as one bigImport question", function () {
-    var result = run({ snapshot: snap(shoot(201)), folder: SHOOT });
-
-    var held = result.actions.filter(function (a) { return a.type === "bigImport"; });
-    assert.equal(held.length, 1, "one question for the whole folder");
-    assert.equal(held[0].folderId, "f-shoot1");
-    assert.equal(held[0].count, 201);
-    assert.equal(held[0].needsApproval, true);
-    /* screens.md section 4 shows three placements, one per subfolder: "Shoot_Day2 ▸ CamA ▸ A014_C003.mov". */
-    assert.deepEqual(held[0].examples, [
-        { binPath: "Shoot_Day2/Audio", name: "clip1002.mov" },
-        { binPath: "Shoot_Day2/CamA", name: "clip1000.mov" },
-        { binPath: "Shoot_Day2/CamB", name: "clip1001.mov" }
-    ]);
-    assert.equal(held[0].subfolderBins, 3, "with its 3 subfolders kept as bins inside it");
-    assert.deepEqual(types(result).filter(function (t) { return t === "import" || t === "ensureBin"; }), [],
-                     "no bins and no imports before the answer");
-});
-
-test("exactly 200 files import without asking", function () {
-    var result = run({ snapshot: snap(shoot(200)), folder: SHOOT });
-    assert.equal(types(result).indexOf("bigImport"), -1, "no question");
-    assert.equal(types(result).filter(function (t) { return t === "import"; }).length, 200);
-    assert.equal(configModule.defaults().bigImportFiles, 200, "the limit is a setting, 200 by default");
-});
-
-test("files already in the project are adopted, not counted toward a big import", function () {
-    var files = shoot(250);
-    var inProject = Object.keys(files).sort().slice(0, 60).map(function (rel) {
-        return { nodeId: "n-" + rel, binPath: "Selects", mediaPath: path.join(ROOT, rel) };
-    });
-    var small = run({ snapshot: snap(files), folder: SHOOT, project: { items: inProject, bins: ["Selects"] } });
-    assert.equal(types(small).indexOf("bigImport"), -1, "190 new files: no question");
-    assert.equal(small.stats.adopts, 60);
-    assert.equal(small.stats.imports, 190);
-
-    var bigger = shoot(271);
-    var held = run({ snapshot: snap(bigger), folder: SHOOT, project: { items: inProject, bins: ["Selects"] } });
-    var question = held.actions.filter(function (a) { return a.type === "bigImport"; })[0];
-    assert.ok(question, "211 new files: asked");
-    assert.equal(question.count, 211, "the 60 already in the project are not counted");
-    assert.equal(held.stats.adopts, 60, "they are still adopted where they are");
-    assert.deepEqual(held.observations, [],
-        "written down only after the answer, so the folder still counts as never imported into");
-});
-
-test("once bigImport is approved, the folder imports as usual", function () {
-    var state = stateModule.emptyFolder();
-    stateModule.setApproval(state, "bigImport", "approve", "", "bigImport");
-    var result = run({ snapshot: snap(shoot(201)), folder: SHOOT, state: state });
-    assert.equal(types(result).indexOf("bigImport"), -1, "not asked again");
+    for (var i = 0; i < 201; i++) { files[dirs[i % 3] + "/clip" + String(1000 + i) + ".mov"] = f(10, OLD); }
+    var shoot = folders.resolved(ROOT, { target: { kind: "wrapper", binName: "Shoot_Day2" }, looseFilesBin: null }, "f-shoot1");
+    var result = run({ snapshot: snap(files), folder: shoot });
     assert.equal(types(result).filter(function (t) { return t === "import"; }).length, 201);
-    assert.ok(types(result).indexOf("ensureBin") >= 0, "its bins are made");
-
-    var denied = stateModule.emptyFolder();
-    stateModule.setApproval(denied, "bigImport", "deny", "", "bigImport");
-    assert.ok(types(run({ snapshot: snap(shoot(201)), folder: SHOOT, state: denied })).indexOf("bigImport") >= 0,
-              "anything but a yes keeps it held");
+    assert.ok(result.actions.every(function (a) { return !a.needsApproval; }), "no question");
 });
 
 

@@ -214,15 +214,19 @@ test("memory: only host-confirmed actions are remembered", function () {
     assert.equal(block.files["b-rolls/new.mp4"].size, 7);
     assert.equal(block.files["b-rolls/new.mp4"].binPath, "b-rolls");
     assert.ok(block.files["b-rolls/gone.mp4"], "a refused removal must leave the memory untouched");
+    /* ADR 0007: refused because a sequence uses it = kept, the record "Keep them" makes; not a failure. */
+    assert.equal(block.approvals["b-rolls/gone.mp4"].decision, "deny");
+    assert.deepEqual(applied.kept, ["b-rolls/gone.mp4"]);
+    assert.equal(block.failures["b-rolls/gone.mp4"], undefined);
     assert.equal(block.files["b-rolls/changed.mp4"].size, 9);
     assert.deepEqual(block.binsCreated, ["b-rolls"]);
     assert.equal(block.files["b-rolls/seen.mp4"].binPath, "b-rolls");
 
-    assert.equal(applied.failed, 1);
+    assert.equal(applied.failed, 0);
     assert.equal(applied.actions, 4);
     assert.equal(applied.observations, 1);
     assert.equal(counters.imports, 1, "the counters are the project's, passed in");
-    assert.equal(counters.failed, 1);
+    assert.equal(counters.failed, 0);
 });
 
 test("memory: a successful ensureBin is recorded as created by the mirror", function () {

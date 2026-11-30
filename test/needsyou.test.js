@@ -20,53 +20,34 @@ function build(over) {
 }
 
 function removal(rel, folderId) {
-    return { type: "remove", rel: rel, folderId: folderId || "f-foot", fingerprint: "10:20",
-             needsApproval: true, approved: false, inUseRefused: false };
+    return { type: "remove", rel: rel, folderId: folderId || "f-foot", fingerprint: "10:20", needsApproval: true };
 }
 
 function labels(entry) { return entry.answers.map(function (a) { return a.label; }); }
 
-test("one removal is one entry that names the file", function () {
-    var entries = build({ plan: { held: [removal("Day1/A001.mov")] } });
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].title, "A001.mov was deleted from Footage");
-    assert.equal(entries[0].detail, "It's still in your project. Remove it from the project too?");
-    assert.deepEqual(labels(entries[0]), ["Remove it", "Keep it"]);
+/* Rewrites the removal, Remove anyway, rename, move, deleted folder, grown sequence and big import
+   cards: none of them asks any more (ADR 0007). */
+test("removals, renames, moves, deleted folders, grown sequences and big imports make no entry (ADR 0007)", function () {
+    var entries = build({ plan: { held: [removal("a.mov"),
+        { type: "changePath", rel: "n.mov", fromRel: "o.mov", matchedBy: "size-time", folderId: "f-foot" },
+        { type: "changePath", rel: "Day2/A.mov", fromRel: "Day1/A.mov", matchedBy: "name", folderId: "f-foot" },
+        { type: "removeBin", binPath: "Footage/Day3", folderId: "f-foot", needsApproval: true },
+        { type: "extendSequence", name: "s_##.png", fromFrames: 1, frames: 2, seqKey: "s", folderId: "f-foot" },
+        { type: "bigImport", count: 201, examples: [], folderId: "f-foot" }] } });
+    assert.deepEqual(entries, []);
 });
 
-test("12 removals from Footage are one entry: \"12 files were deleted from Footage\"", function () {
+test("a mass removal is one entry: \"14 files were deleted from disk\" with Remove 14 items and Keep them", function () {
     var held = [];
-    for (var i = 1; i <= 12; i++) { held.push(removal("Day1/A00" + i + ".mov")); }
-    var entries = build({ plan: { held: held } });
+    for (var i = 1; i <= 14; i++) { held.push(removal("A0" + (i < 10 ? "0" : "") + i + ".mov", i % 2 ? "f-foot" : "f-rend")); }
+    var entries = build({ plan: { held: held, massRemoval: { kind: "massRemoval", count: 14, actions: held } } });
     assert.equal(entries.length, 1);
-    var group = entries[0];
-    assert.equal(group.title, "12 files were deleted from Footage");
-    assert.equal(group.detail, "They're still in your project. Remove them from the project too?");
-    assert.deepEqual(labels(group), ["Remove all 12", "Keep all", "Review each…"]);
-    assert.equal(group.actions.length, 12, "its answers act on all 12");
-    /* The review list (screens.md section 5): one line per file, its path, Remove and Keep. */
-    assert.equal(group.items.length, 12);
-    assert.equal(group.items[0].title, "Day1/A001.mov");
-    assert.deepEqual(labels(group.items[0]), ["Remove", "Keep"]);
-    assert.equal(group.items[0].actions.length, 1);
-});
-
-test("removals from two folders are two entries", function () {
-    var entries = build({ plan: { held: [removal("a.mov"), removal("b.mov"), removal("c.png", "f-rend")] } });
-    assert.deepEqual(entries.map(function (e) { return e.title; }),
-        ["2 files were deleted from Footage", "c.png was deleted from Renders"]);
-});
-
-test("a removal Premiere refused becomes \"Premiere kept A001.mov because it's used in a sequence\" with Remove anyway and Keep it", function () {
-    var refused = removal("Day1/A001.mov");
-    refused.inUseRefused = true;
-    var entries = build({ plan: { held: [refused, removal("Day1/A002.mov")] } });
-    assert.equal(entries.length, 2, "a refused removal is not grouped with the others");
-    var card = entries[0];
-    assert.equal(card.title, "Premiere kept A001.mov because it's used in a sequence");
-    assert.equal(card.detail, "Removing it anyway also takes its clips out of every sequence that uses it.");
-    assert.deepEqual(labels(card), ["Remove anyway", "Keep it"]);
-    assert.deepEqual(card.answers.map(function (a) { return a.decision; }), ["force", "deny"]);
+    assert.equal(entries[0].kind, "massRemoval");
+    assert.equal(entries[0].title, "14 files were deleted from disk");
+    assert.equal(entries[0].detail, "Remove their items from the project? Items used in a sequence are always kept.");
+    assert.deepEqual(labels(entries[0]), ["Remove 14 items", "Keep them"]);
+    assert.deepEqual(entries[0].answers.map(function (a) { return a.decision; }), ["approve", "deny"]);
+    assert.equal(entries[0].actions.length, 14, "its answers act on all 14, across both folders");
 });
 
 test("a gave-up file is an entry with Try again and Copy details", function () {
@@ -106,12 +87,10 @@ test("a mismatched file whose real type is unknown says Premiere can't open it",
     assert.deepEqual(labels(entries[0]), ["Show in Explorer", "Ignore"]);
 });
 
-test("a removed-in-project file is an entry", function () {
+/* Rewrites "a removed-in-project file is an entry": it is left out with no question (D12). */
+test("a removed-in-project file is not an entry (D12)", function () {
     var entries = build({ plan: { conflicts: [{ kind: "removed-in-project", rel: "Talk/interview_02.mp4", folderId: "f-foot" }] } });
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].title, "You removed interview_02.mp4 from the project");
-    assert.equal(entries[0].detail, "The file is still in Footage. Bin Sync won't add it back unless you say so.");
-    assert.deepEqual(labels(entries[0]), ["Import it again", "Leave it out"]);
+    assert.deepEqual(entries, []);
 });
 
 test("a moved-in-project item is not", function () {
@@ -126,50 +105,6 @@ function one(over) {
     assert.equal(entries.length, 1, "one entry: " + JSON.stringify(entries.map(function (e) { return e.title; })));
     return entries[0];
 }
-
-test("a file renamed on disk is one entry", function () {
-    var card = one({ plan: { held: [{ type: "changePath", rel: "A001_v2.mov", fromRel: "A001.mov", matchedBy: "size-time",
-                                      folderId: "f-foot", needsApproval: true }] } });
-    assert.equal(card.title, "A001.mov was renamed to A001_v2.mov in Footage");
-    assert.equal(card.detail, "Following the rename keeps every clip in your sequences linked. Otherwise it's added as a new clip and the old one goes offline.");
-    assert.deepEqual(labels(card), ["Follow the rename", "Add as a new clip"]);
-});
-
-test("a file moved on disk is one entry", function () {
-    var card = one({ plan: { held: [{ type: "changePath", rel: "Day2/A001.mov", fromRel: "Day1/A001.mov", matchedBy: "name",
-                                      folderId: "f-foot", needsApproval: true }] } });
-    assert.equal(card.title, "A001.mov moved from Day1 to Day2 in Footage");
-    assert.equal(card.detail, "Following the move keeps every clip in your sequences linked. Otherwise it's added as a new clip and the old one goes offline.");
-    assert.deepEqual(labels(card), ["Follow the move", "Add as a new clip"]);
-});
-
-test("a bin gone from disk is one entry", function () {
-    var card = one({ plan: { held: [{ type: "removeBin", binPath: "Footage/Day3", folderId: "f-foot", needsApproval: true }] } });
-    assert.equal(card.title, "The folder Day3 was deleted from Footage");
-    assert.equal(card.detail, "Its bin \"Footage ▸ Day3\" is still in your project. Delete the bin too?");
-    assert.deepEqual(labels(card), ["Delete the bin", "Keep it"]);
-});
-
-test("a grown image sequence is one entry", function () {
-    var card = one({ plan: { held: [{ type: "extendSequence", name: "render_####.png", fromFrames: 120, frames: 240,
-                                      seqKey: "render_", folderId: "f-rend", needsApproval: true }] } });
-    assert.equal(card.title, "render_####.png grew from 120 to 240 frames");
-    assert.equal(card.detail, "The clip in your project still has 120 frames. Updating it keeps the same clip. Clips already in a sequence keep their length.");
-    assert.deepEqual(labels(card), ["Update the clip", "Leave it"]);
-});
-
-test("a big import is one entry", function () {
-    var folders = [{ id: "f-shoot", name: "Shoot_Day2",
-                     settings: { target: { kind: "wrapper", binName: "Shoot_Day2" }, subfolders: "nest" } }];
-    var card = one({ folders: folders, plan: { held: [{ type: "bigImport", count: 1840, subfolderBins: 14, folderId: "f-shoot",
-        examples: [{ binPath: "Shoot_Day2/CamA", name: "A014_C003.mov" }, { binPath: "Shoot_Day2/CamB", name: "B002_C011.mov" },
-                   { binPath: "Shoot_Day2/Audio", name: "ZOOM0007.wav" }] }] } });
-    assert.equal(card.title, "Import 1,840 files from Shoot_Day2?");
-    assert.equal(card.detail, "They'll go into a new bin \"Shoot_Day2\", with its 14 subfolders kept as bins inside it.");
-    assert.deepEqual(card.examples, ["Shoot_Day2 ▸ CamA ▸ A014_C003.mov", "Shoot_Day2 ▸ CamB ▸ B002_C011.mov",
-                                     "Shoot_Day2 ▸ Audio ▸ ZOOM0007.wav"]);
-    assert.deepEqual(labels(card), ["Import", "Change settings first"]);
-});
 
 test("a folder whose bin was deleted is one entry", function () {
     var card = one({ folders: [{ id: "f-foot", name: "Footage", binDeleted: true }],
@@ -202,22 +137,6 @@ test("two or more cards of the same kind from the same folder are grouped, in th
     function twice(make, n) { var list = []; for (var i = 1; i <= (n || 2); i++) { list.push(make(i)); } return list; }
     function groupOf(over) { var card = one(over); assert.ok(card.items.length >= 2, card.title); return card; }
 
-    var renames = groupOf({ plan: { held: twice(function (i) {
-        return { type: "changePath", rel: "n" + i + ".mov", fromRel: "o" + i + ".mov", matchedBy: "size-time", folderId: "f-foot" };
-    }, 5) } });
-    assert.equal(renames.title, "5 files were renamed or moved in Footage");
-    assert.deepEqual(labels(renames), ["Follow all 5", "Add all as new clips", "Review each…"]);
-
-    var bins = groupOf({ plan: { held: twice(function (i) { return { type: "removeBin", binPath: "Footage/D" + i, folderId: "f-foot" }; }, 3) } });
-    assert.equal(bins.title, "3 folders were deleted from Footage");
-    assert.deepEqual(labels(bins), ["Delete all 3 bins", "Keep them", "Review each…"]);
-
-    function seq(i) { return { type: "extendSequence", name: "r" + i + "_####.png", fromFrames: 1, frames: 9, seqKey: "r" + i, folderId: "f-rend" }; }
-    var two = groupOf({ plan: { held: twice(seq, 2) } });
-    assert.equal(two.title, "2 image sequences grew in Renders");
-    assert.deepEqual(labels(two), ["Update both", "Leave them", "Review each…"]);
-    assert.deepEqual(labels(groupOf({ plan: { held: twice(seq, 3) } })), ["Update all 3", "Leave them", "Review each…"]);
-
     var wrong = groupOf({ plan: { mismatched: twice(function (i) {
         return { rel: "p" + i + ".png", folderId: "f-foot", detected: "jpeg", suggestExtension: ".jpg" };
     }, 4) } });
@@ -230,21 +149,12 @@ test("two or more cards of the same kind from the same folder are grouped, in th
     }, 3) } });
     assert.deepEqual(labels(unknown), ["Review each…"]);
 
-    var removed = groupOf({ plan: { conflicts: twice(function (i) { return { kind: "removed-in-project", rel: "t" + i + ".mp4", folderId: "f-foot" }; }, 6) } });
-    assert.equal(removed.title, "You removed 6 files of Footage from the project");
-    assert.deepEqual(labels(removed), ["Import them again", "Leave them out", "Review each…"]);
-
     var failed = groupOf({ plan: { flagged: twice(function (i) { return { rel: "d" + i + ".mov", folderId: "f-foot", attempts: 3, lastError: "" }; }, 3) } });
     assert.equal(failed.title, "Couldn't import 3 files from Footage");
     assert.deepEqual(labels(failed), ["Try again", "Copy details", "Review each…"]);
     /* Review each… opens the single cards, with their own buttons. */
     assert.equal(failed.items[0].title, "Couldn't import d1.mov");
     assert.deepEqual(labels(failed.items[0]), ["Try again", "Copy details", "Show in Explorer"]);
-});
-
-test("a big import, a deleted bin and stop watching are never grouped", function () {
-    var entries = build({ plan: { held: [{ type: "bigImport", count: 201, examples: [], folderId: "f-foot" }, { type: "bigImport", count: 300, examples: [], folderId: "f-foot" }] } });
-    assert.equal(entries.length, 2);
 });
 
 test("a loop error is an entry with Try again and Copy details", function () {
@@ -256,26 +166,21 @@ test("a loop error is an entry with Try again and Copy details", function () {
 
 /* One example of every kind build() can return (checked against needsyou.js by reading it). */
 test("every entry of every kind has at least one answer", function () {
-    var refused = removal("r.mov");
-    refused.inUseRefused = true;
+    var held = [removal("a.mov")];
     var entries = build({
         folders: [{ id: "f-foot", name: "Footage", settings: {} }, { id: "f-gone", name: "Gone", binDeleted: true }],
         unwatch: [{ id: "f-old", label: "Old", items: 1, bins: 0, refused: [] }],
         lastError: "boom",
         plan: {
-            held: [removal("a.mov"), refused,
-                   { type: "changePath", rel: "n.mov", fromRel: "o.mov", folderId: "f-foot" },
-                   { type: "removeBin", binPath: "Footage/D", folderId: "f-foot" },
-                   { type: "extendSequence", name: "s_##.png", fromFrames: 1, frames: 2, seqKey: "s", folderId: "f-foot" },
-                   { type: "bigImport", count: 201, examples: [], folderId: "f-foot" }],
+            held: held,
+            massRemoval: { kind: "massRemoval", count: 11, actions: held },
             mismatched: [{ rel: "m.png", folderId: "f-foot", detected: "jpeg" }],
             conflicts: [{ kind: "removed-in-project", rel: "x.mp4", folderId: "f-foot" }],
             flagged: [{ rel: "g.mov", folderId: "f-foot", attempts: 3 }]
         }
     });
     var kinds = entries.map(function (e) { return e.kind; }).sort();
-    assert.deepEqual(kinds, ["bigImport", "binDeleted", "deletedFolder", "error", "gaveUp", "grownSequence", "mismatched",
-                             "removal", "removeRefused", "removedInProject", "rename", "unwatch"]);
+    assert.deepEqual(kinds, ["binDeleted", "error", "gaveUp", "massRemoval", "mismatched", "unwatch"]);
     entries.forEach(function (e) { assert.ok(e.answers.length >= 1, e.kind + " has an answer"); });
 });
 

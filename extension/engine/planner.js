@@ -195,11 +195,6 @@ function withRenames(state, renames) {
    back to remove + import, which is slower but never wrong. */
 function sizeTimeKey(size, mtimeMs) { return size + ":" + mtimeMs; }
 
-/* The fingerprint of a question about a bin: bins have no size or mtime to speak of, and a bin that
-   is not empty is refused by the host anyway, so "this bin is empty and no longer on disk" is the
-   whole identity of the question. */
-var BIN_FINGERPRINT = "bin-empty";
-
 /**
  * @param {object} input
  * @param {object} input.snapshot   scanner output: { root, files: { rel: {size, mtimeMs} } }
@@ -356,11 +351,6 @@ function plan(input) {
         var from = candidates[0];
         if (renameTo[from]) { return; }                         /* already claimed */
 
-        /* If you already said no to re-pointing this one, it falls back to a plain import instead:
-           a new item beside the old one, which is slower and untidier but cannot mis-point a link. */
-        var answered = approvals[rel];
-        if (answered && answered.fingerprint === key && answered.decision === "deny") { return; }
-
         renameFrom[rel] = from;
         renameTo[from] = rel;
     });
@@ -368,7 +358,7 @@ function plan(input) {
     /* A move the memory never saw: the project has an item under this folder whose file is gone
        from disk (offline in Premiere) and that the mirror has no record of, so the size+mtime match
        above cannot see it. A new file with the same name is then almost certainly that file, moved.
-       Only a unique match on both sides counts, and it is still only a question. */
+       Only a unique match on both sides counts. */
     var appearedByName = {};
     Object.keys(appeared).forEach(function (rel) {
         var name = paths.normalizeForCompare(path.basename(rel));
@@ -391,9 +381,6 @@ function plan(input) {
         var rel = news[0];
         var from = olds[0].rel;
         if (renameFrom[rel] || renameTo[from]) { return; }
-        var answered = approvals[rel];
-        if (answered && answered.decision === "deny" &&
-            answered.fingerprint === sizeTimeKey(appeared[rel].size, appeared[rel].mtimeMs)) { return; }
         vanished[from] = { item: olds[0].item, byName: true };
         renameFrom[rel] = from;
         renameTo[from] = rel;
@@ -431,15 +418,11 @@ function plan(input) {
         }
 
         if (!item) {
-            /* A rename lands here: re-point the existing project item, keeping timeline references. */
+            /* A rename lands here: re-point the existing project item, keeping timeline references.
+               Followed with no question (ADR 0007). */
             if (renameFrom[rel]) {
                 var source = vanished[renameFrom[rel]];
                 var oldMediaPath = mediaPathFor(renameFrom[rel]);
-                /* A rename is a re-point of an item you already have, so it is a question, not a
-                   chore: the identity here is the NEW file's size and mtime. */
-                var renameAnswer = approvals[rel];
-                var renameDecision = renameAnswer && renameAnswer.fingerprint === sizeTimeKey(entry.size, entry.mtimeMs)
-                    ? renameAnswer.decision : null;
                 stats.renames++;
                 actions.push({
                     type: "changePath",
@@ -450,8 +433,6 @@ function plan(input) {
                     oldMediaPath: oldMediaPath,
                     mediaPath: mediaPath,
                     fingerprint: sizeTimeKey(entry.size, entry.mtimeMs),
-                    needsApproval: renameDecision !== "approve",
-                    approved: renameDecision === "approve",
                     update: {
                         rel: rel,
                         removeRel: renameFrom[rel],
@@ -464,8 +445,8 @@ function plan(input) {
             }
 
             if (tracked) {
-                /* The file is on disk, the mirror recorded it, but no project item points at it.
-                   Never guess between "you deleted it" and "it was re-pointed" - ask. */
+                /* The file is on disk, the mirror recorded it, but no project item points at it:
+                   you removed it in Premiere. It is left out, with no question (D12). */
                 conflicts.push({
                     kind: "removed-in-project",
                     rel: rel,
@@ -494,8 +475,9 @@ function plan(input) {
         }
 
         /* Present in the project. */
-        if (!tracked) {
-            /* Adoption: record it exactly where it is. Never re-filed, never asked about. */
+        if (!tracked || (state.leftOut && state.leftOut[rel])) {
+            /* Adoption: record it exactly where it is. Never re-filed, never asked about. A file
+               left out and dragged back in by hand is adopted the same way (D12). */
             stats.adopts++;
             observations.push({
                 rel: rel,
@@ -580,12 +562,7 @@ function plan(input) {
 
         if (!item) { return; }                                  /* removed in the project: left alone */
         if (run.count > entry.importedFrames) {
-            /* Re-reading the longer range changes a clip you already have, so it is a question. The
-               answer is tied to the frame count, so more frames later ask again. */
-            var fingerprint = String(run.count);
-            var answer = approvals["seq:" + run.key];
-            var decision = answer && answer.fingerprint === fingerprint ? answer.decision : null;
-            if (decision === "deny") { stats.suppressed++; return; }
+            /* The run grew after it was imported: the clip is re-read with no question (ADR 0007). */
             stats.sequenceQuestions++;
             actions.push({
                 type: "extendSequence",
@@ -595,9 +572,6 @@ function plan(input) {
                 mediaPath: mediaPathFor(firstRel),
                 fromFrames: entry.importedFrames,
                 frames: run.count,
-                fingerprint: fingerprint,
-                needsApproval: decision !== "approve",
-                approved: decision === "approve",
                 update: {}
             });
         } else if (run.count < entry.importedFrames) {
@@ -674,7 +648,7 @@ function plan(input) {
                 count: toMove.length,
                 examples: toMove.slice(0, 3).map(function (m) { return m.rel + "  ->  " + (m.target || "(project root)"); }),
                 fingerprint: String(revision),
-                needsApproval: true,
+                needsApproval: true,                     /* re-filing still asks; it goes in phase 8 (R2) */
                 approved: false,
                 update: {}
             });
@@ -722,15 +696,12 @@ function plan(input) {
         var identity = sizeTimeKey(tracked.size, tracked.mtimeMs);
         var answer = approvals[rel];
         var decision = answer && answer.fingerprint === identity ? answer.decision : null;
-        var refusedAsInUse = !!(failures[rel] && /used in a sequence/i.test(failures[rel].lastError || ""));
 
+        /* Kept: a "Keep them" answer, or Premiere refused because a sequence uses it (ADR 0007). */
         if (decision === "deny") { stats.suppressed++; return; }
 
-        /* An approved removal that the host refused because the item sits on a timeline comes back
-           as a question with the "remove it anyway" option - rather than being retried three times
-           and then quietly given up on. */
-        var askAgain = !decision || (decision === "approve" && refusedAsInUse);
-
+        /* No question (ADR 0007). `approved` marks a yes to the mass-removal question, so
+           questions.js does not hold it again. */
         stats.removals++;
         actions.push({
             type: "remove",
@@ -738,10 +709,7 @@ function plan(input) {
             nodeId: item.nodeId,                                /* fresh id, by media path */
             mediaPath: tracked.mediaPath || mediaPathFor(rel),
             fingerprint: identity,
-            needsApproval: askAgain,
-            approved: !askAgain,
-            force: decision === "force",                        /* only a deliberate "Remove anyway" */
-            inUseRefused: refusedAsInUse,
+            approved: decision === "approve",
             update: { rel: rel, remove: true }
         });
     });
@@ -764,58 +732,17 @@ function plan(input) {
         if (removalsBlocked) { return; }
         if (liveBins[binPath]) { return; }
 
-        /* Deleting a bin is the one destructive path this build has never run against a real
-           project, so it is always a question - approving it is what lets it through. */
-        var binAnswer = approvals["bin:" + binPath];
-        var binDecision = binAnswer && binAnswer.fingerprint === BIN_FINGERPRINT ? binAnswer.decision : null;
-        if (binDecision === "deny") { stats.suppressed++; return; }
-
+        /* Deleted with no question (ADR 0007): only bins the mirror made, and the host refuses one
+           that is not empty. */
         stats.binsToRemove++;
         actions.push({
             type: "removeBin",
             binPath: binPath,
-            fingerprint: BIN_FINGERPRINT,
-            needsApproval: !binDecision,
-            approved: binDecision === "approve",
             update: { binPath: binPath, removeBin: true }
         });
     });
 
     folderBins(snapshot, settings, aliases).forEach(needBin);
-
-    /* ---------- 4. a big import asks first (L5, ADR 0005) ---------- */
-    /* A folder the mirror has never put anything in, with more new files than bigImportFiles: one
-       question before any bin is made, because a wrong setting on a big folder leaves many bins to
-       clean up by hand. Files already in the project still count as adopted, but they are written
-       down only after the yes: otherwise the next check would see a folder it has imported into and
-       go ahead without asking. */
-    function isImport(a) { return a.type === "import" || a.type === "importSequence"; }
-    var adding = actions.filter(isImport);
-    var bigAnswer = approvals.bigImport;
-    if (!Object.keys(state.files).length && adding.length > config.bigImportFiles &&
-        !(bigAnswer && bigAnswer.decision === "approve")) {
-        var firstIn = {};
-        adding.map(function (a) { return a.rel || ""; }).sort().forEach(function (rel) {
-            var bin = adding.filter(function (a) { return a.rel === rel; })[0].binPath;
-            if (!(bin in firstIn)) { firstIn[bin] = rel.split("/").pop(); }
-        });
-        var bins = Object.keys(firstIn).sort();
-        var topBin = mapping.binPathFor(settings, "loose-file", aliases);
-        actions = actions.filter(function (a) { return !isImport(a); });
-        neededBins = {};
-        observations.length = 0;
-        stats.imports = 0;
-        actions.push({
-            type: "bigImport",
-            count: adding.length,
-            examples: bins.slice(0, 3).map(function (bin) { return { binPath: bin, name: firstIn[bin] }; }),
-            subfolderBins: bins.filter(function (bin) { return bin !== topBin; }).length,
-            fingerprint: "",
-            needsApproval: true,
-            approved: false,
-            update: {}
-        });
-    }
 
     /* ---------- order ---------- */
     var ensureBins = Object.keys(neededBins).sort(function (a, b) {
@@ -865,6 +792,5 @@ module.exports = {
     isSettled: isSettled,
     binExistsOnDisk: binExistsOnDisk,
     binsOnDisk: binsOnDisk,
-    sizeTimeKey: sizeTimeKey,
-    BIN_FINGERPRINT: BIN_FINGERPRINT
+    sizeTimeKey: sizeTimeKey
 };

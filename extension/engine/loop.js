@@ -10,9 +10,9 @@
  *   2. A WORK BUDGET per cycle: at most budgetActions actions, measured against budgetMs. Twenty
  *      imports blocked Premiere's UI for 1.9-3.1 s on a real project, so the chunk shrinks itself
  *      when a chunk turns out slow and grows back when the machine is keeping up.
- *   3. ONLY ADDITIVE WORK runs on its own (config.autoApply). Removals, re-points after a rename and
- *      bin deletions go to the panel's approval list and wait for a human. The dangerous
- *      ExtendScript paths have never run in a real project, so nothing dangerous runs unattended.
+ *   3. SAFE WORK runs on its own (config.autoApply, ADR 0007): imports, re-points after a rename,
+ *      removals of unused items whose files were deleted, empty bin deletions. More than 10
+ *      removals at once wait for one answer (questions.js).
  *   4. EVERY WATCH FOLDER, ONE CYCLE, ONE BUDGET. Each enabled folder is scanned and planned, the
  *      project is walked once, and the plans are merged (all bins first). The budget is shared, and
  *      the cycle after one that ran out inside a folder starts at the next folder, so one big folder
@@ -32,6 +32,8 @@
  *      safety-scan interval.
  */
 "use strict";
+
+var questions = require("./questions");
 
 /*
  * May this action run unattended?
@@ -395,9 +397,12 @@ function createLoop(options) {
                     entries.push({ folder: s.folder, snapshot: s.snapshot, plan: folderPlan });
                 });
                 timings.planMs = now() - planStart;
+                /* D11: more than 10 removals across the whole project are held as one question. */
+                var mass = questions.massRemoval(mergePlans(entries));
+                mass.plan.massRemoval = mass.question;
                 return {
                     entries: entries,
-                    plan: mergePlans(entries),
+                    plan: mass.plan,
                     snapshot: entries.length ? entries[0].snapshot : { scannedAt: now(), files: {} },
                     project: project,
                     timings: timings

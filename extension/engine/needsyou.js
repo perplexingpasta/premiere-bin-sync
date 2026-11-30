@@ -8,7 +8,7 @@
  *
  * The words live here, not in ui.js, so they are tested without the DOM. They come from
  * docs/design/screens.md section 5, and from the user's answers of 2026-11-28 where it has none.
- * `actions` are what an answer acts on (the planner's held actions, or gave-up files); the panel
+ * `actions` are what an answer acts on (the held removals, or gave-up files); the panel
  * answers each of them through its one answer path, so a group is no new way to answer.
  *
  * Pure: no I/O, no DOM.
@@ -35,82 +35,14 @@ function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); 
 /* "Footage/Day3" -> "Footage ▸ Day3" */
 function binWords(binPath) { return String(binPath || "").split("/").join(" ▸ "); }
 
-/* The folder a file sits in, or the watch folder's name for one at its top. */
-function dirOf(rel, where) {
-    var parts = String(rel || "").split("/");
-    return parts.length > 1 ? parts[parts.length - 2] : where;
-}
-
-/* Where a big import will land, in the words of screens.md section 4. The second line for other
-   settings: user, 2026-11-28. */
-function whereTheyGo(settings, subfolderBins) {
-    var target = settings.target || { kind: "root" };
-    var mode = settings.subfolders || "nest";
-    var place = target.kind === "wrapper" ? "into a new bin \"" + target.binName + "\""
-              : target.kind === "bin" ? "into the bin \"" + target.binPath + "\""
-              : "at the top of the project";
-    if (mode === "flatten") { return "They'll all go " + place + "."; }
-    if (mode === "ignore") { return "They'll go " + place + ". Its subfolders are skipped."; }
-    var kept = subfolderBins === 1 ? "its 1 subfolder kept as a bin" : "its " + subfolderBins + " subfolders kept as bins";
-    if (!subfolderBins) { return "They'll go " + place + "."; }
-    return "They'll go " + place + ", with " + kept + (target.kind === "root" ? "" : " inside it") + ".";
-}
-
-function card(kind, key, action, title, detail, answers) {
-    return { key: kind + ":" + action.folderId + ":" + key, kind: kind, folderId: action.folderId, title: title,
-             detail: detail, items: [], answers: answers, actions: [action] };
-}
-
-function yesNo(yes, no) {
-    return [{ label: yes, decision: "approve", primary: true }, { label: no, decision: "deny" }];
-}
-
-/* One card per question, before grouping. */
-function single(action, folders) {
-    var where = folderName(folders, action.folderId);
-    if (action.type === "changePath") {
-        var moved = action.matchedBy === "name";
-        return card("rename", action.rel, action,
-            moved ? baseName(action.rel) + " moved from " + dirOf(action.fromRel, where) + " to " + dirOf(action.rel, where) + " in " + where
-                  : baseName(action.fromRel) + " was renamed to " + baseName(action.rel) + " in " + where,
-            "Following the " + (moved ? "move" : "rename") + " keeps every clip in your sequences linked. Otherwise it's " +
-                "added as a new clip and the old one goes offline.",
-            yesNo(moved ? "Follow the move" : "Follow the rename", "Add as a new clip"));
-    }
-    if (action.type === "removeBin") {
-        return card("deletedFolder", action.binPath, action,
-            "The folder " + baseName(action.binPath) + " was deleted from " + where,
-            "Its bin \"" + binWords(action.binPath) + "\" is still in your project. Delete the bin too?",
-            yesNo("Delete the bin", "Keep it"));
-    }
-    if (action.type === "extendSequence") {
-        return card("grownSequence", action.seqKey, action,
-            action.name + " grew from " + action.fromFrames + " to " + action.frames + " frames",
-            "The clip in your project still has " + action.fromFrames + " frames. Updating it keeps the same clip. Clips " +
-                "already in a sequence keep their length.",
-            yesNo("Update the clip", "Leave it"));
-    }
-    /* A re-file is asked in the folder's settings, at the moment of the change (L12), never here. */
-    if (action.type === "bigImport") {
-        var folder = (folders || []).filter(function (f) { return f.id === action.folderId; })[0] || {};
-        var big = card("bigImport", "", action, "Import " + thousands(action.count) + " files from " + where + "?",
-            whereTheyGo(folder.settings || {}, action.subfolderBins || 0),
-            [{ label: "Import", decision: "approve", primary: true }, { label: "Change settings first", decision: "settings" }]);
-        big.examples = (action.examples || []).map(function (e) {
-            return (e.binPath ? binWords(e.binPath) + " ▸ " : "") + e.name;
-        });
-        return big;
-    }
-    if (action.type === "remove" && action.inUseRefused) {
-        return card("removeRefused", action.rel, action, "Premiere kept " + baseName(action.rel) + " because it's used in a sequence",
-            "Removing it anyway also takes its clips out of every sequence that uses it.",
-            [{ label: "Remove anyway", decision: "force", primary: true }, { label: "Keep it", decision: "deny" }]);
-    }
-    if (action.type === "remove") {
-        return card("removal", action.rel, action, baseName(action.rel) + " was deleted from " + where,
-            "It's still in your project. Remove it from the project too?", yesNo("Remove it", "Keep it"));
-    }
-    return null;
+/* D11, screens.md section 5: more than 10 removals due at once, held as one question. */
+function massRemovalCard(q) {
+    return { key: "massRemoval", kind: "massRemoval", folderId: null,
+             title: thousands(q.count) + " files were deleted from disk",
+             detail: "Remove their items from the project? Items used in a sequence are always kept.",
+             items: [], actions: q.actions,
+             answers: [{ label: "Remove " + thousands(q.count) + " items", decision: "approve", primary: true },
+                       { label: "Keep them", decision: "deny" }] };
 }
 
 /*
@@ -118,31 +50,6 @@ function single(action, folders) {
  * "Grouping"). Its answers act on all of them; Review each… opens the single cards.
  */
 var GROUPS = {
-    removal: {
-        title: function (n, where) { return n + " files were deleted from " + where; },
-        detail: "They're still in your project. Remove them from the project too?",
-        answers: function (n) {
-            return [{ label: "Remove all " + n, decision: "approve", primary: true }, { label: "Keep all", decision: "deny" }];
-        },
-        /* The review list's lines: the file's path, Remove and Keep. */
-        item: function (entry) {
-            return { key: entry.key, kind: entry.kind, folderId: entry.folderId, title: entry.actions[0].rel, detail: "",
-                     items: [], actions: entry.actions,
-                     answers: [{ label: "Remove", decision: "approve" }, { label: "Keep", decision: "deny" }] };
-        }
-    },
-    rename: {
-        title: function (n, where) { return n + " files were renamed or moved in " + where; },
-        answers: function (n) { return yesNo("Follow all " + n, "Add all as new clips"); }
-    },
-    deletedFolder: {
-        title: function (n, where) { return n + " folders were deleted from " + where; },
-        answers: function (n) { return yesNo("Delete all " + n + " bins", "Keep them"); }
-    },
-    grownSequence: {
-        title: function (n, where) { return n + " image sequences grew in " + where; },
-        answers: function (n) { return yesNo(n === 2 ? "Update both" : "Update all " + n, "Leave them"); }
-    },
     mismatched: {
         title: function (n, where) { return n + " files in " + where + " have the wrong extension"; },
         /* Only when every one of them has a known fix (screens.md section 5). */
@@ -154,13 +61,6 @@ var GROUPS = {
         note: function (list) {
             var refused = list.filter(function (e) { return e.note; }).length;
             return refused ? "Couldn't rename " + refused + " of them. Review each… says why." : "";
-        }
-    },
-    removedInProject: {
-        title: function (n, where) { return "You removed " + n + " files of " + where + " from the project"; },
-        answers: function () {
-            return [{ label: "Import them again", decision: "importAgain" },
-                    { label: "Leave them out", decision: "leaveOut" }];
         }
     },
     gaveUp: {
@@ -261,21 +161,6 @@ function mismatched(entry, refused) {
     return card;
 }
 
-/* Needs a look: only "removed in project" is asked. A moved item stays where it was put (L10). */
-function removedInProject(entry, folders) {
-    return {
-        key: "removedInProject:" + entry.folderId + ":" + entry.rel,
-        kind: "removedInProject",
-        folderId: entry.folderId,
-        title: "You removed " + baseName(entry.rel) + " from the project",
-        detail: "The file is still in " + folderName(folders, entry.folderId) + ". Bin Sync won't add it back unless you say so.",
-        items: [],
-        answers: [{ label: "Import it again", decision: "importAgain" },
-                  { label: "Leave it out", decision: "leaveOut" }],
-        actions: [entry]
-    };
-}
-
 /* "You stopped watching Footage": keep its items, or remove them (D11). */
 function unwatchCard(q) {
     var answers = [{ label: "Keep everything", decision: "keep", primary: true }];
@@ -339,17 +224,10 @@ function build(input) {
     }
     (input.unwatch || []).forEach(function (q) { cards.push(unwatchCard(q)); });
     (input.folders || []).forEach(function (row) { if (row.binDeleted) { cards.push(binDeletedCard(row, input.memory)); } });
-    (plan.held || []).forEach(function (action) {
-        var entry = single(action, input.folders);
-        if (entry) { cards.push(entry); }
-    });
+    if (plan.massRemoval) { cards.push(massRemovalCard(plan.massRemoval)); }
     (plan.mismatched || []).forEach(function (entry) {
         if (answeredBefore(input.memory, entry, "ignored")) { return; }
         cards.push(mismatched(entry, input.renameRefused));
-    });
-    (plan.conflicts || []).forEach(function (entry) {
-        if (entry.kind !== "removed-in-project" || answeredBefore(input.memory, entry, "leftOut")) { return; }
-        cards.push(removedInProject(entry, input.folders));
     });
     (plan.flagged || []).forEach(function (entry) { cards.push(gaveUp(entry)); });
     return grouped(cards, input.folders);

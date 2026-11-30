@@ -25,8 +25,9 @@
  *   absent[rel]       since when, and for how many consecutive scans, a recorded file has been
  *                     missing from disk. Persisted, so restarting the panel cannot restart - or
  *                     short-circuit - the grace period before a removal is believed.
- *   approvals[rel]    your answer to a question the mirror asked (approve / deny / force), together
- *                     with the file identity it was asked about.
+ *   approvals[rel]    your answer to a question the mirror asked (approve / deny), together with the
+ *                     file identity it was asked about. "deny" on a removal = kept: a "Keep them"
+ *                     answer, or Premiere refused because a sequence uses the item (ADR 0007).
  *   sequences[key]    one entry per run of numbered stills (sequences.js): its frame count, a
  *                     signature of its frames, since when it has been quiet, and how many frames the
  *                     project's clip was made from (importedFrames, 0 = not imported yet).
@@ -37,8 +38,8 @@
  *                     folder is paused and asks Recreate / Stop watching (D13).
  *   ignored           { rel: "size:mtime" }: mismatched files you said Ignore to. A file that changed
  *                     is asked about again (the rule ADR 0004 uses for answers).
- *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project and said
- *                     Leave it out to. The same rule: a file that changed is asked about again.
+ *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project. They are
+ *                     never imported again; an item at that path back in the project clears it (D12).
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *   pausedAt          when someone pressed "Pause this folder only"; 0 = not paused. Kept here, on this
@@ -235,14 +236,16 @@ function forget(stateDir, projectPath) {
  * work is counted against the path instead, so the planner can stop retrying it and flag it.
  *
  * @param {object} block        memory.folders[id]
- * @param {object} planResult   as returned by planner.plan(). Only `actions`, `observations` and
- *                              `mismatched` are read: the counters follow what the host CONFIRMED.
+ * @param {object} planResult   as returned by planner.plan(). Only `actions`, `observations`,
+ *                              `conflicts` and `mismatched` are read: the counters follow what the
+ *                              host CONFIRMED.
  * @param {object} hostResults  { "<actionIndex>": { status, payload } } for every action attempted
  * @param {object} snapshot     the snapshot the plan was built from
  * @param {object} [counters]   the project's counters (memory.counters); omitted, nothing is counted
  */
 function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
-    var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, revisionSettled: false };
+    var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, revisionSettled: false, kept: [],
+                    leftOut: [] };
     var now = Date.now();
     var tally = counters || emptyCounters();
 
@@ -288,7 +291,15 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
 
     (planResult.observations || []).forEach(function (observation) {
         remember(observation.rel, observation, observation.size, observation.mtimeMs);
+        delete block.leftOut[observation.rel];                  /* back in the project: tracked again */
         applied.observations++;
+    });
+
+    /* An item you removed in Premiere stays out (D12): marked once, no question. */
+    (planResult.conflicts || []).forEach(function (conflict) {
+        if (conflict.kind !== "removed-in-project" || block.leftOut[conflict.rel] !== undefined) { return; }
+        block.leftOut[conflict.rel] = conflict.fingerprint;
+        applied.leftOut.push(conflict.rel);
     });
 
     /* Each run's quiet clock, every cycle (it is how a run becomes ready). Counted only when it
@@ -321,6 +332,15 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         /* Host contract: an import that cannot report which item it produced did not land.
            Treating it as success would remember an item that does not exist. */
         if (action.type === "import" && ok && !(result && result.payload)) { ok = false; }
+
+        /* Premiere refused because a sequence uses the item: kept, the same record "Keep them" makes,
+           so it is never tried again and never asked (ADR 0007). Not a failure. */
+        if (action.type === "remove" && status === "refuse" && /used in a sequence/i.test((result && result.payload) || "")) {
+            setApproval(block, action.rel, "deny", action.fingerprint, "used in a sequence");
+            delete block.failures[action.rel];
+            applied.kept.push(action.rel);
+            return;
+        }
 
         if (!ok) {
             applied.failed++;
@@ -457,7 +477,7 @@ function updateAbsence(block, snapshot, now) {
 /* Your answer to a question the mirror asked, remembered until the situation changes. */
 function setApproval(block, rel, decision, fingerprint, reason) {
     block.approvals[rel] = {
-        decision: decision,                 /* "approve" | "deny" | "force" */
+        decision: decision,                 /* "approve" | "deny" */
         fingerprint: fingerprint || "",
         reason: reason || "",
         at: Date.now()

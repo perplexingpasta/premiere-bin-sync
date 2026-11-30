@@ -36,9 +36,11 @@ test("every clickable thing ui.js makes is a <button> or a link", async function
         var found = clickableNonButtons(app);
         assert.ok(app.byId.folders.firstChild, "a folder row is drawn");
 
-        /* A grouped Needs you card, with its Review each… list open. */
-        fs.unlinkSync(path.join(app.root, "Footage", "a.mov"));
-        fs.unlinkSync(path.join(app.root, "Footage", "b.mov"));
+        /* A grouped Needs you card, with its Review each… list open: two JPEGs under a .png name
+           (removals no longer ask, ADR 0007). */
+        var jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+        fs.writeFileSync(path.join(app.root, "Footage", "x.png"), jpeg);
+        fs.writeFileSync(path.join(app.root, "Footage", "y.png"), jpeg);
         await waitFor("the question", function () {
             app.byId.btnScan.onclick();
             return findButton(app.byId.needsYou, "Review each…");

@@ -195,9 +195,11 @@
             } else if (action.type === "refresh") {
                 refreshed++;
             } else if (action.type === "remove") {
-                removed++;                              /* removals only ever run after a yes (ADR 0004) */
+                removed++;
             } else if (action.type === "changePath") {
                 activity("Followed your rename: " + path.basename(action.fromRel) + " → " + path.basename(action.rel), "good");
+            } else if (action.type === "removeBin") {
+                activity("Deleted the empty bin " + action.binPath.split("/").pop() + " (its folder is gone)", "good");
             }
         });
         var name = path.basename(ctx.resolved.root) || ctx.label;
@@ -208,7 +210,7 @@
         if (refreshed) {
             activity("Refreshed " + (refreshed === 1 ? "1 clip whose file changed" : refreshed + " clips whose files changed"), "good");
         }
-        if (removed) { activity("Removed " + plural(removed, "item", "items") + " from the project (you said yes)", "good"); }
+        if (removed) { activity("Removed " + plural(removed, "item whose file was", "items whose files were") + " deleted", "good"); }
     }
 
     /* A note about a file (corrupt, newer version, collision) is worth saying once, not every cycle. */
@@ -226,6 +228,7 @@
         if (!last) { return null; }
         return {
             plan: last.plan,
+            massRemoval: last.plan.massRemoval || null,
             actions: last.plan.actions,
             auto: last.auto,
             held: last.held,
@@ -243,10 +246,6 @@
     function foldersForUi(status) {
         var offline = {};
         (status.folders || []).forEach(function (f) { if (f.state === "offline") { offline[f.id] = true; } });
-        /* A big import waiting for its OK (screens.md section 4): its row says so, with the count. */
-        var waiting = {};
-        var planView = currentPlanView();
-        ((planView && planView.held) || []).forEach(function (a) { if (a.type === "bigImport") { waiting[a.folderId] = a.count; } });
         var list = folderView.list.map(function (entry) {
             var copy = {};
             Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
@@ -254,7 +253,6 @@
             /* What the mirror has of this folder in the project (kept as it is while offline). */
             var block = memory && memory.folders ? memory.folders[copy.id] : null;
             copy.files = block && block.files ? Object.keys(block.files).length : 0;
-            if (waiting[copy.id]) { copy.waiting = waiting[copy.id]; }
             return copy;
         });
         var note = folderView.note;
@@ -287,8 +285,7 @@
             status: status,
             binding: binding,
             folders: folders,
-            /* The one Needs you list (plan phase 3). "Remove anyway" is only offered once Premiere has
-               refused a removal because the item is used in a sequence: an informed choice, not a guess. */
+            /* The one Needs you list (plan phase 3). */
             needsYou: modules.needsyou.build({
                 plan: currentPlanView() || {},
                 unwatch: unwatchQuestions(),
@@ -656,10 +653,13 @@
            an item already in the project is never tracked and gets re-adopted every cycle. */
         var applied = modules.memory.applyPlanResult(block,
             { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
+              conflicts: plan.conflicts || [],
               sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
         reportCheck(ctx, actions, results);
+        applied.kept.forEach(function (rel) { activity("Kept " + path.basename(rel) + ": it's used in a sequence", ""); });
+        applied.leftOut.forEach(function (rel) { activity("Left out " + path.basename(rel) + ": you removed it in Premiere", ""); });
         reportGaveUp(plan.flagged);
         (plan.binRenames || []).forEach(function (r) {
             log("Following your rename: " + r.from + " → " + r.to + (Object.keys(contexts).length > 1 ? " (" + ctx.label + ")" : ""), "good");
@@ -670,8 +670,9 @@
            applied nothing - but then only, so the common case is one write, not two. None of them
            changes the project, so none counts as "changed" (which would schedule a save). */
         if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0 ||
-                                      applied.renamesFollowed > 0 || applied.revisionSettled)) {
-            saveMemory(applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
+                                      applied.renamesFollowed > 0 || applied.revisionSettled || applied.kept.length > 0 ||
+                                      applied.leftOut.length > 0)) {
+            saveMemory(applied.kept.length > 0 ? "an item kept" : applied.leftOut.length > 0 ? "an item left out" : applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
                        applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" : "absence bookkeeping");
         }
         /* L10: an item you moved to another bin stays there. Not a question: one Activity line, once
@@ -789,13 +790,12 @@
     function approvalKey(action) {
         if (action.type === "removeBin") { return "bin:" + action.binPath; }
         if (action.type === "extendSequence") { return "seq:" + action.seqKey; }
-        if (action.type === "bigImport") { return "bigImport"; }
         return action.rel;
     }
 
     /* One answer for every question of a card (a group asks several at once), then one check. */
     function answer(actions, decision) {
-        var whats = { approve: "Approved", deny: "Not doing it", force: "Removing anyway" };
+        var whats = { approve: "Approved", deny: "Not doing it" };
         var answered = 0;
         actions.forEach(function (action) {
             var ctx = contextFor(action.folderId);
@@ -924,34 +924,6 @@
         renderNow();
     }
 
-    /* L10: an item you removed in Premiere, its file still on disk. Forgetting the record of it makes
-       it an untracked file again, and the next check imports it the usual way. */
-    function importAgain(entries) {
-        entries.forEach(function (entry) {
-            var ctx = contextFor(entry.folderId);
-            if (!ctx) { return; }
-            delete ctx.block.files[entry.rel];
-            delete ctx.block.absent[entry.rel];
-            delete ctx.block.leftOut[entry.rel];
-            log("Importing " + entry.rel + " again", "");
-        });
-        saveMemory("Import it again");
-        createTheLoop().tick().then(renderNow, renderNow);
-    }
-
-    /* L10: the item stays out of the project. Remembered against the file as it is now, so a file
-       that changes is asked about again. */
-    function leaveOut(entries) {
-        entries.forEach(function (entry) {
-            var ctx = contextFor(entry.folderId);
-            if (!ctx) { return; }
-            ctx.block.leftOut[entry.rel] = entry.fingerprint;
-            log("Leaving " + entry.rel + " out of the project", "");
-        });
-        saveMemory("Leave it out");
-        renderNow();
-    }
-
     /* Shows the file; it answers nothing, so the card's buttons stay usable (false). */
     function showInExplorer(entry) {
         var ctx = entry ? contextFor(entry.folderId) : null;
@@ -962,12 +934,10 @@
     /* A card's answer (engine/needsyou.js names them), sent down the path that already does it. */
     function answerCard(entry, choice) {
         switch (choice.decision) {
-        case "approve": case "deny": case "force": return answer(entry.actions, choice.decision);
+        case "approve": case "deny": return answer(entry.actions, choice.decision);
         case "retry": return retry(entry.actions);
         case "renameForMe": return renameForMe(entry.actions);
         case "ignore": return ignore(entry.actions);
-        case "importAgain": return importAgain(entry.actions);
-        case "leaveOut": return leaveOut(entry.actions);
         case "showInExplorer": return showInExplorer(entry.actions[0]);
         case "copyDetails": return copyDetails(entry.actions);
         case "scan": return scanNow();
