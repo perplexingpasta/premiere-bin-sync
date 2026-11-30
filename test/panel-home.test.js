@@ -34,7 +34,7 @@ test("a project in \"1 - Project Files\" mirrors the folder above it: bins at th
         assert.ok(app.context.itemAt("2 - Footages/BROLL", "b.mov"), "b.mov is in 2 - Footages/BROLL");
         assert.equal(fs.existsSync(sidecarOf(app)), false, "no sidecar was written");
         assert.ok(!/need/i.test(panel.statusOf(app)), "no question: " + panel.statusOf(app));
-        assert.equal(panel.isShown(app.byId.needsYou), false, "nothing waits for an answer");
+        assert.equal(panel.isShown(app.byId.question), false, "nothing waits for an answer");
     } finally {
         app.stop();
     }
@@ -66,7 +66,7 @@ test("a project saved straight in a folder (no \"Project Files\") mirrors that f
 
 /* ---------- a risky home folder asks once (D6) ---------- */
 
-function question(app) { return panel.isShown(app.byId.needsYou) ? panel.textOf(app.byId.needsYou) : ""; }
+function question(app) { return panel.questionText(app); }
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
 test("a home folder on the Desktop asks \"Copy everything in Desktop into this project?\" and copies nothing until Copy it", async function () {
@@ -84,7 +84,7 @@ test("a home folder on the Desktop asks \"Copy everything in Desktop into this p
         assert.equal(app.context.allClips().length, 0, "nothing copied before the answer");
         assert.equal(app.context.allBins().length, 0, "and no bins made");
 
-        panel.findButton(app.byId.needsYou, "Copy it").onclick();
+        panel.findButton(app.byId.question, "Copy it").onclick();
         await waitFor("both files to come in", function () { return app.context.allClips().length === 2; }, 8000);
         var doc = JSON.parse(fs.readFileSync(path.join(desktop, "Ad.binsync.json"), "utf8"));
         assert.deepEqual(doc.home, { enabled: true, riskyAccepted: "Desktop" });
@@ -106,7 +106,7 @@ test("Don't copy switches the home folder off: nothing comes in, and the status 
                      specialFolders: { Desktop: desktop } });
     try {
         await waitFor("the question", function () { return /Copy everything in Desktop/.test(question(app)); }, 5000);
-        panel.findButton(app.byId.needsYou, "Don't copy").onclick();
+        panel.findButton(app.byId.question, "Don't copy").onclick();
         await panel.waitForStatus(app, function (s) { return s === "Not copying anything"; }, "Not copying anything");
         assert.equal(panel.textOf(app.byId.statusText), "Turn the home folder back on, or add a folder.");
         var doc = JSON.parse(fs.readFileSync(path.join(desktop, "Ad.binsync.json"), "utf8"));

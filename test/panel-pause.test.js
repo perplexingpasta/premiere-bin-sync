@@ -25,19 +25,19 @@ function newFile(app, rel) {
 }
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-test("Pause stops the mirror and the status says Paused, with the time it was paused", async function () {
+/* Phase 7: screens.md section 7 has no "Paused since…" line; the box turns warm instead. */
+test("Pause stops the mirror and the status says Paused, in a warm box", async function () {
     var clock = { now: new Date(2030, 10, 28, 10, 42, 0).getTime() };
     var app = bootRunning({ clock: clock });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("Up to date", function () { return line(app) === "Up to date"; });
+        await waitFor("All synced", function () { return line(app) === "All synced"; });
         assert.equal(textOf(app.byId.btnPause), "Pause");
 
         app.byId.btnPause.onclick();
         await waitFor("Paused", function () { return line(app) === "Paused"; });
-        assert.equal(detail(app), "Nothing new is added while paused. It stays paused for this project until you " +
-                                  "press Resume, even after closing Premiere.");
-        assert.equal(textOf(app.byId.statusHint), "Paused since today 10:42");
+        assert.equal(detail(app), "Nothing new is added until you press Resume, even after closing Premiere.");
+        assert.equal(app.byId.status.className, "paused");
         assert.equal(app.byId.statusDot.className, "dot amber");
         assert.equal(textOf(app.byId.btnPause), "Resume", "Resume replaces Pause");
         /* Written once the project is saved (Pause saves it first). */
@@ -84,7 +84,6 @@ test("a paused project stays paused when the panel opens again", async function 
     });
     try {
         await waitFor("Paused", function () { app.supervise(); return line(app) === "Paused"; });
-        assert.equal(textOf(app.byId.statusHint), "Paused since 27 Nov 10:42");
         assert.equal(textOf(app.byId.btnPause), "Resume");
         await quietly(400);
         app.supervise();
@@ -108,7 +107,7 @@ test("Resume starts it again, and files added while paused come in", async funct
 
         app.byId.btnPause.onclick();
         await waitFor("the file added while paused", function () { return app.context.itemAt("SFX", "new.wav"); });
-        await waitFor("Up to date", function () { return line(app) === "Up to date"; });
+        await waitFor("All synced", function () { return line(app) === "All synced"; });
         assert.equal(textOf(app.byId.btnPause), "Pause");
         assert.equal(readMemory(app).pausedAt, 0, "no longer paused for this project");
     } finally {
@@ -116,9 +115,10 @@ test("Resume starts it again, and files added while paused come in", async funct
     }
 });
 
-/* screens.md section 3: the ⋯ menu (role="menu") holds Scan now, Preview changes, Activity and
-   Open log file (L4). It opens from a button named "More". */
-test("the ⋯ menu offers Scan now, Preview changes, Activity and Open log file, and Scan now runs a cycle", async function () {
+/* Rewrites "the ⋯ menu offers Scan now, Preview changes, Activity and Open log file…": the header ⋯
+   menu is gone (plan section 1). Check now and Open log file are under Activity (panel-main "Activity
+   has Check now…"); Preview is gone (R1). What stays is how a menu closes, now a tree row's ⋯ menu. */
+test("a row's ⋯ menu is a menu of menu items, and Escape, a click outside, or a choice closes it", async function () {
     var opened = [];
     var fakeChildProcess = {
         spawn: function (command, args) { opened.push([command, args]); return { unref: function () {} }; }
@@ -126,43 +126,29 @@ test("the ⋯ menu offers Scan now, Preview changes, Activity and Open log file,
     var app = bootRunning({ fakes: { child_process: fakeChildProcess } });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        var more = app.byId.btnMore;
-        assert.equal(more.getAttribute("aria-label"), "More");
-        assert.equal(more.getAttribute("aria-haspopup"), "menu");
-        assert.equal(more.getAttribute("aria-expanded"), "false");
-        var menu = app.byId.moreMenu;
+        await waitFor("the SFX row", function () { return panel.rowNamed(app, "SFX"); });
+        var row = panel.rowNamed(app, "SFX");
+        var menu = panel.byClass(row.item, "menu");
         assert.equal(menu.getAttribute("role"), "menu");
         assert.equal(panel.isShown(menu), false, "closed at first");
 
-        more.onclick();
+        row.more.onclick();
         assert.ok(panel.isShown(menu), "open");
-        assert.equal(more.getAttribute("aria-expanded"), "true");
-        var labels = panel.kidsOf(menu).map(function (b) { return textOf(b); });
-        assert.deepEqual(labels, ["Scan now", "Preview changes", "Activity", "Open log file"]);
         panel.kidsOf(menu).forEach(function (b) { assert.equal(b.getAttribute("role"), "menuitem"); });
 
         app.window.dispatch("keydown", { key: "Escape" });
         assert.equal(panel.isShown(menu), false, "Escape closes it");
-        assert.equal(more.getAttribute("aria-expanded"), "false");
-        more.onclick();
+        assert.equal(row.more.getAttribute("aria-expanded"), "false");
+        row.more.onclick();
+        app.window.dispatch("click", { target: row.more });
+        assert.ok(panel.isShown(menu), "a click on ⋯ itself leaves it to ⋯");
         app.window.dispatch("click", { target: app.byId.statusLine });
         assert.equal(panel.isShown(menu), false, "a click outside closes it");
 
-        more.onclick();
-        panel.findButton(menu, "Open log file").onclick();
+        row.more.onclick();
+        panel.findButton(menu, "Open in Explorer").onclick();
         assert.equal(panel.isShown(menu), false, "choosing closes it");
-        var d = new Date();
-        var day = d.getFullYear() + "-" + (d.getMonth() < 9 ? "0" : "") + (d.getMonth() + 1) + "-" + (d.getDate() < 10 ? "0" : "") + d.getDate();
-        assert.deepEqual(opened, [["explorer.exe", [path.join(app.stateDir, "logs", "panel-" + day + ".log")]]]);
-
-        var before = panel.logFileText(app).split("Scanning now").length;
-        more.onclick();
-        panel.findButton(menu, "Scan now").onclick();
-        await waitFor("a cycle", function () { return panel.logFileText(app).split("Scanning now").length > before; });
-        newFile(app, "SFX/scanned.wav");
-        more.onclick();
-        panel.findButton(menu, "Scan now").onclick();
-        await waitFor("the scan to bring the file in", function () { return app.context.itemAt("SFX", "scanned.wav"); });
+        assert.deepEqual(opened, [["explorer.exe", [path.join(app.root, "SFX")]]]);
     } finally {
         app.stop();
     }

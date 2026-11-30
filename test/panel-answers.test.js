@@ -21,7 +21,7 @@ var panel = require("./helpers/panel");
 var bootFootage = panel.bootFootage;
 var waitFor = panel.waitFor, textOf = panel.textOf, findButton = panel.findButton;
 
-function needsYou(app) { return textOf(app.byId.needsYou); }
+function needsYou(app) { return textOf(app.byId.problemsList); }
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
 /* Delete an item in the mock project, as the user does in Premiere. */
@@ -44,7 +44,7 @@ test("an item moved to another bin in Premiere adds one Activity line and no ent
         for (var i = 0; i < 3; i++) { app.byId.btnScan.onclick(); await quietly(80); }
         assert.equal(panel.logFileText(app).split(line).length, 2, "said once: " + panel.logFileText(app));
         assert.equal(needsYou(app).indexOf("a.mov"), -1, "no entry: " + needsYou(app));
-        assert.equal(panel.statusOf(app), "Up to date");
+        assert.equal(panel.statusOf(app), "All synced");
         assert.ok(app.context.itemAt("Selects", "a.mov"), "it stays where it was put");
     } finally {
         app.stop();
@@ -86,14 +86,14 @@ test("Show in Explorer opens Explorer with the file selected", async function ()
     var windows = fakeWindows();
     var app = await bootWithBroken({ fakes: { child_process: windows.child_process } });
     try {
-        findButton(app.byId.needsYou, "Show in Explorer").onclick();
+        findButton(app.byId.problemsList, "Show in Explorer").onclick();
         var file = path.join(app.root, "Footage", "clip.mov");
         await waitFor("Explorer to be asked", function () { return windows.calls.length === 1; });
         assert.equal(windows.calls[0].command, "explorer.exe");
         assert.deepEqual(windows.calls[0].args, ["/select,\"" + file + "\""]);
         /* Passed as written: Node would otherwise escape the quotes, and Explorer would not find it. */
         assert.equal(windows.calls[0].options.windowsVerbatimArguments, true);
-        assert.ok(findButton(app.byId.needsYou, "Show in Explorer").disabled === false, "the problem is still there");
+        assert.ok(findButton(app.byId.problemsList, "Show in Explorer").disabled === false, "the problem is still there");
     } finally {
         app.stop();
     }
@@ -120,7 +120,7 @@ test("Copy details on a failed check copies the panel version and the error", as
             return needsYou(app).indexOf(text) >= 0;
         }, 8000);
 
-        findButton(app.byId.needsYou, "Copy details").onclick();
+        findButton(app.byId.problemsList, "Copy details").onclick();
         await waitFor("the clipboard to be written", function () { return windows.calls.length === 1; });
         assert.equal(windows.calls[0].command, "clip.exe");
         /* clip.exe reads UTF-16 with a byte order mark, so any file name survives. */
@@ -131,7 +131,7 @@ test("Copy details on a failed check copies the panel version and the error", as
             "Bin Sync " + version + ", Premiere 26.5.1\r\n" +
             "Error: ExtendScript threw: $._BSN_.index().");
         assert.ok(panel.logFileText(app).indexOf("Copied the details") >= 0);
-        assert.equal(findButton(app.byId.needsYou, "Copy details").disabled, false, "the problem is still there");
+        assert.equal(findButton(app.byId.problemsList, "Copy details").disabled, false, "the problem is still there");
         cep.evalScript = real;
     } finally {
         cep.evalScript = real;

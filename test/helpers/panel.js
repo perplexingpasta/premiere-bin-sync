@@ -120,6 +120,7 @@ function makeDom(extensionDir) {
                 return child;
             },
             setAttribute: function (name, value) { attributes[name] = String(value); },
+            removeAttribute: function (name) { delete attributes[name]; },
             getAttribute: function (name) {
                 return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
             },
@@ -419,15 +420,15 @@ function logFileText(env) {
     try { return fs.readFileSync(file, "utf8"); } catch (e) { return ""; }
 }
 
-/* The Activity view's lines, top to bottom: { dot, text, when }. Opens Activity to read them, and
-   goes Back again if it was closed. */
+/* The Activity view's lines, top to bottom: { kind, text, when }. `kind` is the sentence's class:
+   "" plain, "good", "warn" (amber) or "bad" (red). Opens Activity to read them, and goes Back again
+   if it was closed. */
 function activityOf(env) {
     var wasOpen = !env.byId.activityView.hidden;
     env.byId.btnFooterActivity.onclick();
     var lines = kidsOf(env.byId.activityList).map(function (row) {
         var kids = kidsOf(row);
-        var words = kidsOf(kids[1]);
-        return { dot: kids[0].className, text: textOf(words[0]), when: textOf(words[1]) };
+        return { kind: kids[1].className, text: textOf(kids[1]), when: textOf(kids[0]) };
     });
     if (!wasOpen) { env.byId.btnActivityBack.onclick(); }
     return lines;
@@ -458,6 +459,56 @@ function isShown(node) {
         if (at.hidden) { return false; }
     }
     return true;
+}
+
+/* The first node inside `node` (itself included) whose class list has `cls`. */
+function byClass(node, cls) {
+    if (!node) { return null; }
+    if ((" " + (node.className || "") + " ").indexOf(" " + cls + " ") >= 0) { return node; }
+    var kids = kidsOf(node);
+    for (var i = 0; i < kids.length; i++) {
+        var found = byClass(kids[i], cls);
+        if (found) { return found; }
+    }
+    return null;
+}
+
+/*
+ * The bin tree's rows as the user sees them (plan phase 7, screens.md "The bin tree"): only rows not
+ * hidden inside a closed row, top to bottom. Each: { text, name, depth, item, toggle, more }, where
+ * `text` is the row's button text ("2 - Footages 34") and `item` the treeitem around it.
+ */
+function treeRows(app) {
+    var out = [];
+    (function walk(node, depth) {
+        kidsOf(node).forEach(function (child) {
+            if (child.hidden) { return; }
+            if (child.getAttribute && child.getAttribute("role") === "treeitem") {
+                var toggle = byClass(child, "tg");
+                out.push({ text: textOf(toggle), name: textOf(byClass(toggle, "nm")), depth: depth, item: child,
+                           toggle: toggle, more: byClass(child, "more") });
+                walk(child, depth + 1);
+            } else {
+                walk(child, depth);
+            }
+        });
+    })(app.byId.tree, 0);
+    return out;
+}
+
+/* The tree row whose name is `name`. */
+function rowNamed(app, name) {
+    return treeRows(app).filter(function (r) { return r.name === name; })[0] || null;
+}
+
+/* The question box's text, or "" when no question is shown (screens.md sections 5 and 6). */
+function questionText(app) {
+    return isShown(app.byId.question) ? textOf(app.byId.question) : "";
+}
+
+/* The problems line's text, or "" when it is not shown (screens.md section 3). */
+function problemsLine(app) {
+    return isShown(app.byId.btnProblems) ? textOf(app.byId.btnProblems) : "";
 }
 
 /* A project outside ads/ whose sidecar watches <root>/SFX as a wrapper bin "SFX". */
@@ -553,5 +604,10 @@ module.exports = {
     activityOf: activityOf,
     activityTexts: activityTexts,
     findButton: findButton,
-    isShown: isShown
+    isShown: isShown,
+    byClass: byClass,
+    treeRows: treeRows,
+    rowNamed: rowNamed,
+    questionText: questionText,
+    problemsLine: problemsLine
 };

@@ -5,6 +5,10 @@
  * engine, and neither has to be read to understand the other. It is also the only file that has to
  * survive being loaded outside a CEP panel (plain browser, no Node), so it uses no require().
  *
+ * What it draws is docs/design/screens.md (simple redesign phase 7): the status, the problems line,
+ * the question, the bin tree, Settings, Problems and Activity. panel-host.js hands it a view object;
+ * the words of the status come from here, everything else is decided there.
+ *
  * Every value that comes from disk - file names, bin names, error text - is inserted with
  * textContent, never innerHTML. A file called `<img onerror=...>` is a file name, not markup.
  */
@@ -28,455 +32,149 @@
         while (node.firstChild) { node.removeChild(node.firstChild); }
     }
 
-    function setText(id, text, kind) {
-        var node = document.getElementById(id);
+    /* Writes only what changed, so nothing is re-read aloud or redrawn for nothing. */
+    function setText(node, text) {
+        var next = text === undefined || text === null ? "" : String(text);
+        if (node && node.textContent !== next) { node.textContent = next; }
+    }
+    function setAttr(node, name, value) {
         if (!node) { return; }
-        node.textContent = text === undefined || text === null ? "" : String(text);
-        if (kind !== undefined) { node.className = kind; }
+        if (value === null) {
+            if (node.getAttribute(name) !== null && node.removeAttribute) { node.removeAttribute(name); }
+            return;
+        }
+        if (node.getAttribute(name) !== String(value)) { node.setAttribute(name, String(value)); }
+    }
+    function setClass(node, className) { if (node && node.className !== className) { node.className = className; } }
+
+    function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+    function plural(n, word) { return thousands(n) + " " + word + (n === 1 ? "" : "s"); }
+
+    function lastSegment(text) {
+        var parts = String(text || "").split(/[\\\/]+/).filter(function (p) { return p.length > 0; });
+        return parts.length ? parts[parts.length - 1] : String(text || "");
     }
 
+    /* "the project is gone" -> "The project is gone." */
+    function sentence(text) {
+        var s = String(text).replace(/\.?\s*$/, ".");
+        return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    /* Under a minute: "just now". Then "5 min ago", "today 10:42", "27 Nov 10:42" (user, 2026-11-28). */
+    var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    function clockTime(at) {
+        var d = new Date(at);
+        var now = new Date(Date.now());
+        var hm = (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
+        var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+        return (sameDay ? "today" : d.getDate() + " " + MONTHS[d.getMonth()]) + " " + hm;
+    }
+    function ago(at) {
+        var ms = Date.now() - at;
+        if (ms < 60000) { return "just now"; }
+        if (ms < 3600000) { return Math.floor(ms / 60000) + " min ago"; }
+        return clockTime(at);
+    }
+
+    /* Premiere's 16 colour labels: the swatch the panel draws (screens.md "The colour labels"). */
+    var SWATCHES = ["#a68fd9", "#7584e6", "#27b3a2", "#df86e0", "#33a6e3", "#4f9e4f", "#e57a98", "#f0963a",
+                    "#9457c9", "#3a63dd", "#1f8b8b", "#d03c8d", "#c6a26f", "#4cbc57", "#8e5f3e", "#e4cc3d"];
+    var KINDS = [["video", "Video"], ["audio", "Audio"], ["image", "Image"], ["graphic", "Graphic"], ["sequence", "Sequence"]];
+
     function createUi(handlers) {
+        function $(id) { return document.getElementById(id); }
         var els = {
-            needsYou: document.getElementById("needsYou"),
-            needsYouList: document.getElementById("needsYouList"),
-            more: document.getElementById("btnMore"),
-            menu: document.getElementById("moreMenu"),
-            scan: document.getElementById("btnScan"),
-            previewBtn: document.getElementById("btnPreview"),
-            activity: document.getElementById("btnActivity"),
-            openLog: document.getElementById("btnOpenLog"),
-            folders: document.getElementById("folders"),
-            folderNote: document.getElementById("folderNote"),
-            addFolder: document.getElementById("btnAddFolder"),
-            watchProject: document.getElementById("btnWatchProjectFolder"),
-            chooseFolder: document.getElementById("btnChooseFolder"),
-            pause: document.getElementById("btnPause"),
-            statusDot: document.getElementById("statusDot"),
-            statusLine: document.getElementById("statusLine"),
-            statusText: document.getElementById("statusText"),
-            statusAgo: document.getElementById("statusAgo"),
-            status: document.getElementById("status"),
-            notSetUp: document.getElementById("notSetUp"),
-            foldersCard: document.getElementById("foldersCard")
+            views: { main: $("mainView"), problems: $("problemsView"), settings: $("settingsView"), activity: $("activityView") },
+            projectName: $("projectName"),
+            status: $("status"), statusDot: $("statusDot"), statusLine: $("statusLine"), statusText: $("statusText"),
+            statusAgo: $("statusAgo"), statusNote: $("statusNote"),
+            problemsLine: $("btnProblems"), problemsText: $("problemsText"), problemsList: $("problemsList"),
+            question: $("question"),
+            unsaved: $("unsavedBox"),
+            bins: $("binsCard"), tree: $("tree"), binsNote: $("binsNote"), openHome: $("btnOpenHome"), colourKey: $("btnColourKey"),
+            devTools: $("devTools"),
+            pause: $("btnPause"), addFolder: $("btnAddFolder"),
+            activityList: $("activityList"), scan: $("btnScan"),
+            sequences: $("btnSequences"), dev: $("btnDevTools")
         };
+        var lastView = {};
 
-        var openFolderId = null;            /* the folder whose editor is open */
-        var lastView = {};                  /* what the panel was last drawn from */
-        var foldersSignature = null;        /* what the folder list was last drawn from */
+        /* ---------- views: one at a time; Back returns to Main ---------- */
 
-        /* The ⋯ menu (screens.md section 3). Escape, a click outside, or a choice closes it. */
-        function setMenu(open) {
-            if (!els.more || !els.menu) { return; }
-            els.menu.hidden = !open;
-            els.more.setAttribute("aria-expanded", open ? "true" : "false");
+        var current = "main";
+        function setView(name) {
+            current = name;
+            Object.keys(els.views).forEach(function (key) { if (els.views[key]) { els.views[key].hidden = key !== name; } });
+            render(lastView);
         }
-        function menuItem(node, act) {
-            if (node) { node.onclick = function () { setMenu(false); act(); }; }
-        }
-        if (els.more) { els.more.onclick = function () { setMenu(els.menu.hidden); }; }
-        if (window.addEventListener) {
-            window.addEventListener("keydown", function (e) { if (e && e.key === "Escape") { setMenu(false); } });
-            window.addEventListener("click", function (e) {
-                for (var at = e && e.target; at; at = at.parentNode) { if (at === els.more || at === els.menu) { return; } }
-                setMenu(false);
-            });
-        }
-        menuItem(els.scan, function () { handlers.onScanNow(); });
-        menuItem(els.previewBtn, function () { handlers.onPreview(); });
-        menuItem(els.openLog, function () { handlers.onOpenLog(); });
-        if (els.addFolder) { els.addFolder.onclick = function () { handlers.onAddFolder(); }; }
-        if (els.watchProject) { els.watchProject.onclick = function () { handlers.onWatchProjectFolder(); }; }
-        if (els.chooseFolder) { els.chooseFolder.onclick = function () { handlers.onAddFolder(); }; }
+        function onClick(node, fn) { if (node) { node.onclick = fn; } }
+        onClick($("btnSettings"), function () { setView("settings"); });
+        onClick(els.colourKey, function () { setView("settings"); });
+        onClick($("btnFooterActivity"), function () { setView("activity"); });
+        onClick(els.problemsLine, function () { setView("problems"); });
+        ["btnProblemsBack", "btnSettingsBack", "btnActivityBack"].forEach(function (id) {
+            onClick($(id), function () { setView("main"); });
+        });
+
         var paused = false;
-        if (els.pause) { els.pause.onclick = function () { if (paused) { handlers.onResume(); } else { handlers.onPause(); } }; }
-        /* Activity (screens.md section 8): from the footer or the ⋯ menu; Back returns to Main. */
-        var activityOpen = false;
-        var activity$ = { view: document.getElementById("activityView"), list: document.getElementById("activityList"),
-                          back: document.getElementById("btnActivityBack") };
-        function setActivity(open) {
-            activityOpen = open;
-            renderSettings(lastView);
-            renderActivity(lastView);
-        }
-        var footerActivity = document.getElementById("btnFooterActivity");
-        if (footerActivity) { footerActivity.onclick = function () { setActivity(true); }; }
-        menuItem(els.activity, function () { setActivity(true); });
-        if (activity$.back) { activity$.back.onclick = function () { setActivity(false); }; }
-        var activityOpenLog = document.getElementById("btnActivityOpenLog");
-        if (activityOpenLog) { activityOpenLog.onclick = function () { handlers.onOpenLog(); }; }
-        var copyReport = document.getElementById("btnCopyReport");
-        if (copyReport) { copyReport.onclick = function () { handlers.onCopyReport(); }; }
+        onClick(els.pause, function () { if (paused) { handlers.onResume(); } else { handlers.onPause(); } });
+        onClick(els.addFolder, function () { handlers.onAddFolder(); });
+        onClick(els.openHome, function () { handlers.onOpenHome(); });
+        onClick(els.scan, function () { handlers.onScanNow(); });
+        onClick($("btnActivityOpenLog"), function () { handlers.onOpenLog(); });
+        onClick($("btnCopyReport"), function () { handlers.onCopyReport(); });
 
-        /* ---------- watch folders ---------- */
+        /* ---------- the status (screens.md "Shared layout", sections 1-3, 5-9) ---------- */
 
-        function lastSegment(text) {
-            var parts = String(text || "").split(/[\\\/]+/).filter(function (p) { return p.length > 0; });
-            return parts.length ? parts[parts.length - 1] : String(text || "");
+        /* What the mirror has of the folders it copies, from the tree's top rows. */
+        function filesShown(view) {
+            var n = 0;
+            (view.tree || []).forEach(function (t) { if (t.state === "syncing" || t.state === "offline") { n += t.count || 0; } });
+            return n;
         }
 
-        function splitList(text, pattern) {
-            return String(text || "").split(pattern).map(function (s) { return s.trim(); })
-                .filter(function (s) { return s.length > 0; });
-        }
-
-        /* ---------- a folder's settings (screens.md section 6) ---------- */
-
-        var STATE_WORDS = { watching: "Watching", paused: "Paused", offline: "Offline", error: "Not watched" };
-        var fs$ = {
-            view: document.getElementById("folderSettings"),
-            main: document.getElementById("mainView"),
-            back: document.getElementById("btnBack"),
-            name: document.getElementById("fsName"),
-            dot: document.getElementById("fsDot"),
-            state: document.getElementById("fsState"),
-            path: document.getElementById("fsPath"),
-            target: document.getElementById("fsTarget"),
-            wrapperOption: document.getElementById("fsTargetWrapper"),
-            binLine: document.getElementById("fsBinLine"),
-            binPath: document.getElementById("fsBinPath"),
-            subfolders: document.getElementById("fsSubfolders"),
-            example: document.getElementById("fsExample"),
-            exampleFile: document.getElementById("fsExampleFile"),
-            exampleWhere: document.getElementById("fsExampleWhere")
-        };
-        /* The settings shown, not saved yet: { target, subfolders }. Kept across redraws (R1). */
-        var draft = null;
-        var wrapperName = "";
-
-        function copyOf(value) { return JSON.parse(JSON.stringify(value)); }
-
-        /* The draft from the controls. A wrapper keeps the bin name it had (or the folder's name). */
-        function targetFromControls() {
-            if (fs$.target.value === "wrapper") { return { kind: "wrapper", binName: wrapperName }; }
-            if (fs$.target.value === "bin") {
-                return { kind: "bin", binPath: String(fs$.binPath.value || "").trim().replace(/^\/+|\/+$/g, "") };
-            }
-            return { kind: "root" };
-        }
-
-        function fillControls(entry) {
-            var t = draft.target || {};
-            wrapperName = t.kind === "wrapper" ? t.binName : entry.name;
-            if (fs$.wrapperOption) { fs$.wrapperOption.textContent = "A bin named \"" + wrapperName + "\""; }
-            fs$.target.value = t.kind || "wrapper";
-            fs$.binPath.value = t.kind === "bin" ? t.binPath : "";
-            fs$.subfolders.value = draft.subfolders || "nest";
-            fs$.binLine.hidden = fs$.target.value !== "bin";
-        }
-
-        /* "For example" (screens.md section 6): a real file, and where the draft puts it. */
-        function drawExample(id) {
-            var shown = handlers.exampleFor ? handlers.exampleFor(id, draft) : null;
-            fs$.example.hidden = !shown;
-            if (!shown) { return; }
-            fs$.exampleFile.textContent = shown.file;
-            fs$.exampleWhere.textContent = "→ " + shown.where;
-        }
-
-        function placementOf(s) { return JSON.stringify([s.target || null, s.subfolders || "nest"]); }
-
-        /* A placement change saves at once, unless it would move items already in the project: then
-           it is held right here until Apply and move / New files only / Cancel (L12). */
-        function draftChanged() {
-            var id = openFolderId;
-            var entry = entryOf(lastView, id);
-            draft = { target: targetFromControls(), subfolders: fs$.subfolders.value };
-            fs$.binLine.hidden = fs$.target.value !== "bin";
-            drawExample(id);
-            if (!entry) { return; }
-            if (placementOf(draft) === placementOf(entry.settings)) { return; }
-            if (draft.target.kind === "bin" && !draft.target.binPath) { return; }     /* no path typed yet */
-            var asked = draft;
-            var changes = { target: draft.target, subfolders: draft.subfolders };
-            Promise.resolve(handlers.onPreviewRefile(id, changes)).then(function (count) {
-                if (draft !== asked || openFolderId !== id) { return; }               /* changed again since */
-                if (count > 0) { setHold({ id: id, changes: changes, count: count }); }
-                else { setHold(null); save(id, changes, "deny"); }
-            });
-        }
-
-        /* Every save from the settings view. A refusal (another folder fills that bin, a bad pattern)
-           is said right here, since the folder list is hidden, and the saved values come back. */
-        var noteEl = document.getElementById("fsNote");
-        function setNote(text) {
-            if (!noteEl) { return; }
-            noteEl.textContent = text || "";
-            noteEl.hidden = !text;
-        }
-        function save(id, changes, decision) {
-            setNote("");
-            return Promise.resolve(handlers.onSaveFolder(id, changes, decision)).then(function (result) {
-                if (!result || result.ok !== false || openFolderId !== id) { return; }
-                resetDraft();
-                var entry = entryOf(lastView, id);
-                if (entry) { fillMore(entry.settings); }
-                setNote("Not saved: " + sentence(result.error));
-            });
-        }
-
-        /* The re-file hold (screens.md section 6): { id, changes, count } while it is asked. */
-        var held = null;
-        var holdEl = document.getElementById("fsHold");
-        var holdTitle = document.getElementById("fsHoldTitle");
-        function setHold(next) {
-            held = next;
-            if (holdEl) { holdEl.hidden = !held; }
-            if (held && holdTitle) {
-                holdTitle.textContent = "This moves " + thousands(held.count) + (held.count === 1 ? " item" : " items") +
-                                        " already in your project";
-            }
-        }
-        function answerHold(decision) {
-            if (!held) { return; }
-            var asked = held;
-            setHold(null);
-            save(asked.id, asked.changes, decision);
-        }
-        /* Opening the view, Cancel, and Back while held (the user, 2026-11-28): the saved values. */
-        function resetDraft() {
-            setHold(null);
-            var entry = entryOf(lastView, openFolderId);
-            if (!entry) { return; }
-            draft = { target: copyOf(entry.settings.target || { kind: "wrapper", binName: entry.name }),
-                      subfolders: entry.settings.subfolders || "nest" };
-            fillControls(entry);
-            drawExample(entry.id);
-        }
-        var applyMove = document.getElementById("btnApplyMove");
-        var newOnly = document.getElementById("btnNewOnly");
-        var cancelHold = document.getElementById("btnCancelHold");
-        if (applyMove) { applyMove.onclick = function () { answerHold("approve"); }; }
-        if (newOnly) { newOnly.onclick = function () { answerHold("deny"); }; }
-        if (cancelHold) { cancelHold.onclick = resetDraft; }
-
-        /* More options (screens.md section 6). None of these moves items, so each saves at once. */
-        var more = {
-            toggle: document.getElementById("btnMoreOptions"),
-            box: document.getElementById("fsMore"),
-            label: document.getElementById("fsLabel"),
-            types: document.getElementById("fsTypes"),
-            skip: document.getElementById("fsSkip"),
-            sequences: document.getElementById("fsSequences")
-        };
-        function setMore(open) {
-            if (more.box) { more.box.hidden = !open; }
-            if (more.toggle) { more.toggle.setAttribute("aria-expanded", open ? "true" : "false"); }
-        }
-        if (more.toggle) { more.toggle.onclick = function () { setMore(more.box.hidden); }; }
-
-        function fillMore(f) {
-            more.label.value = f.label === null || f.label === undefined ? "" : String(f.label);
-            more.types.value = f.allowedExtensions ? f.allowedExtensions.join(", ") : "";
-            more.skip.value = (f.ignoreFolders || []).join(", ");
-            more.sequences.checked = !!f.imageSequences;
-        }
-        function saveNow(changes) { if (openFolderId) { save(openFolderId, changes, null); } }
-        if (more.label) {
-            more.label.onchange = function () { saveNow({ label: more.label.value === "" ? null : parseInt(more.label.value, 10) }); };
-            more.types.onchange = function () {
-                var list = splitList(more.types.value, /[,\s]+/).map(function (e) { return e.replace(/^\./, ""); });
-                saveNow({ allowedExtensions: list.length ? list : null });
-            };
-            more.skip.onchange = function () { saveNow({ ignoreFolders: splitList(more.skip.value, /,/) }); };
-            more.sequences.onchange = function () { saveNow({ imageSequences: !!more.sequences.checked }); };
-        }
-        if (fs$.target) { fs$.target.onchange = draftChanged; }
-        if (fs$.subfolders) { fs$.subfolders.onchange = draftChanged; }
-        if (fs$.binPath) { fs$.binPath.onchange = draftChanged; }
-
-        function entryOf(view, id) {
-            return ((view.folders && view.folders.list) || []).filter(function (e) { return e.id === id; })[0] || null;
-        }
-
-        /* Only one view shows at a time; Back returns to Main. */
-        function showSettings(open) {
-            if (fs$.view) { fs$.view.hidden = !open || activityOpen; }
-            if (fs$.main) { fs$.main.hidden = !!open || activityOpen; }
-            if (activity$.view) { activity$.view.hidden = !activityOpen; }
-        }
-
-        function renderSettings(view) {
-            var entry = openFolderId ? entryOf(view, openFolderId) : null;
-            if (openFolderId && !entry) { openFolderId = null; }    /* the folder is gone */
-            showSettings(!!entry);
-            if (!entry) { return; }
-            var state = rowState(entry, !!view.pausedAt);
-            if (fs$.name) { fs$.name.textContent = entry.name; }
-            if (fs$.dot) { fs$.dot.className = "dot" + (state.dot ? " " + state.dot : ""); }
-            if (fs$.state) { fs$.state.textContent = STATE_WORDS[entry.status] || ""; }
-            if (fs$.path) { fs$.path.textContent = entry.root + " · " + files(entry.files || 0); }
-        }
-
-        /* Remove folder (R5): the folder leaves the sidecar, its items stay; back to Main. */
-        var stopWatchingBtn = document.getElementById("btnStopWatching");
-        if (stopWatchingBtn) {
-            stopWatchingBtn.onclick = function () {
-                var id = openFolderId;
-                if (!id) { return; }
-                resetDraft();
-                openFolderId = null;
-                renderSettings(lastView);
-                handlers.onRemoveFolder(id);
-            };
-        }
-
-        /* A row: open that folder's settings. */
-        function openFolder(id) {
-            openFolderId = id;
-            setNote("");
-            resetDraft();
-            var entry = entryOf(lastView, id);
-            if (entry) { fillMore(entry.settings); }
-            setMore(false);
-            renderSettings(lastView);
-        }
-        if (fs$.back) {
-            fs$.back.onclick = function () {
-                resetDraft();
-                openFolderId = null;
-                renderSettings(lastView);
-            };
-        }
-
-        function thousands(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
-        function files(n) { return thousands(n) + (n === 1 ? " file" : " files"); }
-
-        /* Where a folder's files go, in the row's words (screens.md section 3; the user, 2026-11-28). */
-        function whereInto(f) {
-            var t = f.target || {};
-            if (t.kind === "wrapper") { return "Into bin \"" + t.binName + "\""; }
-            if (t.kind === "bin") { return "Into bin \"" + String(t.binPath).split("/").join(" ▸ ") + "\""; }
-            return "Into the top of the project";
-        }
-
-        /* A row's dot and dim line. The whole mirror paused: grey dots and plain counts (section 7). */
-        function rowState(entry, mirrorPaused) {
-            if (entry.status === "error" && entry.overlaps) { return { dot: "red", line: "Not watched: it overlaps " + entry.overlaps }; }
-            if (entry.status === "paused") { return { dot: "", line: "Paused · " + files(entry.files || 0) }; }
-            if (mirrorPaused) { return { dot: "", line: whereInto(entry.settings) + " · " + files(entry.files || 0) }; }
-            if (entry.status === "offline") { return { dot: "amber", line: "Offline · " + files(entry.files || 0) + " kept as they are" }; }
-            if (entry.status === "error") { return { dot: "red", line: "Not watched: " + (entry.statusText || "") }; }
-            return { dot: "green", line: whereInto(entry.settings) + " · " + files(entry.files || 0) };
-        }
-
-        function renderFolders(view) {
-            var folders = view.folders || { enabled: false, list: [], note: "" };
-            if (els.folderNote) {
-                els.folderNote.textContent = folders.note || "";
-                els.folderNote.className = folders.noteKind || "dim";
-            }
-            if (!els.folders) { return; }
-            var mirrorPaused = !!view.pausedAt;
-            var signature = JSON.stringify(folders.list) + "|" + mirrorPaused;
-            if (signature === foldersSignature) { return; }       /* keeps an open editor's typing intact */
-            foldersSignature = signature;
-
-            clear(els.folders);
-            if (!folders.list.length) {
-                els.folders.appendChild(el("div", "dim", folders.enabled ? "no watch folders yet" : ""));
-                return;
-            }
-            folders.list.forEach(function (entry) {
-                /* One clickable control per folder (screens.md section 3). */
-                var row = el("button", "folderRow");
-                row.folderId = entry.id;
-                row.onclick = function () { openFolder(entry.id); };
-                var state = rowState(entry, mirrorPaused);
-                row.appendChild(el("span", "dot" + (state.dot ? " " + state.dot : "")));
-                var words = el("span", "words");
-                words.appendChild(el("span", "name wrap", entry.name));
-                words.appendChild(el("span", "line dim wrap", state.line));
-                row.appendChild(words);
-                row.appendChild(el("span", "chev", "›"));
-                els.folders.appendChild(row);
-            });
-        }
-
-        function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
-
-        /*
-         * The one sentence at the top. Exactly one state wins, and the order of these checks is the
-         * spec (plan phase 1): not set up, unsaved, paused, working, error, needs you, offline, up to
-         * date. An error comes before Needs you, so its reason stays on top (user, 2026-11-28); it is
-         * also a card in the list. Wording from docs/design/screens.md.
-         */
+        /* Exactly one state wins; the order of these checks is the spec. */
         function statusFor(view) {
             var binding = view.binding || {};
-            var folders = view.folders || {};
-            var saved = !!binding.projectPath;
+            var tree = view.tree || [];
             if (!view.ready) { return { dot: "", line: "Starting…", detail: "" }; }
             if (binding.projectPath === "") {
-                return { dot: "", line: "Save your project to start", unsaved: true, notSetUp: true,
-                     hint: "Press Ctrl + S in Premiere. This panel updates by itself.",
-                         detail: "Bin Sync keeps its settings in a small file next to your project, so the project " +
-                                 "needs to be saved once." };
-            }
-            if (saved && folders.enabled && !(folders.list || []).length) {
-                return { dot: "amber", line: "Not set up", detail: "This project isn't watching any folders yet.", notSetUp: true };
+                return { dot: "", line: "Save your project to start", unsaved: true,
+                         detail: "Bin Sync copies the folder your project is saved in, so save it once (Ctrl + S)." };
             }
             if (view.pausedAt) {
-                return { dot: "amber", line: "Paused", paused: true, hint: "Paused since " + clockTime(view.pausedAt),
-                         detail: "Nothing new is added while paused. It stays paused for this project until you press " +
-                                 "Resume, even after closing Premiere." };
+                return { dot: "amber", line: "Paused", paused: true,
+                         detail: "Nothing new is added until you press Resume, even after closing Premiere." };
             }
-            var status = view.status || {};
-            var mirrored = (folders.list || []).filter(function (f) { return f.status === "watching" || f.status === "offline"; });
-            /* The home folder switched off, and nothing else to copy (plan phase 2, screens.md section 9). */
-            var homeOff = (folders.list || []).some(function (f) { return f.isHome && f.status === "paused"; });
-            if (homeOff && !mirrored.length) {
+            if (view.question) {
+                return { dot: "amber", line: "Waiting for your OK",
+                         detail: view.question.kind === "riskyHome" ? "Nothing is copied until you answer." : "Nothing is removed until you answer." };
+            }
+            var copying = tree.filter(function (t) { return t.state === "syncing" || t.state === "offline"; });
+            var homeOff = tree.some(function (t) { return t.isHome && t.state === "skipped"; });
+            if (homeOff && !copying.length) {
                 return { dot: "amber", line: "Not copying anything", detail: "Turn the home folder back on, or add a folder." };
             }
-            var files = 0;
-            mirrored.forEach(function (f) { files += f.files || 0; });
-            var counts = plural(files, "file") + " from " + plural(mirrored.length, "folder");
+            var status = view.status || {};
             if (view.running && status.adding > 0) {
-                return { dot: "blue", line: "Adding " + plural(status.adding, "file") + "…", detail: counts };
+                return { dot: "blue pulse", line: "Adding " + plural(status.adding, "file") + "…", detail: view.addingInto || "" };
             }
             if (view.running && status.error) {
-                return { dot: "red", line: "Something went wrong while checking",
-                         detail: sentence(status.error) + " Bin Sync tries again on the next check." };
+                return { dot: "red", line: "Something went wrong while checking", detail: "" };
             }
-            /* screens.md section 5: the number counts cards, not files. */
-            var needs = (view.needsYou || []).length;
-            if (needs) {
-                return { dot: "amber", line: needs === 1 ? "1 thing needs you" : needs + " things need you",
-                         detail: "Everything else is up to date · " + plural(files, "file") };
-            }
-            /* Not running yet: about to start, or nothing here it may mirror. */
             if (!view.running) {
                 if (binding.ok === false && binding.reason) { return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason) }; }
                 return { dot: "", line: "Starting…", detail: "" };
             }
-            /* Running, but nothing here may be mirrored. */
-            if (status.bound === false) {
-                return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason || "") };
-            }
-            /* Started, but its first check has not finished yet. */
+            if (status.bound === false) { return { dot: "amber", line: "Not mirroring", detail: sentence(binding.reason || "") }; }
             if (!status.plan) { return { dot: "", line: "Starting…", detail: "" }; }
-            var offline = mirrored.filter(function (f) { return f.status === "offline"; });
-            if (offline.length) {
-                return { dot: "amber", line: "Up to date", detail: counts, showAgo: true, notes: offline.map(function (f) {
-                    return f.name + " is offline. It will carry on when the drive is back. Nothing is removed meanwhile.";
-                }) };
-            }
-            return { dot: "green", line: "Up to date", detail: counts, showAgo: true };
+            return { dot: "green", line: "All synced", detail: plural(filesShown(view), "file"), showAgo: true,
+                     notes: copying.filter(function (t) { return t.state === "offline"; }).map(function (t) {
+                         return t.name + " is offline. Nothing is removed meanwhile.";
+                     }) };
         }
 
-        /* "the project is gone" -> "The project is gone." */
-        function sentence(text) {
-            var s = String(text).replace(/\.?\s*$/, ".");
-            return s.charAt(0).toUpperCase() + s.slice(1);
-        }
-
-        function show(id, on) {
-            var node = document.getElementById(id);
-            if (node) { node.hidden = !on; }
-        }
-
-        /*
-         * A section is redrawn only when what it would show has changed. Otherwise every check would
-         * rebuild it: focus and open lists would be lost, and the status would be read aloud again.
-         */
         var drawn = {};
         function changed(section, signature) {
             if (drawn[section] === signature) { return false; }
@@ -484,68 +182,67 @@
             return true;
         }
 
-        function renderStatus(view) {
-            var s = statusFor(view);
-            var binding = view.binding || {};
-            if (!changed("status", JSON.stringify([s, view.ready, binding.projectPath]))) { return; }
-            if (els.statusLine) { els.statusLine.textContent = s.line; }
-            if (els.statusText) { els.statusText.textContent = s.detail; }
-            if (els.statusDot) { els.statusDot.className = "dot" + (s.dot ? " " + s.dot : ""); }
-            /* Paused: a warm background and a pause sign in place of the dot (screens.md section 7). */
-            if (els.status) { els.status.className = s.paused ? "paused" : ""; }
-            var hint = document.getElementById("statusHint");
-            if (hint) { hint.textContent = s.hint || ""; hint.hidden = !s.hint; }
-            var note = document.getElementById("statusNote");
-            if (note) {
-                clear(note);
-                (s.notes || []).forEach(function (text) { note.appendChild(el("div", "", text)); });
-                note.hidden = !(s.notes && s.notes.length);
-            }
-            if (els.notSetUp) { els.notSetUp.hidden = !s.notSetUp; }
-            if (els.foldersCard) { els.foldersCard.hidden = !!s.notSetUp; }
-            /* Unsaved: the drop zone is shown switched off, with nothing but a disabled Choose. */
-            show("dropZoneOn", !s.unsaved);
-            show("dropZoneOff", !!s.unsaved);
-            show("reassure", !s.unsaved);
-            if (els.watchProject) { els.watchProject.hidden = !!s.unsaved; }
-            var footer = document.getElementById("footerProject");
-            if (footer && view.ready) {
-                footer.textContent = "Project: " + (binding.projectPath ? lastSegment(binding.projectPath) : "Untitled");
+        function renderStatus(view, s) {
+            if (!changed("status", JSON.stringify(s))) { return; }
+            setText(els.statusLine, s.line);
+            setText(els.statusText, s.detail);
+            setClass(els.statusDot, "dot" + (s.dot ? " " + s.dot : ""));
+            setClass(els.status, s.paused ? "paused" : "");
+            if (els.statusNote) {
+                clear(els.statusNote);
+                (s.notes || []).forEach(function (text) { els.statusNote.appendChild(el("div", "", text)); });
+                els.statusNote.hidden = !(s.notes && s.notes.length);
             }
         }
 
-        /* "· last change 2 min ago" (screens.md section 3), in its own span: it changes every minute,
-           and that must not redraw or re-announce the status. */
-        function renderAgo(view) {
-            var s = statusFor(view);
+        /* "· last change 2 min ago", in its own span: it changes every minute, and that must not
+           redraw or re-announce the status. */
+        function renderAgo(view, s) {
             var text = s.showAgo && view.lastChangeAt ? " · last change " + ago(view.lastChangeAt) : "";
-            if (els.statusAgo && changed("ago", text)) { els.statusAgo.textContent = text; }
+            if (changed("ago", text)) { setText(els.statusAgo, text); }
         }
 
-        /* Under a minute: "just now". Then "5 min ago", "today 10:42", "27 Nov 10:42" (user, 2026-11-28). */
-        function ago(at) {
-            var ms = Date.now() - at;
-            if (ms < 60000) { return "just now"; }
-            if (ms < 3600000) { return Math.floor(ms / 60000) + " min ago"; }
-            return clockTime(at);
+        function renderHeader(view) {
+            if (!view.ready) { return; }
+            var p = (view.binding || {}).projectPath;
+            setText(els.projectName, p ? lastSegment(p) : p === "" ? "Untitled" : "");
         }
 
-        var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        function clockTime(at) {
-            var d = new Date(at);
-            var now = new Date(Date.now());
-            var hm = (d.getHours() < 10 ? "0" : "") + d.getHours() + ":" + (d.getMinutes() < 10 ? "0" : "") + d.getMinutes();
-            var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-            return (sameDay ? "today" : d.getDate() + " " + MONTHS[d.getMonth()]) + " " + hm;
+        /* ---------- the problems line and list (screens.md sections 3 and 4) ---------- */
+
+        function renderProblemsLine(view) {
+            var problems = view.problems || [];
+            var errors = problems.filter(function (p) { return p.kind === "error"; }).length;
+            var files = problems.length - errors;
+            var parts = [];
+            if (errors) { parts.push("Couldn't check the project"); }
+            if (files) { parts.push(plural(files, "file") + " couldn't be added"); }
+            if (els.problemsLine) {
+                els.problemsLine.hidden = !problems.length;
+                setClass(els.problemsLine, "probline" + (errors ? " bad" : ""));
+            }
+            setText(els.problemsText, parts.join(" · "));
         }
 
-        /*
-         * The one Needs you list (plan phase 3, screens.md section 5). The cards and their words come
-         * from engine/needsyou.js; this only draws them. A card's answer goes back to panel-host.js
-         * with the card, which knows what it acts on.
-         */
-        var REVIEW_SHOWN = 3;               /* lines in an open Review each… list, then "and N more" */
-        var openReviews = {};               /* card key -> its Review each… list is open */
+        var PROBLEM_BUTTONS = { retry: ["Try again", "small"], explorer: ["Show in Explorer", "small"],
+                                copy: ["Copy details", "small"], hide: ["Hide", "small quiet"] };
+        var problemTimes = {};              /* key -> its time line, updated in place */
+
+        /* Disables a row's or a card's buttons for one answer; a false return (Show in Explorer,
+           Copy details) means nothing was answered, so they come back on. */
+        function answerOnce(box, act) {
+            return function () {
+                if (box.answered) { return; }           /* one answer for the whole box */
+                box.answered = true;
+                var buttons = buttonsOf(box);
+                var was = buttons.map(function (b) { return b.disabled; });
+                buttons.forEach(function (b) { b.disabled = true; });
+                if (act() === false) {
+                    box.answered = false;
+                    buttons.forEach(function (b, i) { b.disabled = was[i]; });
+                }
+            };
+        }
 
         function buttonsOf(node, out) {
             var list = out || [];
@@ -556,118 +253,316 @@
             return list;
         }
 
-        function cardFor(entry) {
-            var box = el("div", entry.kind === "error" || entry.kind === "gaveUp" ? "need bad" : "need");
-            box.entryKey = entry.key;
-            box.appendChild(el("div", "what wrap", entry.title));
-            if (entry.detail) { box.appendChild(el("div", "why wrap", entry.detail)); }
-            if (entry.note) { box.appendChild(el("div", "why wrap", entry.note)); }
-            if (entry.examples && entry.examples.length) {
-                var examples = el("div", "examples mono");
-                entry.examples.forEach(function (text) { examples.appendChild(el("div", "", text)); });
-                box.appendChild(examples);
-            }
-            var acts = el("div", "acts");
-            /* One answer per card: a double-click, or a late click on another button before the list
-               redraws, must not answer it a second time. */
-            var answered = false;
-            entry.answers.forEach(function (answer) {
-                if (answer.decision === "review") {
-                    var open = !!openReviews[entry.key];
-                    var toggle = button(open ? "Hide list" : answer.label, "small quiet", function () {
-                        if (openReviews[entry.key]) { delete openReviews[entry.key]; } else { openReviews[entry.key] = true; }
-                        renderNeedsYou(lastView);
+        function renderProblemsList(view) {
+            var problems = view.problems || [];
+            if (current === "problems" && !problems.length) { setView("main"); return; }
+            if (!els.problemsList) { return; }
+            var signature = JSON.stringify(problems.map(function (p) { return [p.key, p.text, p.actions]; }));
+            if (changed("problems", signature)) {
+                clear(els.problemsList);
+                problemTimes = {};
+                problems.forEach(function (problem) {
+                    var item = el("div", "item");
+                    item.appendChild(el("p", "", problem.text));
+                    var when = el("span", "when", "");
+                    item.appendChild(when);
+                    problemTimes[problem.key] = when;
+                    var row = el("div", "btns");
+                    problem.actions.forEach(function (action) {
+                        var b = PROBLEM_BUTTONS[action];
+                        if (!b) { return; }
+                        row.appendChild(button(b[0], b[1], answerOnce(row, function () { return handlers.onProblem(problem, action); })));
                     });
-                    toggle.setAttribute("aria-expanded", open ? "true" : "false");
-                    acts.appendChild(toggle);
-                    return;
-                }
-                var node = button(answer.label, "small" + (answer.primary ? " primary" : "") + (answer.quiet ? " quiet" : ""), function () {
-                    if (answered) { return; }
-                    answered = true;
-                    var buttons = buttonsOf(box);
-                    var was = buttons.map(function (b) { return b.disabled; });
-                    buttons.forEach(function (b) { b.disabled = true; });
-                    /* false: the question is still open (a refused rename, Show in Explorer, Copy
-                       details), so the card can be answered again. */
-                    if (handlers.onAnswer(entry, answer) === false) {
-                        answered = false;
-                        buttons.forEach(function (b, i) { b.disabled = was[i]; });
-                    }
+                    item.appendChild(row);
+                    els.problemsList.appendChild(item);
                 });
-                acts.appendChild(node);
+            }
+            problems.forEach(function (p) { setText(problemTimes[p.key], p.since ? ago(p.since) : ""); });
+        }
+
+        /* ---------- the question (screens.md sections 5 and 6) ---------- */
+
+        var FILES_SHOWN = 3;
+        var filesOpen = false;
+        function renderQuestion(view) {
+            var q = view.question;
+            if (!els.question) { return; }
+            if (!changed("question", JSON.stringify([q, filesOpen]))) { return; }
+            els.question.hidden = !q;
+            clear(els.question);
+            if (!q) { filesOpen = false; return; }
+            els.question.appendChild(el("h3", "", q.title));
+            els.question.appendChild(el("p", "", q.detail));
+            var row = el("div", "btns");
+            q.answers.forEach(function (answer) {
+                row.appendChild(button(answer.label, answer.primary ? "primary" : "",
+                                       answerOnce(row, function () { return handlers.onAnswer(q, answer); })));
             });
-            box.appendChild(acts);
-            if (openReviews[entry.key] && entry.items.length) {
-                var review = el("div", "review");
-                entry.items.slice(0, REVIEW_SHOWN).forEach(function (item) { review.appendChild(cardFor(item)); });
-                if (entry.items.length > REVIEW_SHOWN) {
-                    review.appendChild(el("div", "dim", "and " + (entry.items.length - REVIEW_SHOWN) + " more"));
-                }
-                box.appendChild(review);
+            if (q.kind === "massRemoval" && q.files && q.files.length) {
+                var toggle = button(filesOpen ? "Hide files" : "Show files", "quiet", function () {
+                    filesOpen = !filesOpen;
+                    renderQuestion(lastView);
+                });
+                toggle.setAttribute("aria-expanded", filesOpen ? "true" : "false");
+                row.appendChild(toggle);
             }
-            return box;
+            els.question.appendChild(row);
+            if (filesOpen) {
+                var list = el("div", "files mono");
+                q.files.slice(0, FILES_SHOWN).forEach(function (f) { list.appendChild(el("div", "", f)); });
+                if (q.files.length > FILES_SHOWN) { list.appendChild(el("div", "", "… and " + thousands(q.files.length - FILES_SHOWN) + " more")); }
+                els.question.appendChild(list);
+            }
         }
 
-        function renderNeedsYou(view) {
-            var entries = view.needsYou || [];
-            if (!els.needsYou || !changed("needsYou", JSON.stringify([entries, openReviews]))) { return; }
-            els.needsYou.hidden = !entries.length;
-            clear(els.needsYouList);
-            entries.forEach(function (entry) { els.needsYouList.appendChild(cardFor(entry)); });
+        /* ---------- the bin tree (screens.md "The bin tree") ---------- */
+
+        /*
+         * Every row is made once and kept, keyed by its folder, so a check that only changes a count
+         * changes that count's text and nothing else: open rows, an open menu and the keyboard's
+         * place all survive. A closed row's subfolders stay built, just hidden.
+         */
+        var rows = {};                      /* key -> the row's parts */
+        var openRows = {};                  /* key -> open (true) or closed (false) */
+        var openMenu = null;                /* the key whose ⋯ menu is open */
+
+        function toggleRow(key) {
+            openRows[key] = !openRows[key];
+            renderTree(lastView);
+        }
+        function toggleMenu(key) {
+            openMenu = openMenu === key ? null : key;
+            renderTree(lastView);
+        }
+        if (window.addEventListener) {
+            window.addEventListener("keydown", function (e) {
+                if (e && e.key === "Escape" && openMenu) { openMenu = null; renderTree(lastView); }
+            });
+            window.addEventListener("click", function (e) {
+                if (!openMenu) { return; }
+                var parts = rows[openMenu];
+                for (var at = e && e.target; at; at = at.parentNode) { if (parts && (at === parts.more || at === parts.menu)) { return; } }
+                openMenu = null;
+                renderTree(lastView);
+            });
         }
 
-        function renderButtons(view) {
-            var status = view.status || {};
+        function makeRow(key) {
+            var p = { item: el("div", ""), row: el("div", "row"), tg: el("button", "tg"), chev: el("span", "chev"),
+                      fold: el("span", "fold"), nm: el("span", "nm"), pill: el("span", "pill"), cnt: el("span", "cnt"),
+                      plus: el("span", "plus"), more: el("button", "more", "⋯"), menu: el("div", "menu"),
+                      group: el("div", ""), kids: [], menuSignature: null };
+            p.item.setAttribute("role", "treeitem");
+            p.more.setAttribute("aria-haspopup", "menu");
+            p.menu.setAttribute("role", "menu");
+            p.menu.hidden = true;
+            p.group.setAttribute("role", "group");
+            p.tg.appendChild(p.chev);
+            p.tg.appendChild(p.fold);
+            p.tg.appendChild(p.nm);
+            p.tg.appendChild(p.pill);
+            p.tg.appendChild(p.cnt);
+            p.tg.appendChild(p.plus);
+            p.row.appendChild(p.tg);
+            p.row.appendChild(p.more);
+            p.item.appendChild(p.row);
+            p.item.appendChild(p.menu);
+            p.item.appendChild(p.group);
+            p.tg.onclick = function () { if (p.hasKids) { toggleRow(key); } };
+            p.more.onclick = function () { toggleMenu(key); };
+            return p;
+        }
+
+        function countWords(node) {
+            if (node.state === "skipped") { return "not syncing"; }
+            if (node.state === "offline") { return "offline · " + plural(node.count, "file") + " kept"; }
+            if (node.state === "waiting") { return "waiting for your OK"; }
+            if (node.state === "error") { return "not syncing: " + node.statusText; }
+            return thousands(node.count);
+        }
+
+        function fillMenu(p, node, depth) {
+            var skipped = node.state === "skipped";
+            var signature = JSON.stringify([skipped, node.isExtra && depth === 0]);
+            if (p.menuSignature === signature) { return; }
+            p.menuSignature = signature;
+            clear(p.menu);
+            function item(label, act) {
+                var b = button(label, "", function () { openMenu = null; renderTree(lastView); act(); });
+                b.setAttribute("role", "menuitem");
+                p.menu.appendChild(b);
+            }
+            item("Open in Explorer", function () { handlers.onOpenFolder(node.id, node.rel); });
+            if (skipped) { item("Turn back on", function () { handlers.onTurnBackOn(node.id, node.rel); }); }
+            else { item("Stop syncing", function () { handlers.onStopSyncing(node.id, node.rel); }); }
+            if (node.isExtra && depth === 0) { item("Remove folder", function () { handlers.onRemoveFolder(node.id); }); }
+        }
+
+        /* The rows a list of nodes should show, in order; a container is only re-filled when that
+           list changed. */
+        function placeChildren(container, p, wanted) {
+            var same = wanted.length === p.kids.length && wanted.every(function (n, i) { return n === p.kids[i]; });
+            if (same) { return; }
+            clear(container);
+            wanted.forEach(function (n) { container.appendChild(n); });
+            p.kids = wanted;
+        }
+
+        function drawNode(node, depth, parentIsHome, seen) {
+            seen[node.key] = true;
+            var p = rows[node.key] || (rows[node.key] = makeRow(node.key));
+            var hasKids = node.children.length > 0 && node.state !== "skipped";
+            /* Open at first: the home row and its subfolders; and on the way to a folder filling up. */
+            if (openRows[node.key] === undefined) { openRows[node.key] = depth === 0 ? !!node.isHome : depth === 1 && parentIsHome; }
+            if (hasKids && node.adding > 0 && node.children.some(function (c) { return c.adding > 0; })) { openRows[node.key] = true; }
+            var open = hasKids && openRows[node.key];
+            p.hasKids = hasKids;
+            setClass(p.item, (node.isHome && depth === 0 ? "home" : "") + (node.state === "skipped" ? " skip" : "") + (open ? " open" : ""));
+            setAttr(p.item, "aria-expanded", hasKids ? (open ? "true" : "false") : null);
+            setAttr(p.tg, "aria-expanded", hasKids ? (open ? "true" : "false") : null);
+            setClass(p.tg, "tg" + (hasKids ? "" : " leaf"));
+            setClass(p.chev, "chev" + (hasKids ? " on" : ""));
+            if (p.row.style) { p.row.style.paddingLeft = (4 + depth * 14) + "px"; }
+            setText(p.nm, node.name);
+            setAttr(p.nm, "title", node.name);
+            var pill = depth === 0 ? (node.isHome ? "home" : "added") : "";
+            setText(p.pill, pill);
+            p.pill.hidden = !pill;
+            setText(p.cnt, countWords(node));
+            var warn = node.state === "offline" || node.state === "waiting" || node.state === "error";
+            setClass(p.cnt, "cnt" + (warn ? " warn" : ""));
+            var plus = node.adding > 0 && node.state === "syncing" ? "+" + thousands(node.adding) : "";
+            setText(p.plus, plus);
+            p.plus.hidden = !plus;
+            setAttr(p.more, "aria-label", "More for " + node.name);
+            setAttr(p.more, "aria-expanded", openMenu === node.key ? "true" : "false");
+            fillMenu(p, node, depth);
+            p.menu.hidden = openMenu !== node.key;
+            p.group.hidden = !open;
+            placeChildren(p.group, p, hasKids ? node.children.map(function (c) {
+                return drawNode(c, depth + 1, !!node.isHome && depth === 0, seen);
+            }) : []);
+            return p.item;
+        }
+
+        var treeTop = { kids: [] };
+        function renderTree(view) {
+            if (!els.tree) { return; }
+            var seen = {};
+            var tree = view.tree || [];
+            placeChildren(els.tree, treeTop, tree.map(function (node) { return drawNode(node, 0, false, seen); }));
+            Object.keys(rows).forEach(function (key) { if (!seen[key]) { delete rows[key]; } });
+            if (openMenu && !seen[openMenu]) { openMenu = null; }
+        }
+
+        function renderBins(view, s) {
+            var tree = view.tree || [];
+            var saved = !!(view.binding && view.binding.projectPath);
+            if (els.unsaved) { els.unsaved.hidden = !s.unsaved; }
+            if (els.bins) { els.bins.hidden = !(view.ready && saved && tree.length); }
+            renderTree(view);
+            if (els.openHome) { els.openHome.hidden = !view.homePath; }
+            var note = (view.folders && view.folders.note) || "";
+            if (els.binsNote) { setText(els.binsNote, note); els.binsNote.hidden = !note; }
+            /* The colour key: only while something is being copied (screens.md sections 6 and 9). */
+            var copying = tree.some(function (t) { return t.state === "syncing" || t.state === "offline"; });
+            if (els.colourKey) { els.colourKey.hidden = !copying; }
+            var colours = (view.settings && view.settings.typeColours) || {};
+            KINDS.forEach(function (k) {
+                var sw = $("key" + k[1]);
+                if (sw && sw.style && colours[k[0]] !== undefined) { sw.style.background = SWATCHES[colours[k[0]]]; }
+            });
+        }
+
+        /* ---------- the footer ---------- */
+
+        function renderFooter(view, s) {
             var ready = !!view.ready;
-            if (els.more) { els.more.disabled = !ready; }
-            if (els.scan) { els.scan.disabled = !ready; }
-            if (els.previewBtn) { els.previewBtn.disabled = !ready; }
-            var foldersOn = ready && !!(view.folders && view.folders.enabled);
-            /* Nothing to pause in a project that is unsaved or not set up (screens.md section 1). */
+            var saved = !!(view.binding && view.binding.projectPath);
             paused = !!view.pausedAt;
-            var mirrorable = !!(view.binding && view.binding.projectPath) && !!(view.folders && (view.folders.list || []).length);
+            var something = (view.tree || []).some(function (t) { return t.state !== "skipped"; });
             if (els.pause) {
-                els.pause.hidden = !mirrorable;
+                els.pause.hidden = !(saved && (paused || something));
                 els.pause.disabled = !ready;
-                els.pause.textContent = paused ? "Resume" : "Pause";
-                els.pause.className = paused ? "primary" : "";
+                setText(els.pause, paused ? "Resume" : "Pause");
+                setClass(els.pause, paused ? "primary" : "");
             }
-            if (els.addFolder) { els.addFolder.disabled = !foldersOn; }
-            if (els.watchProject) { els.watchProject.disabled = !foldersOn; }
-            if (els.chooseFolder) { els.chooseFolder.disabled = !foldersOn; }
+            if (els.addFolder) { els.addFolder.disabled = !(ready && view.folders && view.folders.enabled) || !!s.unsaved; }
+            if (els.scan) { els.scan.disabled = !ready; }
         }
 
-        /* Each line: a coloured dot, one plain sentence, a dim time under it. Newest first. */
-        var ACTIVITY_DOTS = { good: "green", warn: "amber", bad: "red" };
+        /* ---------- Settings (screens.md section 11) ---------- */
+
+        var drawnColours = {};
+        KINDS.forEach(function (k) {
+            var select = $("col" + k[1]);
+            if (!select) { return; }
+            select.onchange = function () {
+                var label = parseInt(select.value, 10);
+                drawnColours[k[0]] = label;
+                var sw = $("sw" + k[1]);
+                if (sw && sw.style) { sw.style.background = SWATCHES[label]; }
+                handlers.onTypeColour(k[0], label);
+            };
+        });
+        function switchOn(node) { return !!node && node.getAttribute("aria-checked") === "true"; }
+        onClick(els.sequences, function () {
+            var on = !switchOn(els.sequences);
+            setAttr(els.sequences, "aria-checked", on ? "true" : "false");
+            handlers.onImageSequences(on);
+        });
+        onClick(els.dev, function () {
+            var on = !switchOn(els.dev);
+            setAttr(els.dev, "aria-checked", on ? "true" : "false");
+            handlers.onDevTools(on);
+        });
+
+        function renderSettings(view) {
+            var settings = view.settings;
+            if (!settings) { return; }
+            KINDS.forEach(function (k) {
+                var label = settings.typeColours ? settings.typeColours[k[0]] : undefined;
+                if (label === undefined || drawnColours[k[0]] === label) { return; }
+                drawnColours[k[0]] = label;
+                var select = $("col" + k[1]);
+                if (select) { select.value = String(label); }
+                var sw = $("sw" + k[1]);
+                if (sw && sw.style) { sw.style.background = SWATCHES[label]; }
+            });
+            setAttr(els.sequences, "aria-checked", settings.imageSequences ? "true" : "false");
+            setAttr(els.dev, "aria-checked", settings.dev ? "true" : "false");
+        }
+
+        /* ---------- Activity (screens.md section 12): a dim time, then the sentence ---------- */
+
         function renderActivity(view) {
-            if (!activity$.list || !activityOpen) { return; }
+            if (!els.activityList || current !== "activity") { return; }
             var lines = (view.activity || []).map(function (l) { return { kind: l.kind, text: l.text, when: ago(l.at) }; });
             if (!changed("activity", JSON.stringify(lines))) { return; }
-            clear(activity$.list);
+            clear(els.activityList);
             lines.forEach(function (l) {
-                var row = el("div", "act");
-                row.appendChild(el("span", "dot" + (ACTIVITY_DOTS[l.kind] ? " " + ACTIVITY_DOTS[l.kind] : "")));
-                var words = el("div", "words");
-                words.appendChild(el("div", "", l.text));
-                words.appendChild(el("div", "dim", l.when));
-                row.appendChild(words);
-                activity$.list.appendChild(row);
+                var row = el("div", "item");
+                row.appendChild(el("span", "when", l.when));
+                row.appendChild(el("span", l.kind || "", l.text));
+                els.activityList.appendChild(row);
             });
         }
 
-        var devTools = document.getElementById("devTools");
         function render(view) {
             var safe = view || {};
             lastView = safe;
-            renderStatus(safe);
-            renderAgo(safe);
-            renderFolders(safe);
+            var s = statusFor(safe);
+            renderHeader(safe);
+            renderStatus(safe, s);
+            renderAgo(safe, s);
+            renderProblemsLine(safe);
+            renderQuestion(safe);
+            renderBins(safe, s);
+            renderFooter(safe, s);
             renderSettings(safe);
-            renderNeedsYou(safe);
+            renderProblemsList(safe);
             renderActivity(safe);
-            renderButtons(safe);
-            if (devTools) { devTools.hidden = !safe.dev; }
+            if (els.devTools) { els.devTools.hidden = !safe.dev; }
         }
 
         return { render: render };

@@ -1,7 +1,8 @@
 /*
- * panel-status - the top of the panel: one sentence that says what is going on (redesign phase 1).
+ * panel-status - the top of the panel: one sentence that says what is going on (redesign phase 1;
+ * rewritten for the simple redesign's approved screens in phase 7).
  *
- * Expected text is copied from docs/design/screens.md, sections 1, 2 and 3, as literals.
+ * Expected text is copied from docs/design/screens.md, sections 1, 2, 3 and 8, as literals.
  */
 "use strict";
 
@@ -34,48 +35,44 @@ test("a saved project with no sidecar is not \"Not set up\": it mirrors its home
     var app = bootLone();
     try {
         fs.writeFileSync(path.join(path.dirname(app.projectPath), "a.wav"), require("./helpers/fixture").fileOf("a.wav", 10));
-        await waitFor("the status line", function () { return line(app) === "Up to date"; }, 8000);
+        await waitFor("the status line", function () { return line(app) === "All synced"; }, 8000);
         assert.ok(app.context.itemAt("", "a.wav"), "the home folder's file came in");
-        assert.equal(isShown(app.byId.notSetUp), false, "no Not set up guide");
+        assert.ok(isShown(app.byId.binsCard), "the bin tree shows, not a setup guide");
         assert.equal(fs.existsSync(watchconfig.sidecarPath(app.projectPath)), false, "no sidecar written");
     } finally {
         app.stop();
     }
 });
 
-/* Rewrites "an unsaved project disables the folder section and says why". */
-test("an unsaved project says \"Save your project to start\" and its drop zone is switched off", async function () {
+/* Rewrites "an unsaved project disables the folder section and says why"; phase 7: screens.md
+   section 8 (the drop zone and Choose a folder… are gone). */
+test("an unsaved project says \"Save your project to start\", shows the dashed box, and + Add folder is off", async function () {
     var app = boot({ files: { "a.wav": 10 }, projectPath: "" });
     try {
         await waitFor("the status line", function () { return line(app) === "Save your project to start"; });
-        assert.equal(detail(app), "Bin Sync keeps its settings in a small file next to your project, " +
-                                  "so the project needs to be saved once.");
-        assert.equal(textOf(app.byId.statusHint), "Press Ctrl + S in Premiere. This panel updates by itself.");
-        assert.ok(isShown(app.byId.statusHint));
-
-        assert.ok(isShown(app.byId.notSetUp), "the drop zone is shown");
-        assert.ok(/Available once the project is saved\./.test(textOf(app.byId.notSetUp)), textOf(app.byId.notSetUp));
-        var choose = findButton(app.byId.notSetUp, "Choose a folder…");
-        assert.ok(choose && isShown(choose), "Choose a folder… is shown");
-        assert.equal(choose.disabled, true, "and switched off");
-        assert.equal(isShown(app.byId.btnWatchProjectFolder), false, "a project with no folder of its own offers no folder of its own");
+        assert.equal(detail(app), "Bin Sync copies the folder your project is saved in, so save it once (Ctrl + S).");
+        assert.equal(app.byId.statusDot.className, "dot");
+        assert.ok(isShown(app.byId.unsavedBox), "the dashed box is shown");
+        assert.equal(textOf(app.byId.unsavedBox), "Your bins show up here once the project is saved. This panel updates by itself.");
+        assert.equal(isShown(app.byId.binsCard), false, "no bin tree");
+        assert.equal(isShown(app.byId.btnPause), false, "no Pause");
         assert.equal(app.byId.btnAddFolder.disabled, true);
-        assert.equal(textOf(app.byId.footerProject), "Project: Untitled");
+        assert.equal(textOf(app.byId.projectName), "Untitled");
     } finally {
         app.stop();
     }
 });
 
-test("a running mirror with nothing to do says \"Up to date\" with its file and folder counts", async function () {
+test("a running mirror with nothing to do says \"All synced\" with its file count", async function () {
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
-        /* screens.md section 3: "214 files from 3 folders · last change 2 min ago". The files came in
-           a moment ago, and under a minute it says "just now" (user, 2026-11-28). */
-        assert.equal(detail(app), "3 files from 2 folders · last change just now");
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
+        /* screens.md section 1: "110 files · last change 2 min ago". The files came in a moment ago,
+           and under a minute it says "just now" (user, 2026-11-28). */
+        assert.equal(detail(app), "3 files · last change just now");
         assert.equal(app.byId.statusDot.className, "dot green");
-        assert.equal(textOf(app.byId.footerProject), "Project: Edit.prproj");
+        assert.equal(textOf(app.byId.projectName), "Edit.prproj");
     } finally {
         app.stop();
     }
@@ -93,17 +90,17 @@ test("the last change grows older: 5 min ago, then today 09:00, then 28 Nov 09:0
             check();
             return app.context.allClips().every(function (c) { return c.getColorLabel() !== 0; });
         });
-        await waitFor("just now", function () { return detail(app) === "3 files from 2 folders · last change just now"; });
+        await waitFor("just now", function () { return detail(app) === "3 files · last change just now"; });
 
         clock.now += 5 * 60000;
-        await waitFor("5 min ago", function () { check(); return detail(app) === "3 files from 2 folders · last change 5 min ago"; });
+        await waitFor("5 min ago", function () { check(); return detail(app) === "3 files · last change 5 min ago"; });
 
         clock.now = new Date(2030, 10, 28, 10, 30, 0).getTime();
-        await waitFor("today", function () { check(); return detail(app) === "3 files from 2 folders · last change today 09:00"; });
+        await waitFor("today", function () { check(); return detail(app) === "3 files · last change today 09:00"; });
 
         clock.now = new Date(2030, 10, 29, 8, 0, 0).getTime();
-        await waitFor("yesterday's date", function () { check(); return detail(app) === "3 files from 2 folders · last change 28 Nov 09:00"; });
-        assert.equal(line(app), "Up to date");
+        await waitFor("yesterday's date", function () { check(); return detail(app) === "3 files · last change 28 Nov 09:00"; });
+        assert.equal(line(app), "All synced");
     } finally {
         app.stop();
     }
@@ -135,7 +132,7 @@ test("while files are being added the status says \"Adding N files…\"", async 
     var seen = recordLines(app);
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
         assert.ok(seen.indexOf("Adding 3 files…") >= 0, "said while they went in: " + JSON.stringify(seen));
         assert.equal(app.byId.statusDot.className, "dot green");
 
@@ -149,9 +146,9 @@ test("while files are being added the status says \"Adding N files…\"", async 
             app.byId.btnScan.onclick();
             return app.context.itemAt("SFX", "c.wav");
         });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
         assert.ok(seen.indexOf("Adding 1 file…") >= 0, "one file is one file: " + JSON.stringify(seen));
-        assert.ok(dots.indexOf("dot blue") >= 0, "working is blue: " + JSON.stringify(dots));
+        assert.ok(dots.indexOf("dot blue pulse") >= 0, "working is blue, pulsing: " + JSON.stringify(dots));
     } finally {
         app.stop();
     }
@@ -163,7 +160,7 @@ test("a check with nothing to do never changes the status line", async function 
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
         var seen = recordLines(app);
         for (var i = 0; i < 3; i++) {
@@ -172,19 +169,20 @@ test("a check with nothing to do never changes the status line", async function 
         }
         assert.equal(app.context.allClips().length, 3, "nothing to do");
         assert.deepEqual(seen, [], "the status line was not touched");
-        assert.equal(line(app), "Up to date");
+        assert.equal(line(app), "All synced");
     } finally {
         app.stop();
     }
 });
 
 /* Rewrites the "offline: <folder>" part of "a sidecar with two folders mirrors both; one going
-   offline leaves the other working" (that test still checks the log and the other folder). */
-test("an offline folder turns the status amber, names the folder, and says nothing was removed", async function () {
+   offline leaves the other working" (that test still checks the log and the other folder). Phase 7:
+   screens.md section 3 keeps the green dot and puts the note in amber under the detail. */
+test("an offline folder is named in an amber note that says nothing is removed, and its row says offline", async function () {
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
         assert.equal(isShown(app.byId.statusNote), false, "no note while everything is readable");
 
         fs.renameSync(path.join(app.root, "Music"), path.join(app.root, "Music-away"));
@@ -192,11 +190,11 @@ test("an offline folder turns the status amber, names the folder, and says nothi
             app.byId.btnScan.onclick();
             return isShown(app.byId.statusNote);
         });
-        assert.equal(textOf(app.byId.statusNote),
-            "Music is offline. It will carry on when the drive is back. Nothing is removed meanwhile.");
-        assert.equal(app.byId.statusDot.className, "dot amber");
-        assert.equal(line(app), "Up to date");
-        assert.equal(detail(app), "3 files from 2 folders · last change just now", "its files are kept, and still counted");
+        assert.equal(textOf(app.byId.statusNote), "Music is offline. Nothing is removed meanwhile.");
+        assert.equal(app.byId.statusDot.className, "dot green");
+        assert.equal(panel.rowNamed(app, "Music").text, "Music added offline · 1 file kept");
+        assert.equal(line(app), "All synced");
+        assert.equal(detail(app), "3 files · last change just now", "its files are kept, and still counted");
         assert.equal(app.context.allClips().length, 3, "nothing was removed");
 
         fs.renameSync(path.join(app.root, "Music-away"), path.join(app.root, "Music"));
@@ -210,11 +208,13 @@ test("an offline folder turns the status amber, names the folder, and says nothi
     }
 });
 
-test("a loop error turns the status red with the reason", async function () {
+/* Phase 7: the reason is a problem (screens.md "Status lines not drawn as their own screen"), and
+   the problems line is red. */
+test("a loop error turns the status red, and the reason is a red problems line", async function () {
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        await waitFor("the status line", function () { return line(app) === "Up to date"; });
+        await waitFor("the status line", function () { return line(app) === "All synced"; });
 
         /* What CEP hands back when the script in Premiere throws. */
         var cep = app.window.__adobe_cep__;
@@ -227,13 +227,16 @@ test("a loop error turns the status red with the reason", async function () {
             app.byId.btnScan.onclick();
             return line(app) === "Something went wrong while checking";
         });
-        assert.equal(detail(app), "ExtendScript threw: $._BSN_.index(). Bin Sync tries again on the next check.");
+        assert.equal(detail(app), "");
         assert.equal(app.byId.statusDot.className, "dot red");
+        assert.equal(panel.problemsLine(app), "Couldn't check the project ›");
+        assert.equal(app.byId.btnProblems.className, "probline bad");
+        assert.equal(textOf(app.byId.problemsList), "Couldn't check the project: ExtendScript threw: $._BSN_.index() just now Try again Copy details");
 
         cep.evalScript = real;
         await waitFor("the next good check to clear it", function () {
             app.byId.btnScan.onclick();
-            return line(app) === "Up to date";
+            return line(app) === "All synced";
         });
         assert.equal(app.byId.statusDot.className, "dot green");
     } finally {
@@ -264,7 +267,7 @@ test("after a check with no changes, the panel's buttons are the same ones as be
         fs.writeFileSync(path.join(app.root, "SFX", "broken.wav"), "<html><body>403 Forbidden</body></html>");
         await waitFor("the problem", function () {
             app.byId.btnScan.onclick();
-            return findButton(app.byId.needsYou, "Hide");
+            return findButton(app.byId.problemsList, "Hide");
         });
 
         await new Promise(function (resolve) { setTimeout(resolve, 100); });

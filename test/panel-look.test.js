@@ -29,29 +29,35 @@ function clickableNonButtons(app, out) {
     return found;
 }
 
+/* Phase 7: walks the new screens (the problems list, a row's menu, Settings, Activity) instead of the
+   folder settings view. */
 test("every clickable thing ui.js makes is a <button> or a link", async function () {
-    var app = panel.bootFootage({ "Footage/a.mov": 10, "Footage/b.mov": 10, "Footage/c.mov": 10 });
+    var app = panel.bootFootage({ "Footage/a.mov": 10, "Footage/Day1/b.mov": 10, "Footage/c.mov": 10 });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
         var found = clickableNonButtons(app);
-        assert.ok(app.byId.folders.firstChild, "a folder row is drawn");
+        assert.ok(panel.treeRows(app).length >= 2, "tree rows are drawn");
 
-        /* A problem on screen: a file that is nothing Premiere can open. (Removals no longer ask,
-           ADR 0007, and problems are not grouped, so there is no Review each… list any more.) */
+        /* A problem on screen: a file that is nothing Premiere can open. */
         fs.writeFileSync(path.join(app.root, "Footage", "x.mov"), "<html><body>403 Forbidden</body></html>");
         await waitFor("the problem", function () {
             app.byId.btnScan.onclick();
-            return findButton(app.byId.needsYou, "Hide");
+            return findButton(app.byId.problemsList, "Hide");
         });
+        app.byId.btnProblems.onclick();
+        clickableNonButtons(app, found);
+        app.byId.btnProblemsBack.onclick();
+
+        var row = panel.treeRows(app)[0];
+        row.more.onclick();
         clickableNonButtons(app, found);
 
-        /* Activity, then a folder's settings. */
+        app.byId.btnSettings.onclick();
+        assert.ok(isShown(app.byId.settingsView));
+        clickableNonButtons(app, found);
+        app.byId.btnSettingsBack.onclick();
         app.byId.btnFooterActivity.onclick();
         assert.ok(isShown(app.byId.activityView));
-        clickableNonButtons(app, found);
-        app.byId.btnActivityBack.onclick();
-        app.byId.folders.firstChild.onclick();
-        assert.ok(isShown(app.byId.folderSettings));
         clickableNonButtons(app, found);
 
         assert.deepEqual(Object.keys(found), []);
@@ -60,41 +66,43 @@ test("every clickable thing ui.js makes is a <button> or a link", async function
     }
 });
 
-/* screens.md: Main's footer is "Project: <file name>" and "Activity ›" (Shared layout); the settings
-   view's is Remove folder (phase 6; Pause this folder only is gone, R3); Activity's is Open log file / Copy
-   details for a bug report (section 8). One view, one footer. */
-test("each view has its own footer: the project line shows only under the main view", async function () {
+/* screens.md "Shared layout": main screens have the footer (Pause, + Add folder, Activity ›) and the
+   gear; Settings, Activity and Problems have a Back arrow and their title. One view at a time.
+   Rewrites "each view has its own footer: the project line shows only under the main view". */
+test("the footer shows only under the main view; Settings, Problems and Activity have Back and their title", async function () {
     var app = panel.bootFootage({ "Footage/a.mov": 10 });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 1; });
-        assert.ok(isShown(app.byId.footerProject), "under the main view");
-        assert.ok(isShown(app.byId.btnFooterActivity));
-
-        app.byId.btnFooterActivity.onclick();
-        assert.equal(isShown(app.byId.footerProject), false, "not under Activity");
-        assert.equal(isShown(app.byId.btnFooterActivity), false);
-        assert.ok(isShown(app.byId.btnCopyReport), "Activity's own buttons are");
-        app.byId.btnActivityBack.onclick();
-        assert.ok(isShown(app.byId.footerProject), "back under the main view");
-
-        app.byId.folders.firstChild.onclick();
-        assert.equal(isShown(app.byId.footerProject), false, "not under a folder's settings");
-        assert.ok(isShown(app.byId.btnStopWatching), "the settings' own buttons are");
-        app.byId.btnBack.onclick();
-        assert.ok(isShown(app.byId.footerProject));
+        assert.ok(isShown(app.byId.btnFooterActivity), "under the main view");
+        assert.ok(isShown(app.byId.btnAddFolder));
+        assert.ok(isShown(app.byId.btnSettings));
+        [["btnSettings", "settingsView", "btnSettingsBack", "Settings"],
+         ["btnFooterActivity", "activityView", "btnActivityBack", "Activity"]].forEach(function (v) {
+            app.byId[v[0]].onclick();
+            assert.ok(isShown(app.byId[v[1]]), v[3] + " shows");
+            assert.equal(isShown(app.byId.mainView), false, "instead of the main view");
+            assert.equal(isShown(app.byId.btnFooterActivity), false, "no main footer under " + v[3]);
+            assert.equal(app.byId[v[2]].getAttribute("aria-label"), "Back");
+            assert.equal(textOf(app.byId[v[2]].parentNode).replace(/^← /, ""), v[3]);
+            app.byId[v[2]].onclick();
+            assert.ok(isShown(app.byId.mainView), "Back returns to the main view");
+        });
+        assert.equal(textOf(app.byId.btnProblemsBack.parentNode).replace(/^← /, ""), "Problems");
     } finally {
         app.stop();
     }
 });
 
-/* screens.md section 3: a "Folders" label, with an "+ Add" button on the right. */
-test("the folder list is headed Folders, with + Add", async function () {
-    var app = panel.bootFootage({ "Footage/a.mov": 10 });
+/* screens.md "The bin tree": a box headed Bins, with Open home folder on the right of the heading.
+   Rewrites "the folder list is headed Folders, with + Add" (+ Add folder is in the footer now). */
+test("the bin tree is headed Bins, with Open home folder on the right", async function () {
+    var app = panel.boot({ files: { "Footage/a.mov": 10 }, legacyRoot: null });
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 1; });
-        var head = app.byId.btnAddFolder.parentNode;
-        assert.equal(textOf(head).replace(/\s+/g, " ").trim(), "Folders + Add");
-        assert.ok(/\blabel\b/.test(panel.kidsOf(head)[0].className), "styled as a section label");
+        var head = app.byId.btnOpenHome.parentNode;
+        assert.equal(textOf(head), "Bins Open home folder");
+        assert.ok(isShown(app.byId.btnOpenHome));
+        assert.equal(textOf(app.byId.btnAddFolder), "+ Add folder");
     } finally {
         app.stop();
     }

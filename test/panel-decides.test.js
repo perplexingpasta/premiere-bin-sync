@@ -17,7 +17,7 @@ var waitFor = panel.waitFor, textOf = panel.textOf, isShown = panel.isShown;
 
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
-function needsYou(app) { return isShown(app.byId.needsYou) ? textOf(app.byId.needsYou) : ""; }
+function needsYou(app) { return panel.questionText(app); }
 
 /* Run a check and wait until it has finished (the panel ignores a check while one runs). */
 async function checks(app, n) {
@@ -68,7 +68,7 @@ test("11 files deleted at once: one question, nothing removed until Remove 11 it
                   needsYou(app));
         await checks(app, 2);
         assert.equal(app.context.allClips().length, 12, "nothing removed while it waits");
-        panel.findButton(app.byId.needsYou, "Remove 11 items").onclick();
+        panel.findButton(app.byId.question, "Remove 11 items").onclick();
         await waitFor("all eleven to be removed", function () { return app.context.allClips().length === 1; });
         await waitFor("the question to go", function () { return needsYou(app).indexOf("deleted from disk") < 0; });
     } finally {
@@ -81,7 +81,7 @@ test("11 files deleted at once, Keep them: all stay, and reopening asks nothing"
     var again = null;
     try {
         await deleteEleven(app);
-        panel.findButton(app.byId.needsYou, "Keep them").onclick();
+        panel.findButton(app.byId.question, "Keep them").onclick();
         await waitFor("the question to go", function () { return needsYou(app).indexOf("deleted from disk") < 0; });
         await checks(app, 2);
         assert.equal(app.context.allClips().length, 12, "all kept");

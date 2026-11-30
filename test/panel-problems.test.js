@@ -17,7 +17,7 @@ var waitFor = panel.waitFor, textOf = panel.textOf, findButton = panel.findButto
 
 var JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 
-function needsYou(app) { return textOf(app.byId.needsYou); }
+function needsYou(app) { return textOf(app.byId.problemsList); }
 function quietly(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
 
 /* Footage with clip.mov and logo.png, whose bytes are a JPEG. */
@@ -44,15 +44,11 @@ test("a JPEG named logo.png is renamed to logo.jpg with no click, then imported"
     }
 });
 
-/* The problem whose sentence starts with `text`, as a card (until phase 7 draws the problems list). */
+/* The row of the problems list whose sentence starts with `text` (screens.md section 4). */
 function problemCard(app, text) {
-    function find(node) {
-        if (node.entryKey && textOf(node).indexOf(text) === 0) { return node; }
-        var kids = panel.kidsOf(node);
-        for (var i = 0; i < kids.length; i++) { var found = find(kids[i]); if (found) { return found; } }
-        return null;
-    }
-    return find(app.byId.needsYou);
+    return panel.kidsOf(app.byId.problemsList).filter(function (item) {
+        return textOf(panel.kidsOf(item)[0]).indexOf(text) === 0;
+    })[0] || null;
 }
 
 function labelsIn(node) {
@@ -138,7 +134,7 @@ test("Hide takes the problem away, and reopening the panel does not bring it bac
         await panel.whenReady(app);
         await waitFor("a check in the new panel", function () {
             app.byId.btnScan.onclick();
-            return panel.statusOf(app) === "Up to date";
+            return panel.statusOf(app) === "All synced";
         });
         assert.equal(problemCard(app, text), null, "still hidden after reopening: " + needsYou(app));
         assert.ok(fs.existsSync(path.join(app.root, "Footage", "clip.mov")), "and the file is left as it is");

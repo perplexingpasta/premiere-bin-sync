@@ -276,15 +276,113 @@
                                         hidden: memory ? memory.hidden : {} });
     }
 
-    /* Until the problems list is drawn (plan phase 7), a problem is drawn as a card. */
-    var PROBLEM_BUTTONS = { retry: { label: "Try again", decision: "retry", primary: true },
-                            explorer: { label: "Show in Explorer", decision: "explorer" },
-                            copy: { label: "Copy details", decision: "copy" },
-                            hide: { label: "Hide", decision: "hide", quiet: true } };
-    function problemCard(problem) {
-        return { key: problem.key, kind: problem.kind, folderId: problem.folderId || null, title: problem.text, detail: "",
-                 items: [], actions: [problem.entry],
-                 answers: problem.actions.map(function (a) { return PROBLEM_BUTTONS[a]; }) };
+    /* A problem's dim time (screens.md section 4): when this session first saw it. */
+    var problemSince = {};
+    function withSince(problems) {
+        var next = {};
+        problems.forEach(function (p) {
+            next[p.key] = problemSince[p.key] || Date.now();
+            p.since = next[p.key];
+        });
+        problemSince = next;
+        return problems;
+    }
+
+    /* The one question shown (screens.md sections 5 and 6), with the files a mass removal would
+       remove, for Show files. */
+    function currentQuestion() {
+        var question = modules.needsyou.build({
+            plan: currentPlanView() || {},
+            riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null
+        })[0] || null;
+        if (question) { question.files = question.actions.map(function (a) { return path.basename(a.rel || ""); }); }
+        return question;
+    }
+
+    /*
+     * The bin tree (plan phase 7, screens.md "The bin tree"): one node per watch folder, in the
+     * sidecar's order, and under it one per folder on disk (from its last scan, empty ones too) and
+     * per skipped folder. `count` is what the mirror tracks there, its subfolders included; `adding`
+     * is what is on its way in, while files are being added.
+     */
+    var knownDirs = {};             /* folder id -> its folders on disk, from its last scan */
+    function pendingImports(status) {
+        var plan = loop ? loop.getPlan() : null;
+        if (!plan || !(status.adding > 0)) { return []; }
+        return plan.auto.filter(function (a) {
+            if (a.type !== "import" && a.type !== "importSequence") { return false; }
+            var block = memory && memory.folders ? memory.folders[a.folderId] : null;
+            if (!block) { return true; }
+            return a.seqKey ? !(block.sequences[a.seqKey] && block.sequences[a.seqKey].importedFrames) : !block.files[a.rel];
+        });
+    }
+
+    function parentOf(rel) {
+        var at = String(rel || "").lastIndexOf("/");
+        return at < 0 ? "" : rel.slice(0, at);
+    }
+
+    function buildTree(status, pending) {
+        var offline = {};
+        (status.folders || []).forEach(function (f) { if (f.state === "offline") { offline[f.id] = true; } });
+        return folderView.list.map(function (row) {
+            var block = memory && memory.folders ? memory.folders[row.id] : null;
+            var top = { key: row.id + "|", id: row.id, rel: "", name: row.name, isHome: row.isHome, isExtra: !row.isHome,
+                        count: 0, adding: 0, children: [] };
+            top.state = row.state === "skipped" ? "skipped"
+                : row.status === "error" ? (row.statusText === "waiting for your OK" ? "waiting" : "error")
+                : offline[row.id] ? "offline" : "syncing";
+            if (top.state === "error") { top.statusText = row.overlaps ? "it overlaps " + row.overlaps : row.statusText; }
+            var nodes = { "": top };
+            function nodeFor(rel, skipped) {
+                if (nodes[rel]) { return nodes[rel]; }
+                var parent = nodeFor(parentOf(rel), false);
+                var node = { key: row.id + "|" + rel, id: row.id, rel: rel, name: rel.split("/").pop(), isHome: false,
+                             isExtra: false, state: skipped ? "skipped" : "syncing", count: 0, adding: 0, children: [] };
+                parent.children.push(node);
+                nodes[rel] = node;
+                return node;
+            }
+            function tally(rel, field) {
+                for (var at = parentOf(rel); ; at = parentOf(at)) {
+                    nodeFor(at, false)[field]++;
+                    if (at === "") { break; }
+                }
+            }
+            if (top.state !== "skipped") {
+                (knownDirs[row.id] || []).forEach(function (rel) { if (rel) { nodeFor(rel, false); } });
+                (row.skipped || []).forEach(function (rel) { nodeFor(rel, true).state = "skipped"; });
+                if (block) {
+                    Object.keys(block.files || {}).forEach(function (rel) { tally(rel, "count"); });
+                    Object.keys(block.sequences || {}).forEach(function (k) {
+                        var s = block.sequences[k];
+                        if (s && s.firstRel && s.importedFrames) { tally(s.firstRel, "count"); }
+                    });
+                }
+                pending.forEach(function (a) { if (a.folderId === row.id) { tally(a.rel || "", "adding"); } });
+            }
+            (function sort(node) {
+                node.children.sort(function (a, b) {
+                    var x = a.name.toLowerCase(), y = b.name.toLowerCase();
+                    return x < y ? -1 : x > y ? 1 : 0;
+                });
+                node.children.forEach(sort);
+            })(top);
+            return top;
+        });
+    }
+
+    /* "Into 2 - Footages › BROLL": the bin most of the files on their way go into. */
+    function addingInto(pending) {
+        var byBin = {};
+        var best = null;
+        pending.forEach(function (a) {
+            var bin = a.binPath || "";
+            byBin[bin] = (byBin[bin] || 0) + 1;
+            if (best === null || byBin[bin] > byBin[best]) { best = bin; }
+        });
+        if (best === null) { return ""; }
+        return best ? "Into " + best.split("/").join(" › ") : "Into the top of the project";
     }
 
     function renderNow() {
@@ -292,7 +390,9 @@
         var status = (loop && loop.getStatus()) || {};
         var running = !!(loop && loop.isRunning());
         var folders = foldersForUi(status);
-        var problems = currentProblems(currentPlanView() || {}, running && status.error ? status.error : null);
+        var problems = withSince(currentProblems(currentPlanView() || {}, running && status.error ? status.error : null));
+        var pending = pendingImports(status);
+        var home = folderView.list.filter(function (r) { return r.isHome; })[0];
         ui.render({
             ready: ready && escapeVerified,
             dev: !!(config && config.dev),
@@ -303,12 +403,12 @@
             status: status,
             binding: binding,
             folders: folders,
+            tree: buildTree(status, pending),
+            addingInto: addingInto(pending),
+            homePath: home ? home.root : "",
             problems: problems,
-            /* The questions, then the problems as cards (plan phase 4; phase 7 draws them apart). */
-            needsYou: modules.needsyou.build({
-                plan: currentPlanView() || {},
-                riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null
-            }).concat(problems.map(problemCard))
+            question: currentQuestion(),
+            settings: config ? { typeColours: config.typeColours, imageSequences: !!config.imageSequences, dev: !!config.dev } : null
         });
     }
 
@@ -325,6 +425,7 @@
         });
         memory = loaded.memory;
         contexts = {};
+        knownDirs = {};
         previewPlan = null;
         consented = false;              /* a different project: it has to earn its start again */
         folderMessage = null;
@@ -660,6 +761,7 @@
     function remember(plan, actions, results, snapshot, folder) {
         var ctx = folder ? contextFor(folder.id) : null;
         if (!ctx) { return { changed: 0, failed: 0 }; }
+        if (snapshot && snapshot.dirs) { knownDirs[folder.id] = snapshot.dirs; }
         var block = ctx.block;
         /* The counters follow what the host confirmed. Adoptions (observations) are recorded too, or
            an item already in the project is never tracked and gets re-adopted every cycle. */
@@ -951,6 +1053,21 @@
         renderNow();
     }
 
+    /* A problem's button (plan phase 4, screens.md section 4), down the path that already does it. */
+    function answerProblem(problem, action) {
+        return answerCard({ key: problem.key, kind: problem.kind, actions: [problem.entry] }, { decision: action });
+    }
+
+    /* A tree row's Open in Explorer: that folder on disk. D28: Open home folder. */
+    function openFolder(id, rel) {
+        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
+        if (row) { openExternal("open", rel ? path.join(row.root, rel) : row.root); }
+    }
+    function openHome() {
+        var home = folderView.list.filter(function (r) { return r.isHome; })[0];
+        if (home) { openExternal("open", home.root); }
+    }
+
     /* Shows the file; it answers nothing, so the card's buttons stay usable (false). */
     function showInExplorer(entry) {
         var ctx = entry ? contextFor(entry.folderId) : null;
@@ -1218,58 +1335,6 @@
         return addFolderPath(picked.data[0]);
     }
 
-    function watchProjectFolder() {
-        if (!binding.projectPath) { return refuseEdit("save the project first: watch folders are saved next to the .prproj"); }
-        return addFolderPath(path.dirname(binding.projectPath));
-    }
-
-    /* The settings view's example file (the user, 2026-11-28): the first media file, A to Z, inside
-       a subfolder, so the Subfolders setting shows a difference; else the first one at the top;
-       none in the folder: no example. Read only while the settings view draws it. */
-    function exampleRel(root) {
-        var exts = config.mediaExtensions || [];
-        var visited = 0;
-        function entries(dir) {
-            try { return fs.readdirSync(dir, { withFileTypes: true }).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; }); }
-            catch (e) { return []; }
-        }
-        function isMedia(d) { return d.isFile() && exts.indexOf(path.extname(d.name).toLowerCase()) >= 0; }
-        function firstBelow(dir, rel) {
-            var list = entries(dir);
-            visited += list.length;
-            var file = list.filter(isMedia)[0];
-            if (file) { return rel + "/" + file.name; }
-            var subs = list.filter(function (d) { return d.isDirectory(); });
-            for (var i = 0; i < subs.length && visited < 2000; i++) {
-                var found = firstBelow(path.join(dir, subs[i].name), rel + "/" + subs[i].name);
-                if (found) { return found; }
-            }
-            return null;
-        }
-        var top = entries(root);
-        var dirs = top.filter(function (d) { return d.isDirectory(); });
-        for (var i = 0; i < dirs.length && visited < 2000; i++) {
-            var inSub = firstBelow(path.join(root, dirs[i].name), dirs[i].name);
-            if (inSub) { return inSub; }
-        }
-        var loose = top.filter(isMedia)[0];
-        return loose ? loose.name : null;
-    }
-
-    /* "Footage\Day1\A001.mov" and where the draft settings put it: "Footage ▸ Day1 ▸ A001.mov". */
-    function exampleFor(id, draft) {
-        var row = folderView.list.filter(function (r) { return r.id === id; })[0];
-        var rel = row ? exampleRel(row.root) : null;
-        if (!rel) { return null; }
-        var settings = { target: draft.target, subfolders: draft.subfolders, looseFilesBin: row.settings.looseFilesBin };
-        var block = memory && memory.folders ? memory.folders[id] : null;
-        var bin = modules.mapping.binPathFor(settings, rel, block ? block.binAliases : null);
-        var name = rel.split("/").pop();
-        var where = bin === null ? "(skipped, " + rel.split("/")[0] + " is a subfolder)"
-            : (bin ? bin.split("/").join(" ▸ ") + " ▸ " : "") + name;
-        return { file: row.name + "\\" + rel.split("/").join("\\"), where: where };
-    }
-
     function folderLabel(id) {
         var row = folderView.list.filter(function (r) { return r.id === id; })[0];
         return row ? row.name : id;
@@ -1485,20 +1550,19 @@
             onPause: pause,
             onResume: resume,
             onScanNow: scanNow,
-            onPreview: previewOnly,
             onOpenLog: function () { openExternal("open", bridge.logFile()); },
             onCopyReport: copyReport,
             onAnswer: answerCard,
+            onProblem: answerProblem,
             onAddFolder: pickFolder,
-            onWatchProjectFolder: watchProjectFolder,
-            exampleFor: exampleFor,
-            onPreviewRefile: previewRefile,
-            onSaveFolder: saveFolder,
             onRemoveFolder: removeFolder,
+            onOpenFolder: openFolder,
+            onOpenHome: openHome,
             onStopSyncing: function (id, rel) { return setSkipped(id, rel, true); },
             onTurnBackOn: function (id, rel) { return setSkipped(id, rel, false); },
             onTypeColour: setTypeColour,
-            onImageSequences: setImageSequences
+            onImageSequences: setImageSequences,
+            onDevTools: function (on) { saveSettings({ dev: !!on }); }
         });
         armDrop();
         renderNow();

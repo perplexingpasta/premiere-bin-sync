@@ -73,7 +73,7 @@ test("Activity lists what happened, newest first", async function () {
         assert.ok(texts.indexOf("Added 1 file to Footage") >= 0, texts.join(" | "));
         assert.ok(texts.indexOf("Made 2 new bins in Footage") >= 0, texts.join(" | "));
         var added = activityLines(app).filter(function (l) { return l.text === "Added 1 file to Footage"; })[0];
-        assert.equal(added.dot, "dot green");
+        assert.equal(added.kind, "good");
         assert.equal(added.when, "just now");
 
         oldFile(app, "Footage/d.mov");
@@ -102,7 +102,7 @@ function noInternalWords(app) {
     });
 }
 
-/* One line, with its dot, once it is in Activity. Every line on screen is checked for internal
+/* One line, with its colour ("" plain, "good", "warn", "bad"), once it is in Activity. Every line on screen is checked for internal
    words on the way, so each event row's test checks its own wording too. */
 async function lineShows(app, text, dot, poke) {
     await waitFor("the Activity line: " + text, function () {
@@ -111,7 +111,7 @@ async function lineShows(app, text, dot, poke) {
     });
     noInternalWords(app);
     var found = panel.activityOf(app).filter(function (l) { return l.text === text; })[0];
-    if (dot) { assert.equal(found.dot, dot, text); }
+    if (dot !== undefined) { assert.equal(found.kind, dot, text); }
     return found;
 }
 function scan(app) { return function () { app.byId.btnScan.onclick(); }; }
@@ -129,7 +129,7 @@ test("Activity: a changed file re-read says Refreshed", async function () {
         fs.writeFileSync(full, require("./helpers/fixture").fileOf("a.mov", 30));
         var old = new Date(Date.now() - 30000);
         fs.utimesSync(full, old, old);
-        await lineShows(app, "Refreshed 1 clip whose file changed", "dot green", scan(app));
+        await lineShows(app, "Refreshed 1 clip whose file changed", "good", scan(app));
     } finally {
         app.stop();
     }
@@ -140,7 +140,7 @@ test("Activity: a bin renamed in Premiere is followed", async function () {
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         app.context.binAt("SFX").name = "Sound FX";
-        await lineShows(app, "Followed your rename: SFX → Sound FX", "dot green", scan(app));
+        await lineShows(app, "Followed your rename: SFX → Sound FX", "good", scan(app));
     } finally {
         app.stop();
     }
@@ -157,7 +157,7 @@ test("Activity: an item moved to another bin in Premiere, said once", async func
         app.context.project.rootItem.createBin("Selects");
         app.context.itemAt("Footage", "a.mov").moveBin(app.context.binAt("Selects"));
         var line = "You moved a.mov to bin \"Selects\". It stays there.";
-        await lineShows(app, line, "dot", scan(app));
+        await lineShows(app, line, "", scan(app));
         await scanFewTimes(app);
         assert.equal(count(app, line), 1, "said once");
     } finally {
@@ -173,10 +173,11 @@ test("Activity: a folder added; Remove folder is said in the log only", async fu
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         app.picker.next = path.join(app.root, "Music");
         app.byId.btnAddFolder.onclick();
-        await lineShows(app, "Started watching Music (1 file)", "dot green");
+        await lineShows(app, "Started watching Music (1 file)", "good");
 
-        panel.findButton(app.byId.folders, "Footage").onclick();
-        app.byId.btnStopWatching.onclick();
+        var row = panel.rowNamed(app, "Footage");
+        row.more.onclick();
+        panel.findButton(panel.byClass(row.item, "menu"), "Remove folder").onclick();
         await waitFor("the log line", function () {
             return /Removed the folder Footage from this project\. Its items stay\./.test(panel.logFileText(app));
         });
@@ -193,10 +194,10 @@ test("Activity: Pause and Resume", async function () {
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
         app.byId.btnPause.onclick();
-        await lineShows(app, "Paused", "dot");
+        await lineShows(app, "Paused", "");
         await waitFor("Resume", function () { return textOf(app.byId.btnPause) === "Resume"; });
         app.byId.btnPause.onclick();
-        await lineShows(app, "Resumed", "dot");
+        await lineShows(app, "Resumed", "");
     } finally {
         app.stop();
     }
@@ -207,9 +208,9 @@ test("Activity: a folder offline, and back", async function () {
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
         fs.renameSync(path.join(app.root, "Music"), path.join(app.root, "Music-away"));
-        await lineShows(app, "Music went offline. Nothing was removed.", "dot amber", scan(app));
+        await lineShows(app, "Music went offline. Nothing was removed.", "warn", scan(app));
         fs.renameSync(path.join(app.root, "Music-away"), path.join(app.root, "Music"));
-        await lineShows(app, "Music is back", "dot green", scan(app));
+        await lineShows(app, "Music is back", "good", scan(app));
     } finally {
         app.stop();
     }
@@ -222,7 +223,7 @@ test("Activity: a mismatched file renamed by itself", async function () {
     try {
         fs.writeFileSync(path.join(app.root, "Footage", "logo.png"), JPEG);
         await whenReady(app);
-        await lineShows(app, "Renamed logo.png to logo.jpg", "dot green", scan(app));
+        await lineShows(app, "Renamed logo.png to logo.jpg", "good", scan(app));
     } finally {
         app.stop();
     }
@@ -238,7 +239,7 @@ test("Activity: a file given up on, said once", async function () {
         };
         await whenReady(app);
         var line = "Couldn't import drone.mov after 3 tries";
-        await lineShows(app, line, "dot red", scan(app));
+        await lineShows(app, line, "bad", scan(app));
         await scanFewTimes(app);
         assert.equal(count(app, line), 1, "said once");
     } finally {
@@ -257,7 +258,7 @@ test("Activity: an error while checking, said once", async function () {
             real(script, callback);
         };
         var line = "Couldn't check the project: ExtendScript threw: $._BSN_.index()";
-        await lineShows(app, line, "dot red", scan(app));
+        await lineShows(app, line, "bad", scan(app));
         await scanFewTimes(app);
         assert.equal(count(app, line), 1, "said once");
         cep.evalScript = real;
@@ -275,7 +276,7 @@ test("Activity: settings that can't be read are one amber line; old keys are ign
     });
     try {
         await whenReady(broken);
-        await lineShows(broken, "Couldn't read your settings, so the defaults are used.", "dot amber");
+        await lineShows(broken, "Couldn't read your settings, so the defaults are used.", "warn");
     } finally {
         broken.stop();
     }
@@ -335,9 +336,9 @@ test("no Activity line shows an internal word", async function () {
         app.context.binAt("Footage/Day1").name = "Day One";
         fs.unlinkSync(path.join(app.root, "Footage", "b.mov"));
         /* Removed with no question now (ADR 0007). */
-        await lineShows(app, "Removed 1 item whose file was deleted", "dot green", scan(app));
+        await lineShows(app, "Removed 1 item whose file was deleted", "good", scan(app));
         app.byId.btnPause.onclick();
-        await lineShows(app, "Paused", "dot");
+        await lineShows(app, "Paused", "");
         assert.ok(panel.activityTexts(app).length >= 6, panel.activityTexts(app).join(" | "));
         noInternalWords(app);
     } finally {
@@ -345,26 +346,8 @@ test("no Activity line shows an internal word", async function () {
     }
 });
 
-test("Preview changes adds one Activity line saying what the mirror would do, and changes nothing", async function () {
-    var app = panel.bootFootage({ "Footage/a.mov": 10 });
-    try {
-        await waitFor("the file to arrive", function () { return app.context.allClips().length === 1; });
-        app.byId.btnPause.onclick();
-        await waitFor("Resume", function () { return textOf(app.byId.btnPause) === "Resume"; });
-        oldFile(app, "Footage/Day3/b.mov");
-        oldFile(app, "Footage/Day3/c.mov");
-        var before = panel.activityTexts(app).length;
-
-        app.byId.btnPreview.onclick();
-        var line = "Preview: would add 2 files and make 1 bin. Nothing was changed.";
-        await lineShows(app, line, "dot");
-        assert.equal(panel.activityTexts(app).length, before + 1, "one line: " + panel.activityTexts(app).join(" | "));
-        assert.equal(app.context.allClips().length, 1, "nothing was imported");
-        assert.equal(app.context.binAt("Footage/Day3"), null, "no bin was made");
-    } finally {
-        app.stop();
-    }
-});
+/* Phase 7: "Preview changes adds one Activity line…" is gone with Preview (R1); dryrun.js keeps the
+   preview as a developer tool (dryrun.test.js). */
 
 /* The system edge (plan section 2): what the panel asked Windows to run, instead of running it. */
 function fakeWindows() {
@@ -424,15 +407,5 @@ test("Copy details for a bug report copies the panel version, Premiere's version
     }
 });
 
-test("the ⋯ menu's Activity opens the Activity view too", async function () {
-    var app = panel.bootFootage({ "Footage/a.mov": 10 });
-    try {
-        await whenReady(app);
-        app.byId.btnMore.onclick();
-        app.byId.btnActivity.onclick();
-        assert.equal(isShown(app.byId.activityView), true);
-        assert.equal(isShown(app.byId.mainView), false);
-    } finally {
-        app.stop();
-    }
-});
+/* Phase 7: "the ⋯ menu's Activity opens the Activity view too" is gone with the header ⋯ menu;
+   Activity opens from the footer link ("Activity lists what happened, newest first"). */

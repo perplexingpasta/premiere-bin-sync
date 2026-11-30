@@ -26,8 +26,9 @@ var readState = panel.readState, readMemory = panel.readMemory;
 var statusOf = panel.statusOf, waitForStatus = panel.waitForStatus;
 var textOf = panel.textOf, isShown = panel.isShown;
 
-/* What the one Needs you list says right now (redesign phase 3). */
-function needsYou(app) { return isShown(app.byId.needsYou) ? textOf(app.byId.needsYou) : ""; }
+/* What waits on the owner right now: the question, then the problems list (simple redesign phase 7;
+   was the one Needs you list). */
+function needsYou(app) { return (panel.questionText(app) + " " + textOf(app.byId.problemsList)).trim(); }
 
 test("index.html and the panel scripts agree about what exists", function () {
     var html = fs.readFileSync(path.join(EXTENSION, "index.html"), "utf8");
@@ -44,7 +45,8 @@ test("index.html and the panel scripts agree about what exists", function () {
     /* Every id a script asks for has to be in the HTML, or the panel fails at the worst moment. */
     var missing = [];
     Object.keys(scripts).forEach(function (file) {
-        var pattern = /getElementById\("([^"]+)"\)/g;
+        /* ui.js asks through its own $("id") (phase 7). */
+        var pattern = /(?:getElementById|\$)\("([^"]+)"\)/g;
         var found;
         while ((found = pattern.exec(scripts[file])) !== null) {
             if (!declared[found[1]]) { missing.push(found[1] + " (in " + file + ")"); }
@@ -149,20 +151,6 @@ test("a file whose name lies is renamed by itself and imported, never handed ove
     }
 });
 
-function lastPreviewLine(app) {
-    var lines = panel.logFileText(app).split("Preview (nothing applied):");
-    return lines.length > 1 ? lines[lines.length - 1] : "";
-}
-
-async function previewNow(app) {
-    var before = panel.logFileText(app).split("Preview (nothing applied):").length;
-    app.byId.btnPreview.onclick();
-    await waitFor("the preview to finish", function () {
-        return panel.logFileText(app).split("Preview (nothing applied):").length > before;
-    });
-    return lastPreviewLine(app);
-}
-
 test("an item already in the project is adopted AND written down in the mirror's memory", async function () {
     var app = boot({
         files: { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 },
@@ -196,8 +184,14 @@ test("an adopted item is tracked afterwards, not re-adopted every cycle", async 
             return !!(recorded && recorded.files && recorded.files["b-rolls/clip.mp4"]);
         });
 
-        var second = await previewNow(app);
-        assert.ok(second.indexOf("0 already in the project") >= 0, "now it is tracked: " + second);
+        /* Phase 7: read from the loop's last plan (the Preview button is gone, R1). */
+        var cycles = app.lastView().status.stats.cycles;
+        app.byId.btnScan.onclick();
+        await waitFor("the next check", function () {
+            var s = app.lastView().status;
+            return s.stats.cycles > cycles && s.plan;
+        });
+        assert.equal(app.lastView().status.plan.stats.adopts, 0, "now it is tracked");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
@@ -352,7 +346,7 @@ test("a sidecar with two folders mirrors both; one going offline leaves the othe
     try {
         await whenReady(app);
         await waitFor("all four files to be imported", function () { return app.context.allClips().length === 4; });
-        await waitFor("both folders to be counted", function () { return panel.textOf(app.byId.statusDetail) === "4 files from 2 folders · last change just now"; });
+        await waitFor("both folders to be counted", function () { return panel.textOf(app.byId.statusDetail) === "4 files · last change just now"; });
         assert.deepEqual(app.context.allBins(), ["SFX", "SFX/Hits", "Shoot"]);
         assert.ok(app.context.itemAt("SFX/Hits", "a.wav"));
         assert.ok(app.context.itemAt("Shoot", "d.mp4"));
@@ -401,8 +395,8 @@ test("the panel boots from a plain copy of the extension folder and starts a mir
         });
         assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "imported and placed in the right bin");
         assert.ok(app.context.itemAt("statics", "poster.png"));
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to finish");
-        assert.equal(panel.textOf(app.byId.statusDetail), "2 files from 1 folder · last change just now", "the panel shows its work");
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "the mirror to finish");
+        assert.equal(panel.textOf(app.byId.statusDetail), "2 files · last change just now", "the panel shows its work");
 
         app.byId.btnPause.onclick();
         assert.equal(statusOf(app), "Paused");
@@ -498,30 +492,10 @@ test("a folder inside the project's folder is saved relative, one outside absolu
     }
 });
 
-/* Phase 6: the project's folder is (inside) its home folder, so the button is refused there (D8); in a
-   hand-made setup it is refused when it overlaps, in plain words. Phase 7 removes the button. */
-test("'Watch this project's folder' is refused as part of the home folder, and when it would overlap", async function () {
-    var lone = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-lone-"));
-    var app = boot({ files: { "a.wav": 10 }, projectPath: path.join(lone, "Lone.prproj"), legacyRoot: path.join(lone, "x") });
-    var app2 = null;
-    try {
-        await whenReady(app);
-        app.byId.btnWatchProjectFolder.onclick();
-        await waitFor("the refusal", function () { return app.byId.folderNote.textContent === "That folder is already part of the home folder"; });
-        assert.equal(sidecarOf(app), null, "nothing written");
-
-        app2 = bootWithSfx({ projectPath: undefined });
-        await whenReady(app2, "the second panel to become ready");
-        var before = fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8");
-        app2.byId.btnWatchProjectFolder.onclick();              /* the project sits in root, which holds SFX */
-        await waitFor("the refusal", function () { return app2.byId.folderNote.textContent === "That folder already holds SFX"; });
-        assert.equal(fs.readFileSync(watchconfig.sidecarPath(app2.projectPath), "utf8"), before);
-    } finally {
-        app.stop();
-        if (app2) { app2.stop(); }
-        try { fs.rmSync(lone, { recursive: true, force: true }); } catch (e) { /* temp */ }
-    }
-});
+/* Phase 7: "'Watch this project's folder' is refused as part of the home folder, and when it would
+   overlap" is gone with the button (the Not set up screen, screens.md). The two refusals are
+   panel-skipped "adding a folder inside the home folder is refused…" and panel-folders "a folder that
+   overlaps another is refused with a sentence…". */
 
 test("a project the mirror has run on before starts by itself after the supervisor's first look", async function () {
     var app = bootWithSfx({
@@ -532,7 +506,7 @@ test("a project the mirror has run on before starts by itself after the supervis
         }
     });
     try {
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "the mirror to start by itself");
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         assert.ok(/Mirror started/.test(panel.logFileText(app)));
         assert.ok(!/Preview \(nothing applied\)/.test(panel.logFileText(app)), "no Preview first");
@@ -549,7 +523,7 @@ test("a project with watch folders starts by itself when opened, even if the mir
     try {
         assert.equal(fs.existsSync(memory.memoryPath(app.stateDir, app.projectPath)), false, "never run on before");
         await waitFor("the files to arrive by themselves", function () { return app.context.allClips().length === 2; });
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "Up to date");
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "All synced");
         assert.ok(!/Preview \(nothing applied\)/.test(panel.logFileText(app)), "no Preview first");
         app.byId.btnPause.onclick();
     } finally {
@@ -565,15 +539,15 @@ test("adding a folder starts the mirror: its files arrive without pressing anyth
                      legacyRoot: path.join(lone, "not-ads") });
     try {
         /* Plan phase 2, test 10: no longer "Not set up" first; the (empty) home folder is already mirrored. */
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the home folder up to date");
-        await waitFor("Choose a folder… to switch on", function () { return app.byId.btnChooseFolder.disabled === false; });
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "the home folder up to date");
+        await waitFor("+ Add folder to switch on", function () { return app.byId.btnAddFolder.disabled === false; });
         app.picker.next = path.join(app.root, "SFX");
-        app.byId.btnChooseFolder.onclick();
+        app.byId.btnAddFolder.onclick();
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "in the bins its subfolders make");
         assert.deepEqual(JSON.parse(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8")).home, { enabled: true },
                          "the sidecar it wrote keeps the home folder on");
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "Up to date");
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "All synced");
         app.byId.btnPause.onclick();
     } finally {
         app.stop();
@@ -630,10 +604,9 @@ test("Remove folder in a hand-made setup: the folder leaves the sidecar, its mem
     try {
         await mirrorSfx(app);
         var bins = app.context.allBins();
-        var row = findAll(app.byId.folders, function (n) { return n.folderId === "f-sfx001"; })[0];
-        row.onclick();
-        panel.findButton(app.byId.folderSettings, "Remove folder").onclick();
-        assert.equal(panel.isShown(app.byId.folderSettings), false, "back to the folder list");
+        var row = panel.rowNamed(app, "SFX");
+        row.more.onclick();
+        panel.findButton(panel.byClass(row.item, "menu"), "Remove folder").onclick();
         await waitFor("the folder to leave the sidecar", function () { return sidecarOf(app).folders.length === 0; });
         await waitFor("the memory block to go", function () { return readMemory(app).folders["f-sfx001"] === undefined; });
         assert.equal(needsYou(app), "", "nothing is asked");
@@ -648,9 +621,12 @@ test("text from disk is shown as text: a bin name that looks like markup stays a
     var app = bootWithSfx({ binName: "<img src=x onerror=alert(1)>" });
     try {
         await whenReady(app);
-        await waitFor("the row", function () { return /<img src=x onerror=alert\(1\)>/.test(app.byId.folders.text()); });
-        var withHtml = findAll(app.byId.folders, function (n) { return n.innerHTML !== undefined; });
-        assert.deepEqual(withHtml, [], "nothing in the folder list is set through innerHTML");
+        await waitFor("the row", function () { return panel.rowNamed(app, "SFX"); });
+        await waitFor("a bin named like markup", function () { return app.context.binAt("<img src=x onerror=alert(1)>"); });
+        /* Phase 7: the tree shows folder names; the markup-looking text is the problem list's or a
+           row's text, never markup. */
+        var withHtml = findAll(app.byId.tree, function (n) { return n.innerHTML !== undefined; });
+        assert.deepEqual(withHtml, [], "nothing in the bin tree is set through innerHTML");
         var ui = fs.readFileSync(path.join(EXTENSION, "js", "ui.js"), "utf8");
         assert.equal(/innerHTML/.test(ui.replace(/\/\*[\s\S]*?\*\//g, "")), false, "ui.js never uses innerHTML");
     } finally {
@@ -686,7 +662,7 @@ test("an image sequence lands as one clip, gets the image sequence colour, and a
         }
     });
     try {
-        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
+        await waitForStatus(app, function (s) { return s === "All synced"; }, "the mirror to start by itself");
         await waitFor("the sequence clip", function () { return app.context.itemAt("Shots", "frame_001.png"); });
         var clip = app.context.itemAt("Shots", "frame_001.png");
         assert.equal(app.context.allClips().length, 1, "five frames, one clip");
@@ -724,7 +700,7 @@ function seenBefore(env) {
 
 async function runningSfx() {
     var app = bootWithSfx({ before: seenBefore });
-    await waitForStatus(app, function (s) { return s === "Up to date"; }, "the mirror to start by itself");
+    await waitForStatus(app, function (s) { return s === "All synced"; }, "the mirror to start by itself");
     await waitFor("both files imported and recorded", function () {
         var recorded = readState(app);
         return app.context.allClips().length === 2 && recorded && Object.keys(recorded.files).length === 2;

@@ -85,7 +85,7 @@ test("deleting the bin 0 - Export in Premiere skips that folder: nothing is recr
         assert.equal(app.context.itemAt("0 - Export", "a.mp4"), null, "nor is a.mp4 brought back");
         assert.ok(panel.activityTexts(app).indexOf("Stopped syncing 0 - Export (you deleted its bin)") >= 0,
                   panel.activityTexts(app).join(" | "));
-        assert.equal(panel.isShown(app.byId.needsYou), false, "no question");
+        assert.equal(panel.isShown(app.byId.question), false, "no question");
     } finally {
         app.stop();
     }
@@ -243,7 +243,7 @@ test("Remove folder on Editing Resources takes it out of the sidecar, keeps its 
         await checks(app, 2);
         assert.equal(app.context.allClips().length, 6, "every item stays");
         assert.deepEqual(app.context.allBins(), bins, "every bin stays");
-        assert.equal(panel.isShown(app.byId.needsYou), false, "no question");
+        assert.equal(panel.isShown(app.byId.question), false, "no question");
         var m = panel.readMemory(app);
         assert.equal(m.folders[id], undefined, "its memory block is dropped");
     } finally {

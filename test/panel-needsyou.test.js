@@ -1,5 +1,7 @@
 /*
- * panel-needsyou - the one Needs you list in the booted panel (redesign phase 3, L7, L8, seam S1).
+ * panel-needsyou - answering a question in the booted panel (redesign phase 3, L7, L8, seam S1).
+ * Simple redesign phase 7: Needs you is gone; a question is the question box under the status, and
+ * what couldn't be added is the problems line (screens.md sections 3 and 5).
  *
  * Expected text is copied from docs/design/screens.md section 5 as literals, or from the user's
  * answers of 2026-11-28 where that section has none.
@@ -27,13 +29,7 @@ function buttonsIn(node, out) {
     return list;
 }
 
-/* The card a button sits in. */
-function cardOf(node) {
-    for (var at = node; at; at = at.parentNode) { if (at.entryKey) { return at; } }
-    return null;
-}
-
-function needsYou(app) { return textOf(app.byId.needsYou); }
+function needsYou(app) { return panel.questionText(app); }
 
 var JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 
@@ -48,7 +44,7 @@ async function deleteEleven(app) {
     Object.keys(twelve()).forEach(function (rel) { if (rel !== "Footage/keep.mov") { fs.unlinkSync(path.join(app.root, rel)); } });
     await waitFor("the mass-removal question", function () {
         app.byId.btnScan.onclick();
-        return isShown(app.byId.needsYou) && needsYou(app).indexOf("11 files were deleted from disk") >= 0;
+        return needsYou(app).indexOf("11 files were deleted from disk") >= 0;
     });
 }
 
@@ -58,12 +54,14 @@ test("Remove 11 items answers once: a double-click or a late click on Keep them 
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 12; });
         await deleteEleven(app);
-        var remove = findButton(app.byId.needsYou, "Remove 11 items");
-        var card = cardOf(remove);
+        var remove = findButton(app.byId.question, "Remove 11 items");
+        var card = app.byId.question;
         remove.onclick();
         remove.onclick();
         findButton(card, "Keep them").onclick();
-        buttonsIn(card).forEach(function (b) { assert.equal(b.disabled, true, textOf(b) + " is off after one answer"); });
+        buttonsIn(card).filter(function (b) { return textOf(b) !== "Show files"; }).forEach(function (b) {
+            assert.equal(b.disabled, true, textOf(b) + " is off after one answer");
+        });
         assert.equal(panel.logFileText(app).split("Approved: c01.mov").length, 2, "answered once");
         assert.ok(panel.logFileText(app).indexOf("Not doing it") < 0, "Keep them did nothing");
         await waitFor("all eleven to be removed", function () { return app.context.allClips().length === 1; });
@@ -80,7 +78,10 @@ test("Remove 11 items answers once: a double-click or a late click on Keep them 
    the last kind of card that grouped. A mismatched file with a fix is renamed by itself (ADR 0008),
    and problems are one row each (screens.md section 4). */
 
-test("while anything needs you, the status says \"N things need you\", then \"1 thing needs you\", then \"Up to date\"", async function () {
+/* Rewrites "while anything needs you, the status says \"N things need you\", then \"1 thing needs
+   you\", then \"Up to date\"": a question says Waiting for your OK; a problem never changes the status,
+   it is the problems line (screens.md sections 3 and 5). */
+test("a question says Waiting for your OK; once answered, a problem left over is only the problems line", async function () {
     var files = twelve();
     files["Footage/logo.png"] = 10;
     var app = bootFootage(files);
@@ -91,21 +92,18 @@ test("while anything needs you, the status says \"N things need you\", then \"1 
         await panel.whenReady(app);
         await waitFor("the files to arrive", function () { app.byId.btnScan.onclick(); return app.context.allClips().length === 13; });
         await deleteEleven(app);
-        await waitFor("the problem too", function () {
-            return needsYou(app).indexOf("logo.png is really a JPEG, but logo.jpg already exists") >= 0;
-        });
-
-        /* Two cards: the one for 11 deleted files counts as 1 (cards, not files). */
-        assert.equal(statusOf(app), "2 things need you");
+        await waitFor("the problem too", function () { return panel.problemsLine(app) === "1 file couldn't be added ›"; });
+        assert.equal(statusOf(app), "Waiting for your OK");
         assert.equal(app.byId.statusDot.className, "dot amber");
-        assert.equal(textOf(app.byId.statusText), "Everything else is up to date · 13 files");
 
-        findButton(app.byId.needsYou, "Keep them").onclick();
-        await panel.waitForStatus(app, function (s) { return s === "1 thing needs you"; }, "one card left");
+        findButton(app.byId.question, "Keep them").onclick();
+        await panel.waitForStatus(app, function (s) { return s === "All synced"; }, "All synced");
+        assert.equal(needsYou(app), "", "no question");
+        assert.equal(panel.problemsLine(app), "1 file couldn't be added ›", "the problem stays on its line");
 
         fs.unlinkSync(path.join(app.root, "Footage", "logo.png"));
-        await waitFor("the list to empty", function () { app.byId.btnScan.onclick(); return statusOf(app) === "Up to date"; });
-        assert.equal(isShown(app.byId.needsYou), false, "the list is hidden when empty");
+        await waitFor("the problems line to go", function () { app.byId.btnScan.onclick(); return panel.problemsLine(app) === ""; });
+        assert.equal(statusOf(app), "All synced");
     } finally {
         app.stop();
     }
