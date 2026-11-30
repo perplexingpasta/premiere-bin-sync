@@ -670,6 +670,18 @@ test("the Events line also says what your answers did: re-pointed and removed it
     assert.equal(loopModule.notifyMessage([slice[1]], { 0: { status: "ok" } }), "Bin Sync: 1 re-pointed");
 });
 
+test("a removal Premiere refuses because a sequence uses the item is kept, not a failure: the Events line leaves it out", function () {
+    var slice = [
+        { type: "import", rel: "a.wav", binPath: "SFX" },
+        { type: "remove", rel: "A001.mov" }
+    ];
+    var results = { 0: { status: "ok" }, 1: { status: "refuse", payload: "item is used in a sequence" } };
+    assert.equal(loopModule.notifyMessage(slice, results), "Bin Sync: 1 imported into SFX");
+    assert.equal(loopModule.notifyMessage([slice[1]], { 0: results[1] }), null, "a kept item alone is not news");
+    assert.equal(loopModule.notifyMessage([slice[1]], { 0: { status: "refuse", payload: "bin is not empty" } }),
+                 "Bin Sync: 1 failed - see the panel", "any other refusal still counts as failed");
+});
+
 test("the loop sends one Events line per cycle that applied imports, and none on a quiet one", async function () {
     var h = harness({ plans: [planOf([action("import", { binPath: "SFX" }), action("import", { rel: "b.mp4", binPath: "SFX" })])] });
     await h.loop.tick();

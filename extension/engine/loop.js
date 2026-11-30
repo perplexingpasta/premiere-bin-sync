@@ -139,6 +139,9 @@ function notifyMessage(slice, results) {
     var removed = 0;
     (slice || []).forEach(function (action, index) {
         var status = results && results[index] ? results[index].status : "unknown";
+        /* D10: an item a sequence uses is kept, not failed; Activity already says "Kept …". */
+        if (action.type === "remove" && status === "refuse" &&
+            /used in a sequence/i.test(results[index].payload || "")) { return; }
         if (status === "fail" || status === "refuse" || status === "unknown") { failed++; return; }
         if (status !== "ok") { return; }
         if (action.type === "changePath") { repointed++; return; }

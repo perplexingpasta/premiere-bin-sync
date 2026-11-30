@@ -25,7 +25,7 @@ Any folder the mirror copies into a project: the home folder, an extra folder, o
 _Avoid_: watched root, root, source folder
 
 **Skipped folder**:
-A folder whose bin was deleted in Premiere. The mirror stops copying it into that project, shows it greyed out in the bin tree, and copies it again only when someone turns it back on.
+A folder the mirror has stopped copying into one project: someone pressed Stop syncing on its row, deleted its bin in Premiere, or (for the home folder) answered Don't copy. It shows greyed out in the bin tree with "not syncing", and is copied again only when someone presses Turn back on.
 _Avoid_: ignored folder, excluded folder
 
 **Sidecar**:
@@ -33,7 +33,7 @@ The file `<Project>.binsync.json` beside a project, naming that project's extra 
 _Avoid_: config, settings file
 
 **Settings**:
-The panel's one settings screen: the type colours, and the switch that shows the developer tools. The same on every project on this PC.
+The panel's one settings screen: the type colours, the image sequences switch ("Treat numbered images as one clip", off by default), and the switch that shows the developer tools. The same on every project on this PC.
 _Avoid_: config, preferences, settings.json
 
 **Wrapper bin**:
@@ -114,14 +114,17 @@ More than 10 items due for removal at once, which is usually an accident (an unp
 One pass of the mirror: scan the folders, read the project index, plan, and apply.
 
 **Bin tree**:
-The main screen's picture of every watch folder as the bins it becomes, with live file counts. Skipped folders show in it greyed out.
+The main screen's picture of every watch folder as the bins it becomes, with live file counts. Skipped folders show in it greyed out. The home folder's row is marked **home**, an extra folder's **added**.
+
+**Colour key**:
+The one line under the bin tree showing the type colours new items get. Clicking it opens Settings.
 
 **Question**:
 One of the only two things the panel asks, each a single yes or no: a mass removal, and a risky home folder. Everything else is decided by the mirror.
 _Avoid_: approval, Needs you, card
 
 **Problem**:
-A file that could not be added (broken, refused by Premiere, a mismatched file with no fix) or a check that failed. Listed with Try again and Show in Explorer; never waits for an answer, and can be ignored.
+A file that could not be added (broken, refused by Premiere, a mismatched file with no fix) or a check that failed. Shown as one line under the status (the **problems line**, "2 files couldn't be added"), which opens the list. Listed with Try again and Show in Explorer; never waits for an answer, and Hide takes it off the list until it happens again for a new reason.
 _Avoid_: error card, gave up, flagged
 
 **Paused**:
@@ -134,6 +137,9 @@ _Avoid_: log (that is the file)
 **Remove folder**:
 Taking an extra folder off a project. Its items and bins stay in the project as they are.
 _Avoid_: unwatch, stop watching
+
+**Developer tools**:
+Buttons for testing the mirror on a throwaway project (self-test, project index, forget the memory, spikes). Hidden unless switched on in Settings.
 
 ### Working on the tool
 
