@@ -134,7 +134,7 @@ function makeClip(filePath, log) {
     return withLabel(clip);
 }
 
-/* The kind of media a file is, by extension (docs/simple-redesign-PLAN.md D18), so the mock can give
+/* The kind of media a file is, by extension (docs/archive/simple-redesign-PLAN.md D18), so the mock can give
    a new item Premiere's own colour for that kind (its Label Defaults). */
 var KINDS = {
     video: [".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mxf", ".wmv"],

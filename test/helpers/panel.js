@@ -200,7 +200,7 @@ function boot(options) {
     /* `root`, `stateDir` and `context` are given by reopen(): the same disk, memory and project. */
     var root = opts.root || fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
     /* `projectIn: "1 - Project Files"` saves the project in that subfolder of the tree, the owner's
-       layout (docs/simple-redesign-PLAN.md D3). */
+       layout (docs/archive/simple-redesign-PLAN.md D3). */
     if (opts.projectPath === undefined && opts.projectIn) { fs.mkdirSync(path.join(root, opts.projectIn), { recursive: true }); }
     var projectPath = opts.projectPath === undefined ? path.join(root, opts.projectIn || "", "test.prproj") : opts.projectPath;
     /* A sidecar written before the panel opens: a function of the fixture root, so a test can point

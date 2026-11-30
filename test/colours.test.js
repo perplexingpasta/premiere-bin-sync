@@ -1,6 +1,6 @@
 /*
  * colours.test.js - the kind of media a file is, and the type colours (simple redesign phase 5,
- * D17, D18, seam S2). The lists are copied from docs/simple-redesign-PLAN.md D18 as literals.
+ * D17, D18, seam S2). The lists are copied from docs/archive/simple-redesign-PLAN.md D18 as literals.
  */
 "use strict";
 

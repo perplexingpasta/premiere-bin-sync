@@ -1,5 +1,5 @@
 /*
- * harness.test.js - the test harness the simple redesign needs (docs/simple-redesign-PLAN.md,
+ * harness.test.js - the test harness the simple redesign needs (docs/archive/simple-redesign-PLAN.md,
  * phase 0): a project saved in a "Project Files" subfolder, Premiere's own colour for each kind of
  * new item, and a Settings store written before the panel opens.
  *

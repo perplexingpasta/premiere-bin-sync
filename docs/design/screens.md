@@ -2,7 +2,7 @@
 
 The owner approved these screens as a clickable mockup on 2026-11-30 ("looks perfect, go ahead").
 This file records every screen's text, buttons and layout, so the build can be checked against it
-without the mockup. The plan that builds it is [`docs/simple-redesign-PLAN.md`](../simple-redesign-PLAN.md)
+without the mockup. The plan that builds it is [`docs/archive/simple-redesign-PLAN.md`](../archive/simple-redesign-PLAN.md)
 (phase 7 builds the panel). The words follow [`CONTEXT.md`](../../CONTEXT.md). **This file wins** over
 the draft wording in the plan's section 3.
 

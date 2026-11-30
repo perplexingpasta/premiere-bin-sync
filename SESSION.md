@@ -2,9 +2,8 @@
 
 What a session looks like, what the panel's words mean, and what to do when something looks wrong.
 How to install it, the home folder rule and Settings are in [README.md](README.md). The design and
-its verification records are in [docs/simple-redesign-PLAN.md](docs/simple-redesign-PLAN.md) and the
-archived plans in [docs/archive/](docs/archive/) (the incident log is section 14 of
-`bin-sync-PLAN.md`).
+its verification records are in the archived plans in [docs/archive/](docs/archive/) (the incident
+log is section 14 of `bin-sync-PLAN.md`).
 
 ## Before
 
@@ -150,7 +149,7 @@ file deleted on disk removed after an answer.
 
 The simple redesign's own Premiere run (the home folder, type colours, the rename without a click,
 removals and empty bin deletions with nobody answering, and a deleted bin becoming a skipped folder)
-is recorded in [docs/simple-redesign-PLAN.md](docs/simple-redesign-PLAN.md), phase 9.
+is recorded in [docs/archive/simple-redesign-PLAN.md](docs/archive/simple-redesign-PLAN.md), phase 9.
 
 ## Rollback
 
