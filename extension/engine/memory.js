@@ -36,14 +36,15 @@
  *   deletedBins       { "<bin path>": [rel] }: mirror bins you deleted in the project together with
  *                     their items, and the records that went with them. While this is not empty the
  *                     folder is paused and asks Recreate / Stop watching (D13).
- *   ignored           { rel: "size:mtime" }: mismatched files you said Ignore to. A file that changed
- *                     is asked about again (the rule ADR 0004 uses for answers).
  *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project. They are
  *                     never imported again; an item at that path back in the project clears it (D12).
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *   pausedAt          when someone pressed "Pause this folder only"; 0 = not paused. Kept here, on this
  *                     machine, not in the shared sidecar (plan R2).
+ *
+ * At the top, `hidden` is { key: true }: the problems you pressed Hide on (engine/problems.js). A
+ * key holds the problem's reason, so the same file failing for a new reason is shown again.
  *
  * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
  *
@@ -77,7 +78,6 @@ function emptyFolder() {
         approvals: {},
         sequences: {},
         deletedBins: {},
-        ignored: {},
         leftOut: {},
         appliedRevision: 1,
         pausedAt: 0                 /* "Pause this folder only", on this machine; 0 = not paused */
@@ -93,6 +93,7 @@ function emptyMemory(projectPath) {
         updatedAt: Date.now(),
         folders: {},
         pending: { unwatch: {}, refile: {} },
+        hidden: {},                 /* problems you pressed Hide on: { key: true } (problems.js) */
         counters: emptyCounters()
     };
 }
@@ -204,6 +205,7 @@ function load(stateDir, projectPath, options) {
     if (!isObject(parsed.pending)) { parsed.pending = {}; }
     if (!isObject(parsed.pending.unwatch)) { parsed.pending.unwatch = {}; }
     if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
+    if (!isObject(parsed.hidden)) { parsed.hidden = {}; }
     if (!isObject(parsed.counters)) { parsed.counters = emptyCounters(); }
     if (typeof parsed.lastStartedAt !== "number") { parsed.lastStartedAt = 0; }
     if (typeof parsed.pausedAt !== "number") { parsed.pausedAt = 0; }

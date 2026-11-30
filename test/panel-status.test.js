@@ -254,12 +254,12 @@ test("after a check with no changes, the panel's buttons are the same ones as be
     var app = bootRunning();
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
-        /* A card on screen: a JPEG under a .png name (removals no longer ask, ADR 0007). */
-        fs.writeFileSync(path.join(app.root, "SFX", "logo.png"),
-            Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
-        await waitFor("the logo card", function () {
+        /* A problem on screen: a file that is nothing Premiere can open (removals no longer ask,
+           ADR 0007; a mismatched file with a fix is renamed by itself, ADR 0008). */
+        fs.writeFileSync(path.join(app.root, "SFX", "broken.wav"), "<html><body>403 Forbidden</body></html>");
+        await waitFor("the problem", function () {
             app.byId.btnScan.onclick();
-            return findButton(app.byId.needsYou, "Rename it for me");
+            return findButton(app.byId.needsYou, "Hide");
         });
 
         await new Promise(function (resolve) { setTimeout(resolve, 100); });

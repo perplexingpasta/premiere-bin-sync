@@ -1,7 +1,7 @@
 /*
- * answers-memory - Ignore is remembered in the memory, against the file's path and size + time
- * (redesign phase 4, L9, seam S2): a file that changed is asked about again. An item removed in
- * Premiere is marked left out (simple redesign phase 3, D12).
+ * answers-memory - Hide is remembered in the memory, against the problem and its reason (simple
+ * redesign phase 4, D15, seam S2): a file that changed is shown again. An item removed in Premiere
+ * is marked left out (simple redesign phase 3, D12).
  */
 "use strict";
 
@@ -13,40 +13,42 @@ var path = require("path");
 
 var memory = require("../extension/engine/memory");
 var needsyou = require("../extension/engine/needsyou");
+var problems = require("../extension/engine/problems");
 
 var PROJECT = "C:\\Edits\\Edit.prproj";
 var FOLDERS = [{ id: "f-foot", name: "Footage" }];
 
-/* A memory file written before phase 4: its folder block has no `ignored` or `leftOut`. */
+/* A memory file written before phase 4: no `hidden`, and its folder block has no `leftOut`. */
 function oldFile(stateDir) {
     var m = memory.emptyMemory(PROJECT);
     m.folders["f-foot"] = memory.emptyFolder();
-    delete m.folders["f-foot"].ignored;
+    delete m.hidden;
     delete m.folders["f-foot"].leftOut;
     memory.save(stateDir, m);
 }
 
-function mismatched(fingerprint) {
-    return { rel: "Gfx/logo.png", folderId: "f-foot", unreadable: false, detected: "jpeg", expects: "png",
-             suggestExtension: ".jpg", fingerprint: fingerprint };
+function unknown(fingerprint) {
+    return { rel: "Gfx/clip.mov", folderId: "f-foot", unreadable: true, detected: null, expects: "isobmff",
+             suggestExtension: null, fingerprint: fingerprint };
 }
 
-test("Ignore for a mismatched file is remembered against its path and size + time, and a changed file is asked again", function () {
+/* Rewrites "Ignore for a mismatched file is remembered against its path and size + time, and a
+   changed file is asked again": Ignore became Hide (plan section 1, D15). */
+test("Hide is remembered in the memory, and the same file changed on disk is shown again", function () {
     var stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-answers-"));
     try {
         oldFile(stateDir);
         var loaded = memory.load(stateDir, PROJECT).memory;
-        assert.deepEqual(loaded.folders["f-foot"].ignored, {}, "an old file is repaired");
-        loaded.folders["f-foot"].ignored["Gfx/logo.png"] = "12:1000";
+        assert.deepEqual(loaded.hidden, {}, "an old file is repaired");
+        var key = problems.build({ mismatched: [unknown("12:1000")] })[0].key;
+        loaded.hidden[key] = true;
         memory.save(stateDir, loaded);
 
         var again = memory.load(stateDir, PROJECT).memory;
-        assert.deepEqual(again.folders["f-foot"].ignored, { "Gfx/logo.png": "12:1000" });
-        var same = needsyou.build({ plan: { mismatched: [mismatched("12:1000")] }, folders: FOLDERS, memory: again });
-        assert.deepEqual(same, [], "not asked again");
-        var changed = needsyou.build({ plan: { mismatched: [mismatched("12:2000")] }, folders: FOLDERS, memory: again });
-        assert.equal(changed.length, 1, "a changed file is asked again");
-        assert.equal(changed[0].title, "logo.png is really a JPEG picture");
+        assert.deepEqual(problems.build({ mismatched: [unknown("12:1000")], hidden: again.hidden }), [], "still hidden");
+        var changed = problems.build({ mismatched: [unknown("12:2000")], hidden: again.hidden });
+        assert.equal(changed.length, 1, "a changed file is shown again");
+        assert.equal(changed[0].text, "clip.mov isn't a file Premiere can open");
     } finally {
         fs.rmSync(stateDir, { recursive: true, force: true });
     }

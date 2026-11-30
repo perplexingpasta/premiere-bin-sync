@@ -1,7 +1,12 @@
 /*
- * needsyou.test.js - the one Needs you list (plan phase 3, seam S2): which cards there are, their
- * words and their answers. The words are copied from docs/design/screens.md section 5, or from the
- * user's answers of 2026-11-28 where that section has none.
+ * needsyou.test.js - the questions (plan phase 3, seam S2): which cards there are, their words and
+ * their answers. The words are copied from docs/design/screens.md section 5, or from the user's
+ * answers of 2026-11-28 where that section has none.
+ *
+ * Simple redesign phase 4: a gave-up file, a mismatched file and a loop error are problems, not
+ * cards (D15). "a gave-up file is an entry…", the three "a mismatched file…" tests, "two or more
+ * cards… are grouped", "a loop error is an entry…" and "a group whose renames were refused…" are
+ * covered by problems.test.js (one test per kind, and Rename it for me is gone: ADR 0008).
  */
 "use strict";
 
@@ -50,43 +55,6 @@ test("a mass removal is one entry: \"14 files were deleted from disk\" with Remo
     assert.equal(entries[0].actions.length, 14, "its answers act on all 14, across both folders");
 });
 
-test("a gave-up file is an entry with Try again and Copy details", function () {
-    var flagged = { rel: "Air/drone_04.mov", folderId: "f-foot", reason: "import keeps failing", attempts: 3,
-                    lastError: "The file format is not supported." };
-    var entries = build({ plan: { flagged: [flagged] } });
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].title, "Couldn't import drone_04.mov");
-    assert.equal(entries[0].detail, "Premiere said \"The file format is not supported.\" Tried 3 times, now waiting for you.");
-    assert.deepEqual(labels(entries[0]), ["Try again", "Copy details", "Show in Explorer"]);
-    assert.deepEqual(entries[0].actions, [flagged]);
-});
-
-/* Rewrites "a mismatched file is an entry with Show in Explorer and Ignore" (redesign phase 4): it
-   gains Rename it for me (L9, ADR 0006). */
-test("a mismatched file is an entry with Rename it for me, Show in Explorer and Ignore", function () {
-    var entries = build({ plan: { mismatched: [{ rel: "Gfx/logo.png", folderId: "f-foot", unreadable: false,
-                                                 detected: "jpeg", expects: "png", suggestExtension: ".jpg" }] } });
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].title, "logo.png is really a JPEG picture");
-    assert.equal(entries[0].detail, "Premiere can't open it under this name. Renaming it to logo.jpg fixes it, then it's added by itself.");
-    assert.deepEqual(labels(entries[0]), ["Rename it for me", "Show in Explorer", "Ignore"]);
-    assert.equal(entries[0].answers[0].primary, true);
-});
-
-test("a mismatched file gets no Rename it for me when its real type is not media Bin Sync adds", function () {
-    var entries = build({ plan: { mismatched: [{ rel: "menu.png", folderId: "f-foot", unreadable: false,
-                                                 detected: "pdf", expects: "png", suggestExtension: ".pdf" }] } });
-    assert.deepEqual(labels(entries[0]), ["Show in Explorer", "Ignore"]);
-});
-
-test("a mismatched file whose real type is unknown says Premiere can't open it", function () {
-    var entries = build({ plan: { mismatched: [{ rel: "clip.mov", folderId: "f-foot", unreadable: true,
-                                                 detected: "something else", expects: "isobmff", suggestExtension: null }] } });
-    assert.equal(entries[0].title, "clip.mov isn't a file Premiere can open");
-    assert.equal(entries[0].detail, "Its contents don't match its name, and Bin Sync can't tell what it really is.");
-    assert.deepEqual(labels(entries[0]), ["Show in Explorer", "Ignore"]);
-});
-
 /* Rewrites "a removed-in-project file is an entry": it is left out with no question (D12). */
 test("a removed-in-project file is not an entry (D12)", function () {
     var entries = build({ plan: { conflicts: [{ kind: "removed-in-project", rel: "Talk/interview_02.mp4", folderId: "f-foot" }] } });
@@ -132,44 +100,13 @@ test("a re-file is never an entry", function () {
     assert.deepEqual(build({ plan: { held: [{ type: "refile", count: 42, revision: 3, folderId: "f-foot", needsApproval: true }] } }), []);
 });
 
-/* screens.md section 5, "Grouping": every kind that groups, with its title and buttons. */
-test("two or more cards of the same kind from the same folder are grouped, in the words of the Grouping table", function () {
-    function twice(make, n) { var list = []; for (var i = 1; i <= (n || 2); i++) { list.push(make(i)); } return list; }
-    function groupOf(over) { var card = one(over); assert.ok(card.items.length >= 2, card.title); return card; }
-
-    var wrong = groupOf({ plan: { mismatched: twice(function (i) {
-        return { rel: "p" + i + ".png", folderId: "f-foot", detected: "jpeg", suggestExtension: ".jpg" };
-    }, 4) } });
-    assert.equal(wrong.title, "4 files in Footage have the wrong extension");
-    /* Phase 4: only when every one of them has a known fix (screens.md section 5, Grouping). */
-    assert.deepEqual(labels(wrong), ["Rename all 4 for me", "Review each…"]);
-    var unknown = groupOf({ plan: { mismatched: twice(function (i) {
-        return i === 1 ? { rel: "p1.mov", folderId: "f-foot", unreadable: true, suggestExtension: null }
-                      : { rel: "p" + i + ".png", folderId: "f-foot", detected: "jpeg", suggestExtension: ".jpg" };
-    }, 3) } });
-    assert.deepEqual(labels(unknown), ["Review each…"]);
-
-    var failed = groupOf({ plan: { flagged: twice(function (i) { return { rel: "d" + i + ".mov", folderId: "f-foot", attempts: 3, lastError: "" }; }, 3) } });
-    assert.equal(failed.title, "Couldn't import 3 files from Footage");
-    assert.deepEqual(labels(failed), ["Try again", "Copy details", "Review each…"]);
-    /* Review each… opens the single cards, with their own buttons. */
-    assert.equal(failed.items[0].title, "Couldn't import d1.mov");
-    assert.deepEqual(labels(failed.items[0]), ["Try again", "Copy details", "Show in Explorer"]);
-});
-
-test("a loop error is an entry with Try again and Copy details", function () {
-    var card = one({ lastError: "the project is gone" });
-    assert.equal(card.title, "Something went wrong while checking");
-    assert.equal(card.detail, "The project is gone. Bin Sync tries again on the next check.");
-    assert.deepEqual(labels(card), ["Try again", "Copy details"]);
-});
-
 /* One example of every kind build() can return (checked against needsyou.js by reading it). */
 test("every entry of every kind has at least one answer", function () {
     var held = [removal("a.mov")];
     var entries = build({
         folders: [{ id: "f-foot", name: "Footage", settings: {} }, { id: "f-gone", name: "Gone", binDeleted: true }],
         unwatch: [{ id: "f-old", label: "Old", items: 1, bins: 0, refused: [] }],
+        riskyHome: { name: "Desktop", count: 1240 },
         lastError: "boom",
         plan: {
             held: held,
@@ -180,19 +117,7 @@ test("every entry of every kind has at least one answer", function () {
         }
     });
     var kinds = entries.map(function (e) { return e.kind; }).sort();
-    assert.deepEqual(kinds, ["binDeleted", "error", "gaveUp", "massRemoval", "mismatched", "unwatch"]);
+    /* A loop error, a mismatched file and a gave-up file are problems now (problems.js). */
+    assert.deepEqual(kinds, ["binDeleted", "massRemoval", "riskyHome", "unwatch"]);
     entries.forEach(function (e) { assert.ok(e.answers.length >= 1, e.kind + " has an answer"); });
-});
-
-test("a group whose renames were refused says how many, and each file's line says why", function () {
-    var mismatched = ["a.png", "b.png", "c.png"].map(function (rel) {
-        return { rel: rel, folderId: "f-foot", detected: "jpeg", suggestExtension: ".jpg", fingerprint: "1:1" };
-    });
-    var entries = build({ plan: { mismatched: mismatched }, renameRefused: { "f-foot": { "b.png": "b.jpg already exists in Footage" } } });
-    assert.equal(entries.length, 1);
-    assert.equal(entries[0].note, "Couldn't rename 1 of them. Review each… says why.");
-    assert.equal(entries[0].items[1].note, "Couldn't rename it: b.jpg already exists in Footage. Nothing was changed.");
-    var two = build({ plan: { mismatched: mismatched },
-                      renameRefused: { "f-foot": { "a.png": "the file is gone", "c.png": "the file is gone" } } });
-    assert.equal(two[0].note, "Couldn't rename 2 of them. Review each… says why.");
 });

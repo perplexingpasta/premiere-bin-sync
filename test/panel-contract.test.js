@@ -115,18 +115,19 @@ test("a file that looks broken is listed as not imported, and the good files sti
             return /broken\.mp4/.test(needsYou(app)) && app.context.itemAt("b-rolls", "clip.mp4") !== null;
         });
 
-        /* screens.md section 5: a mismatched file whose real type is unknown. */
+        /* screens.md section 4: a problem, a file whose real type is unknown. */
         var shown = needsYou(app);
         assert.ok(shown.indexOf("broken.mp4 isn't a file Premiere can open") >= 0, "the file is named: " + shown);
-        assert.ok(shown.indexOf("Its contents don't match its name, and Bin Sync can't tell what it really is.") >= 0, shown);
         assert.equal(app.context.itemAt("b-rolls", "broken.mp4"), null, "never handed to Premiere");
-        assert.ok(shown.indexOf("Couldn't import") < 0, "not a failure to retry");
+        assert.ok(shown.indexOf("Premiere couldn't open it") < 0, "not a failure to retry");
     } finally {
         app.stop();
     }
 });
 
-test("a file whose name lies is reported with the fix, not retried", async function () {
+/* Rewrites "a file whose name lies is reported with the fix, not retried": it is renamed by itself
+   (D14, ADR 0008). */
+test("a file whose name lies is renamed by itself and imported, never handed over under its old name", async function () {
     var app = boot({ files: { "b-rolls/clip.mp4": 50, "statics/wallet.png": 40 } });
     try {
         /* The real bytes from his own statics/wallet.png: JPEG data named .png. */
@@ -134,21 +135,15 @@ test("a file whose name lies is reported with the fix, not retried", async funct
             Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
 
         await whenReady(app);
-        /* The automatic Preview (D15) already shows the card; a real cycle has to run as well. */
-        await waitFor("the mismatch to be reported by a real cycle", function () {
+        await waitFor("wallet.jpg to be imported", function () {
             app.byId.btnScan.onclick();
-            return /wallet\.png/.test(needsYou(app)) && app.context.itemAt("b-rolls", "clip.mp4") !== null;
-        });
+            return app.context.itemAt("statics", "wallet.jpg") && app.context.itemAt("b-rolls", "clip.mp4");
+        }, 8000);
 
         var shown = needsYou(app);
-        assert.ok(shown.indexOf("wallet.png is really a JPEG picture") >= 0, "the file is named, and what it really is: " + shown);
-        assert.ok(shown.indexOf("Premiere can't open it under this name. Renaming it to wallet.jpg fixes it, then it's added by itself.") >= 0,
-                  "and the one-line fix: " + shown);
-
-        /* Nothing was attempted, so nothing failed and nothing was remembered as imported. */
-        assert.equal(app.context.itemAt("statics", "wallet.png"), null);
-        assert.ok(shown.indexOf("Couldn't import") < 0, "it is not a failure to retry - it is a name to fix");
-        assert.ok(app.context.itemAt("b-rolls", "clip.mp4"), "and the files that are fine still import");
+        assert.equal(app.context.itemAt("statics", "wallet.png"), null, "never handed over as a .png");
+        assert.ok(!fs.existsSync(path.join(app.root, "statics", "wallet.png")), "renamed on disk");
+        assert.equal(shown.indexOf("wallet"), -1, "no problem and no question: " + shown);
     } finally {
         app.stop();
     }

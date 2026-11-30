@@ -70,7 +70,7 @@
     var safetyScanMs = 60000;
     var lastChangeAt = 0;           /* when a check last changed the project, in this session */
     var pausingAt = 0;              /* Pause pressed, its save of the project not done yet */
-    var renameRefused = {};         /* folder id -> { rel: why Rename it for me refused }, this session */
+    var renameRefused = {};         /* folder id -> { rel: why its automatic rename was refused }, this session */
 
     /* The folder list as the panel shows it: every folder in the sidecar, running or not. */
     var folderView = { enabled: false, list: [], note: "" };
@@ -99,6 +99,7 @@
             loop: nodeRequire(path.join(engineDir, "loop.js")),
             memory: nodeRequire(path.join(engineDir, "memory.js")),
             needsyou: nodeRequire(path.join(engineDir, "needsyou.js")),
+            problems: nodeRequire(path.join(engineDir, "problems.js")),
             fixname: nodeRequire(path.join(engineDir, "fixname.js")),
             mapping: nodeRequire(path.join(engineDir, "mapping.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
@@ -270,11 +271,38 @@
         });
     }
 
+    /* D15: what couldn't be added, and a failed check. A mismatched file carries why its rename was
+       refused, if it was. */
+    function currentProblems(plan, error) {
+        var mismatched = (plan.mismatched || []).map(function (entry) {
+            var why = renameRefused[entry.folderId] ? renameRefused[entry.folderId][entry.rel] : undefined;
+            if (!why) { return entry; }
+            var copy = {};
+            Object.keys(entry).forEach(function (k) { copy[k] = entry[k]; });
+            copy.refused = why;
+            return copy;
+        });
+        return modules.problems.build({ flagged: plan.flagged || [], mismatched: mismatched, errors: error ? [error] : [],
+                                        hidden: memory ? memory.hidden : {} });
+    }
+
+    /* Until the problems list is drawn (plan phase 7), a problem is drawn as a card. */
+    var PROBLEM_BUTTONS = { retry: { label: "Try again", decision: "retry", primary: true },
+                            explorer: { label: "Show in Explorer", decision: "explorer" },
+                            copy: { label: "Copy details", decision: "copy" },
+                            hide: { label: "Hide", decision: "hide", quiet: true } };
+    function problemCard(problem) {
+        return { key: problem.key, kind: problem.kind, folderId: problem.folderId || null, title: problem.text, detail: "",
+                 items: [], actions: [problem.entry],
+                 answers: problem.actions.map(function (a) { return PROBLEM_BUTTONS[a]; }) };
+    }
+
     function renderNow() {
         if (!ui) { return; }
         var status = (loop && loop.getStatus()) || {};
         var running = !!(loop && loop.isRunning());
         var folders = foldersForUi(status);
+        var problems = currentProblems(currentPlanView() || {}, running && status.error ? status.error : null);
         ui.render({
             ready: ready && escapeVerified,
             dev: !!(config && config.dev),
@@ -285,16 +313,15 @@
             status: status,
             binding: binding,
             folders: folders,
-            /* The one Needs you list (plan phase 3). */
+            problems: problems,
+            /* The questions, then the problems as cards (plan phase 4; phase 7 draws them apart). */
             needsYou: modules.needsyou.build({
                 plan: currentPlanView() || {},
                 unwatch: unwatchQuestions(),
                 riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null,
                 folders: folders.list,
-                memory: memory,
-                renameRefused: renameRefused,
-                lastError: running && status.error ? status.error : null
-            })
+                memory: memory
+            }).concat(problems.map(problemCard))
         });
     }
 
@@ -661,6 +688,7 @@
         applied.kept.forEach(function (rel) { activity("Kept " + path.basename(rel) + ": it's used in a sequence", ""); });
         applied.leftOut.forEach(function (rel) { activity("Left out " + path.basename(rel) + ": you removed it in Premiere", ""); });
         reportGaveUp(plan.flagged);
+        renameMismatched(ctx, folder.id, plan.mismatched || []);
         (plan.binRenames || []).forEach(function (r) {
             log("Following your rename: " + r.from + " → " + r.to + (Object.keys(contexts).length > 1 ? " (" + ctx.label + ")" : ""), "good");
             activity("Followed your rename: " + r.from.split("/").pop() + " → " + r.to.split("/").pop(), "good");
@@ -827,28 +855,26 @@
         active.tick().then(renderNow, renderNow);
     }
 
-    /* L9, ADR 0006: the panel's one write into a watch folder. Each file is renamed to the extension
-       its contents show; the next check imports it under its new name. A refusal is shown on the
-       card, and false tells the card nothing was done, so its buttons work again. */
-    function renameForMe(entries) {
+    /* D14, ADR 0008: the panel's one write into a watch folder, with no click. Each mismatched file
+       with a known fix is renamed to the extension its contents show; the next check imports it
+       under its new name. A refusal (the name is taken) is a problem, tried again each check. */
+    function renameMismatched(ctx, folderId, mismatched) {
         var renamed = 0;
-        entries.forEach(function (entry) {
-            var ctx = contextFor(entry.folderId);
-            if (!ctx) { return; }
-            var refused = renameRefused[entry.folderId] = renameRefused[entry.folderId] || {};
+        var refused = renameRefused[folderId] = renameRefused[folderId] || {};
+        mismatched.forEach(function (entry) {
+            if (!modules.problems.canRename(entry)) { return; }
             var from = path.join(ctx.resolved.root, entry.rel);
             var result = modules.fixname.renameToMatch(from, entry.suggestExtension, ctx.resolved.root);
             if (!result.ok) {
+                if (refused[entry.rel] !== result.reason) { log("Did not rename " + entry.rel + ": " + result.reason, "warn"); }
                 refused[entry.rel] = result.reason;
-                log("Did not rename " + entry.rel + ": " + result.reason, "warn");
                 return;
             }
             delete refused[entry.rel];
             activity("Renamed " + path.basename(from) + " to " + path.basename(result.newPath), "good");
             renamed++;
         });
-        if (!renamed) { renderNow(); return false; }
-        createTheLoop().tick().then(renderNow, renderNow);
+        if (renamed && loop) { loop.tick().then(renderNow, renderNow); }
     }
 
     /* The system edge (plan section 2): Windows' clip.exe reads UTF-16 with a byte order mark, so
@@ -911,16 +937,13 @@
         if (copyText([versions()].concat(lines.slice(-50)).join("\r\n"))) { log("Copied the details for a bug report", ""); }
     }
 
-    /* L9: a mismatched file you said Ignore to is not asked about again until it changes (its size
-       and time are what is remembered, the rule ADR 0004 uses for answers). */
-    function ignore(entries) {
-        entries.forEach(function (entry) {
-            var ctx = contextFor(entry.folderId);
-            if (!ctx) { return; }
-            ctx.block.ignored[entry.rel] = entry.fingerprint;
-            log("Ignoring " + entry.rel + " until it changes", "");
-        });
-        saveMemory("Ignore");
+    /* Hide (plan section 1): a problem's key holds its reason, so it comes back only if it happens
+       again for a new reason. */
+    function hide(key) {
+        if (!memory) { return; }
+        memory.hidden[key] = true;
+        log("Hid a problem", "");
+        saveMemory("Hide");
         renderNow();
     }
 
@@ -935,12 +958,10 @@
     function answerCard(entry, choice) {
         switch (choice.decision) {
         case "approve": case "deny": return answer(entry.actions, choice.decision);
-        case "retry": return retry(entry.actions);
-        case "renameForMe": return renameForMe(entry.actions);
-        case "ignore": return ignore(entry.actions);
-        case "showInExplorer": return showInExplorer(entry.actions[0]);
-        case "copyDetails": return copyDetails(entry.actions);
-        case "scan": return scanNow();
+        case "retry": return entry.kind === "error" ? scanNow() : retry(entry.actions);
+        case "explorer": return showInExplorer(entry.actions[0]);
+        case "copy": return copyDetails(entry.actions);
+        case "hide": return hide(entry.key);
         case "keep": return answerUnwatch(entry.folderId, "keep");
         case "remove": return answerUnwatch(entry.folderId, "remove");
         case "removeAnyway": return answerUnwatch(entry.folderId, "force", choice.rel);

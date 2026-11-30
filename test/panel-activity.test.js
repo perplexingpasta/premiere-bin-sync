@@ -215,18 +215,14 @@ test("Activity: a folder offline, and back", async function () {
     }
 });
 
-test("Activity: a file renamed by Rename it for me", async function () {
+/* Rewrites "Activity: a file renamed by Rename it for me": the rename needs no click now (D14, ADR 0008). */
+test("Activity: a mismatched file renamed by itself", async function () {
     var JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
     var app = panel.bootFootage({ "Footage/clip.mov": 10, "Footage/logo.png": 10 });
     try {
         fs.writeFileSync(path.join(app.root, "Footage", "logo.png"), JPEG);
         await whenReady(app);
-        await waitFor("the logo card", function () {
-            app.byId.btnScan.onclick();
-            return panel.findButton(app.byId.needsYou, "Rename it for me");
-        });
-        panel.findButton(app.byId.needsYou, "Rename it for me").onclick();
-        await lineShows(app, "Renamed logo.png to logo.jpg", "dot green");
+        await lineShows(app, "Renamed logo.png to logo.jpg", "dot green", scan(app));
     } finally {
         app.stop();
     }
