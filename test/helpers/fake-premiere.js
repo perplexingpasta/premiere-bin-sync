@@ -134,11 +134,29 @@ function makeClip(filePath, log) {
     return withLabel(clip);
 }
 
+/* The kind of media a file is, by extension (docs/simple-redesign-PLAN.md D18), so the mock can give
+   a new item Premiere's own colour for that kind (its Label Defaults). */
+var KINDS = {
+    video: [".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mxf", ".wmv"],
+    audio: [".wav", ".mp3", ".m4a", ".aac", ".aif", ".aiff", ".flac"],
+    image: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff"],
+    graphic: [".psd", ".ai"]
+};
+function kindOf(filePath, asNumberedStills) {
+    if (asNumberedStills) { return "sequence"; }
+    var ext = path.extname(filePath).toLowerCase();
+    var found = null;
+    Object.keys(KINDS).forEach(function (kind) { if (KINDS[kind].indexOf(ext) >= 0) { found = kind; } });
+    return found;
+}
+
 /**
  * @param {object} options
  * @param {string} options.projectPath   used for ping and for the binding rule
  * @param {Array}  options.items         [{ mediaPath, binPath }] to pre-populate (adoption cases)
  * @param {boolean} options.startEmpty   true for no pre-existing bins
+ * @param {object} options.defaultLabels Premiere's Label Defaults, { video, audio, image, graphic,
+ *                                       sequence }: the colour a newly imported item of that kind gets
  */
 function create(options) {
     var opts = options || {};
@@ -159,6 +177,8 @@ function create(options) {
             for (var i = 0; i < paths.length; i++) {
                 var clip = makeClip(paths[i], log);
                 if (asNumberedStills) { clip.numberedStills = true; }
+                var kind = kindOf(paths[i], asNumberedStills);
+                if (opts.defaultLabels && kind && opts.defaultLabels[kind] !== undefined) { clip.colorLabel = opts.defaultLabels[kind]; }
                 addChild(root, clip);
                 log.push("importFiles:" + path.basename(paths[i]) + (asNumberedStills ? " (numbered stills)" : ""));
             }

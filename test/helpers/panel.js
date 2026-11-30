@@ -197,19 +197,24 @@ function boot(options) {
     var opts = options || {};
     /* `root`, `stateDir` and `context` are given by reopen(): the same disk, memory and project. */
     var root = opts.root || fixture.makeTree(opts.files || { "b-rolls/clip.mp4": 50, "statics/poster.png": 20 });
-    var projectPath = opts.projectPath === undefined ? path.join(root, "test.prproj") : opts.projectPath;
+    /* `projectIn: "1 - Project Files"` saves the project in that subfolder of the tree, the owner's
+       layout (docs/simple-redesign-PLAN.md D3). */
+    if (opts.projectPath === undefined && opts.projectIn) { fs.mkdirSync(path.join(root, opts.projectIn), { recursive: true }); }
+    var projectPath = opts.projectPath === undefined ? path.join(root, opts.projectIn || "", "test.prproj") : opts.projectPath;
     /* A sidecar written before the panel opens: a function of the fixture root, so a test can point
        a project anywhere at the temp tree. */
     if (opts.sidecar && projectPath) { watchconfig.write(projectPath, opts.sidecar(root)); }
     /* Anything else on disk before the panel opens (a memory file, a second folder). */
     var stateDir = opts.stateDir || fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-panel-state-"));
+    /* The Settings store (plan phase 5), as the panel will find it when it opens. */
+    if (opts.settings) { fs.writeFileSync(path.join(stateDir, "settings.json"), JSON.stringify(opts.settings, null, 2)); }
     if (opts.before) { opts.before({ root: root, stateDir: stateDir, projectPath: projectPath }); }
     /* Items already in the project before the panel opens, given by their path under the root:
        the adoption cases. */
     var items = (opts.items || []).map(function (spec) {
         return { mediaPath: path.join(root, spec.rel), binPath: spec.binPath };
     });
-    var context = opts.context || fake.create({ projectPath: projectPath, items: items });
+    var context = opts.context || fake.create({ projectPath: projectPath, items: items, defaultLabels: opts.defaultLabels });
     /* Where the panel is "installed". Default: the repo's extension folder. A test can hand it a
        plain copy, which is what install.ps1 puts on a PC that has never seen this repo. */
     var extensionDir = opts.extensionDir || EXTENSION;
