@@ -383,3 +383,48 @@ test("watchconfig: a folder paused because its bin was deleted says so in plain 
     assert.equal(resolved[0].folder.pausedReason, "bin-deleted", "the sidecar keeps the code");
     assert.equal(resolved[0].pauseReason, "its bin was deleted in the project");
 });
+
+/* ---------- the home folder (simple redesign phase 2, D2, D7, ADR 0009) ---------- */
+
+test("watchconfig: no sidecar means the home folder, as a root target with nested subfolders", function () {
+    var project = "C:\\Ads\\Dog\\1 - Project Files\\Dog.prproj";
+    var list = watchconfig.foldersFor(null, project, { mediaExtensions: [".mp4"] });
+    assert.equal(list.length, 1);
+    var home = list[0];
+    assert.equal(home.id, "home");
+    assert.equal(home.root, "C:\\Ads\\Dog");
+    assert.equal(home.paused, false);
+    assert.equal(home.isHome, true);
+    assert.deepEqual(home.folder.target, { kind: "root" });
+    assert.equal(home.folder.subfolders, "nest");
+    assert.equal(home.folder.looseFilesBin, null);
+    assert.equal(home.folder.binForEveryFolder, true);
+    assert.deepEqual(home.rules.mediaExtensions, [".mp4"]);
+});
+
+test("watchconfig: a sidecar with home switched off has no running home folder", function () {
+    var doc = watchconfig.emptyDoc();
+    doc.home = { enabled: false };
+    assert.deepEqual(watchconfig.validate(doc), []);
+    var list = watchconfig.foldersFor(doc, "C:\\Ads\\Dog\\Dog.prproj", {});
+    assert.equal(list.length, 1, "the home folder is still listed, switched off");
+    assert.equal(list[0].id, "home");
+    assert.equal(list[0].paused, true);
+    assert.equal(list[0].enabled, false);
+});
+
+test("watchconfig: an old hand-made sidecar keeps its folders exactly, with no home folder", function () {
+    /* The shape of the owner's old hand-made sidecar (made by the old ads/ migration), written here: never read from disk. */
+    var doc = {
+        binsync: 1, autoStart: true,
+        folders: [{
+            id: "f-3c9a1e", path: "C:/Users/someone/ads", pathMode: "absolute", enabled: true,
+            target: { kind: "root" }, subfolders: "nest", looseFilesBin: "ads", label: null,
+            imageSequences: false, allowedExtensions: null, ignoreFolders: [], revision: 1
+        }]
+    };
+    var project = "C:\\Users\\someone\\ads\\projects\\Old\\Old_26.prproj";
+    var list = watchconfig.foldersFor(doc, project, {});
+    assert.deepEqual(list.map(function (r) { return r.id; }), ["f-3c9a1e"]);
+    assert.deepEqual(list, watchconfig.resolve(doc, path.dirname(project), {}));
+});

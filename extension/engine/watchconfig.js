@@ -24,8 +24,10 @@ var path = require("path");
 var crypto = require("crypto");
 
 var paths = require("./paths");
+var home = require("./home");
 
 var VERSION = 1;
+var HOME_ID = "home";
 var TARGET_KINDS = ["wrapper", "root", "bin"];
 var SUBFOLDER_MODES = ["nest", "flatten", "ignore"];
 
@@ -112,6 +114,16 @@ function validate(doc) {
         }
     });
     if (doc.autoStart !== undefined && typeof doc.autoStart !== "boolean") { errors.push("autoStart must be true or false"); }
+    if (doc.home !== undefined) {
+        var h = doc.home;
+        if (!isObject(h) || typeof h.enabled !== "boolean") { errors.push("home.enabled must be true or false"); }
+        else {
+            if (h.skipped !== undefined && !(Array.isArray(h.skipped) && h.skipped.every(function (s) { return typeof s === "string"; }))) {
+                errors.push("home.skipped must be a list of folder paths");
+            }
+            if (h.riskyAccepted !== undefined && typeof h.riskyAccepted !== "string") { errors.push("home.riskyAccepted must be text"); }
+        }
+    }
     return errors;
 }
 
@@ -371,6 +383,45 @@ function resolve(doc, projectDir, globalConfig) {
     return resolved;
 }
 
+/* ---------- the home folder (ADR 0009) ---------- */
+
+/* Whether this project has a home folder at all (D2, D7): no sidecar, or one that says so, or one
+   with nothing in it. A sidecar that lists folders but says nothing of `home` is a hand-made setup. */
+function hasHome(doc) {
+    if (!doc) { return true; }
+    if (isObject(doc.home)) { return true; }
+    return !(doc.folders && doc.folders.length);
+}
+
+/* The home folder as a watch folder: the project root, subfolders nested, loose files at the top,
+   and a bin for every subfolder, empty or not (D4, D5). Never written to the sidecar. */
+function homeFolder(doc, projectPath, globalConfig) {
+    var root = home.homeFolderFor(projectPath);
+    var enabled = !(doc && isObject(doc.home) && doc.home.enabled === false);
+    var defaults = (globalConfig && globalConfig.mediaExtensions) || null;
+    var f = {
+        id: HOME_ID, path: paths.toSlashes(root), pathMode: "absolute", enabled: enabled,
+        target: { kind: "root" }, subfolders: "nest", looseFilesBin: null, label: null,
+        imageSequences: false, allowedExtensions: null, ignoreFolders: [], binForEveryFolder: true
+    };
+    return {
+        id: HOME_ID, folder: f, root: root, isHome: true,
+        enabled: enabled, paused: !enabled, pauseReason: enabled ? "" : "paused",
+        rules: { mediaExtensions: defaults ? defaults.slice() : null, ignoreFolders: [], subfolders: "nest" }
+    };
+}
+
+/**
+ * Every folder this project mirrors, as resolve() gives them, with the home folder first when the
+ * project has one.
+ * @param {object|null} doc  a valid sidecar, or null when there is none
+ */
+function foldersFor(doc, projectPath, globalConfig) {
+    var listed = doc ? resolve(doc, path.dirname(projectPath), globalConfig) : [];
+    if (!hasHome(doc)) { return listed; }
+    return [homeFolder(doc, projectPath, globalConfig)].concat(listed);
+}
+
 /* ---------- migration (D20) ---------- */
 
 /* Exactly the v1 behaviour, as a sidecar: ads/ mirrored with its subfolders as top-level bins and
@@ -454,6 +505,9 @@ module.exports = {
     pauseFolder: pauseFolder,
     removeFolder: removeFolder,
     resolve: resolve,
+    HOME_ID: HOME_ID,
+    hasHome: hasHome,
+    foldersFor: foldersFor,
     migrationDoc: migrationDoc,
     migrationApplies: migrationApplies,
     corruptAside: corruptAside,

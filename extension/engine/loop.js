@@ -477,6 +477,9 @@ function createLoop(options) {
     function tick() {
         if (busy) {
             stats.skipped++;
+            /* Asked for while a cycle runs (a folder just added, an answer): not lost, one more
+               cycle runs straight after this one. */
+            if (running) { followUp = true; }
             return Promise.resolve({ skipped: true });
         }
         busy = true;

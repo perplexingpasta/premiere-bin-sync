@@ -172,3 +172,40 @@ test("scanner: the global ignore rules still apply alongside a folder's own", as
         fixture.remove(root);
     }
 });
+
+/* ---------- junk files and folders (simple redesign phase 2, D5, D16) ---------- */
+
+test("scanner: Mac leftovers (._ files, .DS_Store) are skipped silently, never reported as broken", async function () {
+    var root = fixture.makeTree({ "Footage/a.mov": 20, "Footage/._a.mov": 4, "._0 - Export": 4, ".DS_Store": 6 });
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+        assert.deepEqual(Object.keys(result.files), ["Footage/a.mov"]);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: lists every folder it walks, empty ones too, but never a skipped one", async function () {
+    var root = fixture.makeTree({ "0 - Export/a.mp4": 20, "2 - Footages/BROLL/b.mov": 20,
+                                  "1 - Project Files/Adobe Premiere Pro Auto-Save/x.prproj": 4, ".git/config": 4 });
+    require("fs").mkdirSync(path.join(root, "4 - Other"));
+    try {
+        var result = await scanner.scan(root, { config: cfgFor(root) });
+        assert.deepEqual(result.dirs.slice().sort(),
+                         ["0 - Export", "1 - Project Files", "2 - Footages", "2 - Footages/BROLL", "4 - Other"]);
+    } finally {
+        fixture.remove(root);
+    }
+});
+
+test("scanner: countMedia counts media with the scan's rules, and stops just past the limit", async function () {
+    var spec = { "a.mov": 4, "b/c.wav": 4, "._a.mov": 4, "notes.md": 4, "Adobe Premiere Pro Auto-Save/x.mov": 4 };
+    for (var i = 0; i < 8; i++) { spec["many/" + i + ".png"] = 4; }
+    var root = fixture.makeTree(spec);
+    try {
+        assert.equal(await scanner.countMedia(root, { config: cfgFor(root) }), 10);
+        assert.equal(await scanner.countMedia(root, { config: cfgFor(root), limit: 5 }), 6);
+    } finally {
+        fixture.remove(root);
+    }
+});

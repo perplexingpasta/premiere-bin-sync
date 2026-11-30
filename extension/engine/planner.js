@@ -101,7 +101,19 @@ function binsOnDisk(snapshot, settings, aliases) {
         if (!binPath) { return; }
         paths.binAncestors(binPath).forEach(function (b) { bins[b] = true; });
     });
+    folderBins(snapshot, settings, aliases).forEach(function (b) { bins[b] = true; });
     return bins;
+}
+
+/* D5: a folder that gets a bin for every folder on disk (the home folder), empty ones too. */
+function folderBins(snapshot, settings, aliases) {
+    if (!settings.binForEveryFolder) { return []; }
+    var out = [];
+    (snapshot.dirs || []).forEach(function (dir) {
+        var binPath = mapping.binPathFor(settings, dir + "/-", aliases);
+        if (binPath) { out.push(binPath); }
+    });
+    return out;
 }
 
 function binExistsOnDisk(binPath, snapshot, settings, aliases) {
@@ -768,6 +780,8 @@ function plan(input) {
             update: { binPath: binPath, removeBin: true }
         });
     });
+
+    folderBins(snapshot, settings, aliases).forEach(needBin);
 
     /* ---------- 4. a big import asks first (L5, ADR 0005) ---------- */
     /* A folder the mirror has never put anything in, with more new files than bigImportFiles: one

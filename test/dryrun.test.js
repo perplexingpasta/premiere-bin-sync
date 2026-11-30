@@ -82,13 +82,23 @@ test("dryrun --project: reads the sidecar and that project's memory", function (
     } finally { cleanup(t); }
 });
 
-test("dryrun --project: a project with no sidecar outside ads/ says so and plans nothing", function () {
+/* Rewrites "a project with no sidecar outside ads/ says so and plans nothing" (plan phase 2, test 10):
+   such a project now mirrors its home folder (ADR 0009). */
+test("dryrun --project: a project with no sidecar previews its home folder, a bin for every folder", function () {
     var t = setup();
-    var elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "binsync-dry-else-"));
+    var ad = fixture.makeTree({ "0 - Export/a.mp4": 20, "2 - Footages/BROLL/b.mov": 20, "1 - Project Files/X.prproj": 4 });
+    fs.mkdirSync(path.join(ad, "4 - Other"));
+    fixture.ageTree(ad, 60);
     try {
-        var out = run(["--project", path.join(elsewhere, "X.prproj"), "--state-dir", t.stateDir, "--legacy-root", t.root]);
-        assert.match(out, /no watch folders/);
-    } finally { cleanup(t); fixture.remove(elsewhere); }
+        var result = JSON.parse(run(["--project", path.join(ad, "1 - Project Files", "X.prproj"), "--state-dir", t.stateDir,
+                                     "--legacy-root", t.root, "--json"]));
+        assert.equal(result.folders.length, 1);
+        assert.equal(result.folders[0].id, "home");
+        assert.equal(result.folders[0].root, ad);
+        assert.deepEqual(result.actions.filter(function (a) { return a.type === "ensureBin"; }).map(function (a) { return a.binPath; }),
+                         ["0 - Export", "1 - Project Files", "2 - Footages", "4 - Other", "2 - Footages/BROLL"]);
+        assert.equal(fs.existsSync(watchconfig.sidecarPath(path.join(ad, "1 - Project Files", "X.prproj"))), false, "no sidecar written");
+    } finally { cleanup(t); fixture.remove(ad); }
 });
 
 test("dryrun --project: several folders get a section each, and the totals add up", function () {

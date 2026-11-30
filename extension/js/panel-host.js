@@ -85,6 +85,10 @@
     var SUPERVISE_MS = 2000;
     var unwatchBusy = false;
 
+    /* D6: the open project's home folder is risky and not answered yet: { root, reason, count, name }. */
+    var riskyHome = null;
+    var riskChecked = {};           /* home folder -> { count, reason }, counted once per session */
+
     function loadModules() {
         if (modules) { return modules; }
         modules = {
@@ -98,6 +102,7 @@
             fixname: nodeRequire(path.join(engineDir, "fixname.js")),
             mapping: nodeRequire(path.join(engineDir, "mapping.js")),
             watchconfig: nodeRequire(path.join(engineDir, "watchconfig.js")),
+            home: nodeRequire(path.join(engineDir, "home.js")),
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
             config: nodeRequire(path.join(engineDir, "config.js")),
@@ -287,6 +292,7 @@
             needsYou: modules.needsyou.build({
                 plan: currentPlanView() || {},
                 unwatch: unwatchQuestions(),
+                riskyHome: riskyHome ? { name: riskyHome.name, count: riskyHome.count } : null,
                 folders: folders.list,
                 memory: memory,
                 renameRefused: renameRefused,
@@ -313,10 +319,9 @@
         folderMessage = null;
     }
 
-    /* The folders this project mirrors (enabled, not overlapping), or why there are none. */
-    function pickFolders(projectPath) {
+    /* The open project's sidecar, read once per check (a broken one is moved aside by the read). */
+    function readSidecar(projectPath) {
         var wc = modules.watchconfig;
-
         try {
             var migrated = wc.migrateIfNeeded(projectPath, legacyRoot);
             if (migrated.created) {
@@ -330,8 +335,43 @@
 
         var read = wc.read(projectPath);
         read.notes.forEach(function (note) { logNoteOnce(note, "bad"); });
-        if (read.status === "missing" || read.status === "corrupt") {
-            var aside = wc.corruptAside(projectPath);
+        return read;
+    }
+
+    /*
+     * D6: is the home folder too broad to copy without asking once? Sets `riskyHome` while the
+     * question is open. The count is made once per home folder and session, and stops past 500.
+     */
+    function checkHomeRisk(projectPath, read) {
+        var wc = modules.watchconfig;
+        var doc = read.status === "ok" ? read.doc : null;
+        var usable = read.status === "ok" || (read.status === "missing" && !wc.corruptAside(projectPath));
+        var answered = doc && doc.home && (doc.home.enabled === false || doc.home.riskyAccepted);
+        if (!usable || answered || !wc.hasHome(doc)) { riskyHome = null; return Promise.resolve(); }
+        var root = modules.home.homeFolderFor(projectPath);
+        var key = modules.paths.normalizeForCompare(root);
+        var known = riskChecked[key];
+        var counted = known ? Promise.resolve(known) : modules.scanner.countMedia(root, { config: config, limit: modules.home.RISKY_COUNT })
+            .then(function (count) {
+                var homeDir = config.homeDir || nodeRequire("os").homedir();
+                var special = config.specialFolders || { Desktop: path.join(homeDir, "Desktop"),
+                    Documents: path.join(homeDir, "Documents"), Downloads: path.join(homeDir, "Downloads") };
+                riskChecked[key] = { count: count,
+                    reason: modules.home.riskyReason(root, { mediaCount: count, homeDir: homeDir, specialFolders: special }) };
+                return riskChecked[key];
+            });
+        return counted.then(function (risk) {
+            riskyHome = risk.reason ? { root: root, reason: risk.reason, count: risk.count, name: path.basename(root) || root } : null;
+        });
+    }
+
+    /* The folders this project mirrors (enabled, not overlapping), or why there are none. */
+    function pickFolders(projectPath, read) {
+        var wc = modules.watchconfig;
+        /* A broken sidecar moved aside is still the user's intent: nothing is mirrored, not even the
+           home folder, until it is fixed or deleted. */
+        var aside = read.status === "missing" || read.status === "corrupt" ? wc.corruptAside(projectPath) : null;
+        if (read.status === "corrupt" || aside) {
             return { reason: "this project has no watch folders yet", all: [], editable: !aside,
                      note: aside ? "Its watch-folder file was broken and moved aside to " + aside +
                                    ". Fix it and rename it back, or delete it to start over." : "" };
@@ -343,7 +383,12 @@
             return { reason: why, all: [], editable: false, note: "Not editable: " + why + "." };
         }
 
-        var resolved = wc.resolve(read.doc, path.dirname(projectPath), config);
+        /* No sidecar: the home folder alone (ADR 0009). */
+        var resolved = wc.foldersFor(read.status === "ok" ? read.doc : null, projectPath, config);
+        /* D6: nothing of a risky home folder is planned until the question is answered. */
+        resolved.forEach(function (r) {
+            if (r.isHome && riskyHome && !r.paused) { r.paused = true; r.pauseReason = "waiting for your OK"; }
+        });
         /* Q2, R2: a folder paused on this machine ("Pause this folder only") is left out, like one the
            sidecar switches off. */
         resolved.forEach(function (r) {
@@ -376,6 +421,7 @@
             var other = all.filter(function (o) { return o !== r && modules.watchconfig.overlaps(o.root, r.root); })[0];
             return {
                 overlaps: other ? path.basename(other.root) : "",
+                isHome: !!r.isHome,
                 id: r.id,
                 name: path.basename(r.root) || modules.paths.toSlashes(r.root),
                 path: r.folder.pathMode === "relative" ? r.folder.path : modules.paths.toSlashes(r.root),
@@ -409,7 +455,12 @@
     /* ---------- the binding rule ---------- */
 
     function checkBinding() {
+        var read = null;
         return host.ping().then(function (info) {
+            if (!info.path) { return info; }
+            read = readSidecar(info.path);
+            return checkHomeRisk(info.path, read).then(function () { return info; });
+        }).then(function (info) {
             var projectPath = info.path || "";
             var picked;
 
@@ -419,7 +470,7 @@
                            note: "Save the project first: watch folders are saved next to the .prproj." };
             } else {
                 useProject(projectPath);
-                picked = pickFolders(projectPath);
+                picked = pickFolders(projectPath, read);
             }
 
             if (picked.folders) { useFolders(picked.folders); }
@@ -925,8 +976,26 @@
         case "removeAnyway": return answerUnwatch(entry.folderId, "force", choice.rel);
         case "recreate": return recreateFolder(entry.folderId);
         case "stopWatching": return stopAfterDelete(entry.folderId);
+        case "copyHome": return answerRiskyHome(true);
+        case "skipHome": return answerRiskyHome(false);
         default: return null;
         }
+    }
+
+    /* D6: Copy it switches the home folder on and remembers why it was asked, so it is not asked
+       again; Don't copy switches it off for this project. */
+    function answerRiskyHome(copy) {
+        var asked = riskyHome;
+        var name = asked ? asked.name : "the home folder";
+        return editSidecar(function (doc) {
+            var h = doc.home || {};
+            h.enabled = copy;
+            if (copy && asked) { h.riskyAccepted = asked.reason; }
+            doc.home = h;
+            return { ok: true };
+        }, function () {
+            return copy ? "Copying " + name + " into this project" : "Not copying " + name + " into this project";
+        });
     }
 
     function scanNow() {
@@ -1039,6 +1108,7 @@
             var aside = wc.corruptAside(projectPath);
             if (aside) { return refuseEdit("the watch-folder file was broken and moved aside to " + aside + " - fix it first"); }
             doc = wc.emptyDoc();
+            doc.home = { enabled: true };       /* no sidecar meant the home folder: keep it (ADR 0009) */
         } else {
             return refuseEdit("this project's watch-folder file cannot be changed by this Bin Sync (see the log)");
         }

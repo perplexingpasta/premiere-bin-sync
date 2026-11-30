@@ -56,6 +56,7 @@ async function scan(root, options) {
         root: root,
         scannedAt: Date.now(),
         files: {},                                  /* relPath -> { size, mtimeMs } */
+        dirs: [],                                   /* every folder walked, relPath, empty ones too */
         skipped: { folders: 0, files: 0 },
         errors: []
     };
@@ -102,6 +103,7 @@ async function walk(dir, prefix, cfg, result, walkOpts) {
                 result.skipped.folders++;
                 continue;
             }
+            result.dirs.push(paths.toSlashes(rel));
             await walk(full, rel, cfg, result, walkOpts);
             continue;
         }
@@ -143,4 +145,29 @@ async function walk(dir, prefix, cfg, result, walkOpts) {
     }
 }
 
-module.exports = { scan: scan, folderMatcher: folderMatcher };
+/* How many media files a folder holds, with the scan's rules (junk, Premiere's own folders, links
+   skipped), stopping once it passes `limit`. For the risky home folder check (D6): cheap, because
+   nothing is opened. */
+async function countMedia(root, options) {
+    var opts = options || {};
+    var cfg = opts.config || config.defaults();
+    var limit = opts.limit || Infinity;
+    var count = 0;
+    async function walkCount(dir) {
+        var entries;
+        try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { return; }
+        for (var i = 0; i < entries.length && count <= limit; i++) {
+            var entry = entries[i];
+            if (entry.isSymbolicLink()) { continue; }
+            if (entry.isDirectory()) {
+                if (!config.isIgnoredFolder(entry.name, cfg)) { await walkCount(path.join(dir, entry.name)); }
+            } else if (entry.isFile() && config.classify(entry.name, cfg) === "media") {
+                count++;
+            }
+        }
+    }
+    await walkCount(root);
+    return Math.min(count, limit + 1);
+}
+
+module.exports = { scan: scan, folderMatcher: folderMatcher, countMedia: countMedia };

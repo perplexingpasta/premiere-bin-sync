@@ -243,7 +243,11 @@ function boot(options) {
             sequenceQuietMs: 0,
             loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 },
             /* L15: the developer buttons, hidden unless a test asks for them. */
-            dev: !!opts.dev
+            dev: !!opts.dev,
+            /* Where the risky home folder check (plan phase 2, D6) looks for the user folder and the
+               Desktop, Documents and Downloads. A test can name a temp folder as one of them. */
+            homeDir: opts.homeDir,
+            specialFolders: opts.specialFolders
         },
         cep: {
             fs: {
@@ -309,6 +313,10 @@ function boot(options) {
             /* The mirror starts by itself (ADR 0005), and a running mirror keeps node alive. */
             var pause = dom.byId.btnPause;
             if (pause && pause.onclick && textOf(pause) === "Pause") { pause.onclick(); }
+            /* Every saved project now has a home folder to mirror (plan phase 2), so a panel stopped
+               before its first check would start afterwards and keep node alive. An unsaved project
+               never starts. */
+            context.resetProject("");
             fixture.remove(root);
             try { fs.rmSync(stateDir, { recursive: true, force: true }); } catch (e) { /* temp */ }
         }

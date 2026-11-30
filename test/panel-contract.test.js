@@ -234,7 +234,10 @@ test("an adopted file that changes on disk is refreshed", async function () {
     }
 });
 
-test("opening a project with no watch folders leaves the mirror's memory alone, and says why", async function () {
+/* Rewrites "opening a project with no watch folders leaves the mirror's memory alone, and says why"
+   (plan phase 2, test 10): a project with no sidecar now mirrors its home folder (ADR 0009), so the
+   other project is no longer "Not set up". What stays: the first project's memory is left alone. */
+test("opening another project leaves the first project's memory alone, and writes no sidecar for it", async function () {
     var app = boot({ files: { "b-rolls/clip.mp4": 50 } });
     var elsewhere = fs.mkdtempSync(path.join(require("os").tmpdir(), "binsync-elsewhere-"));
     try {
@@ -248,15 +251,13 @@ test("opening a project with no watch folders leaves the mirror's memory alone, 
         var other = path.join(elsewhere, "other.prproj");
         app.context.resetProject(other);
         app.byId.btnScan.onclick();
-        await waitFor("the panel to notice the project has no watch folders", function () {
-            return statusOf(app) === "Not set up";
+        await waitFor("the panel to switch to the other project", function () {
+            return /Watch folder for other\.prproj/.test(panel.logFileText(app));
         });
         await new Promise(function (resolve) { setTimeout(resolve, 100); });
 
         assert.ok(readState(app).files["b-rolls/clip.mp4"], "the record survives on disk");
-        assert.ok(/no watch folders/.test(panel.logFileText(app)), "the log says why: " + panel.logFileText(app));
         assert.deepEqual(fs.readdirSync(elsewhere), [], "nothing was written next to that project");
-        assert.equal(readMemory(app, other), null, "and no memory was made up for it");
     } finally {
         app.stop();
         try { fs.rmSync(elsewhere, { recursive: true, force: true }); } catch (e) { /* temp */ }
@@ -577,12 +578,15 @@ test("adding a folder starts the mirror: its files arrive without pressing anyth
     var app = boot({ files: { "SFX/a.wav": 10, "SFX/Hits/b.wav": 10 }, projectPath: path.join(lone, "Edit.prproj"),
                      legacyRoot: path.join(lone, "not-ads") });
     try {
-        await waitForStatus(app, function (s) { return s === "Not set up"; }, "Not set up");
+        /* Plan phase 2, test 10: no longer "Not set up" first; the (empty) home folder is already mirrored. */
+        await waitForStatus(app, function (s) { return s === "Up to date"; }, "the home folder up to date");
         await waitFor("Choose a folder… to switch on", function () { return app.byId.btnChooseFolder.disabled === false; });
         app.picker.next = path.join(app.root, "SFX");
         app.byId.btnChooseFolder.onclick();
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 2; });
         assert.ok(app.context.itemAt("SFX/Hits", "b.wav"), "in the bins its subfolders make");
+        assert.deepEqual(JSON.parse(fs.readFileSync(watchconfig.sidecarPath(app.projectPath), "utf8")).home, { enabled: true },
+                         "the sidecar it wrote keeps the home folder on");
         await waitForStatus(app, function (s) { return s === "Up to date"; }, "Up to date");
         app.byId.btnPause.onclick();
     } finally {

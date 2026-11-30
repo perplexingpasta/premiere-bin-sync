@@ -28,26 +28,16 @@ function bootLone(files) {
     return app;
 }
 
-test("a project with no watch folders says \"Not set up\" and offers \"Choose a folder…\" and \"Watch this project's folder\"", async function () {
+/* Rewrites "a project with no watch folders says Not set up" (plan phase 2, test 10): a saved project
+   with no sidecar is never Not set up any more. It mirrors its home folder (ADR 0009). */
+test("a saved project with no sidecar is not \"Not set up\": it mirrors its home folder at once", async function () {
     var app = bootLone();
     try {
-        await waitFor("the status line", function () { return line(app) === "Not set up"; });
-        assert.equal(detail(app), "This project isn't watching any folders yet.");
-        assert.ok(isShown(app.byId.notSetUp), "the guide is shown");
-        assert.equal(isShown(app.byId.foldersCard), false, "no empty folder list");
-
-        var choose = findButton(app.byId.notSetUp, "Choose a folder…");
-        var watchOwn = findButton(app.byId.notSetUp, "Watch this project's folder");
-        assert.ok(choose, "Choose a folder… is offered");
-        assert.ok(watchOwn, "Watch this project's folder is offered");
-        await waitFor("the buttons to switch on", function () { return !choose.disabled && !watchOwn.disabled; });
-
-        app.picker.next = app.root;
-        choose.onclick();
-        await waitFor("the chosen folder in the sidecar", function () {
-            var file = watchconfig.sidecarPath(app.projectPath);
-            return fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).folders.length === 1;
-        });
+        fs.writeFileSync(path.join(path.dirname(app.projectPath), "a.wav"), require("./helpers/fixture").fileOf("a.wav", 10));
+        await waitFor("the status line", function () { return line(app) === "Up to date"; }, 8000);
+        assert.ok(app.context.itemAt("", "a.wav"), "the home folder's file came in");
+        assert.equal(isShown(app.byId.notSetUp), false, "no Not set up guide");
+        assert.equal(fs.existsSync(watchconfig.sidecarPath(app.projectPath)), false, "no sidecar written");
     } finally {
         app.stop();
     }

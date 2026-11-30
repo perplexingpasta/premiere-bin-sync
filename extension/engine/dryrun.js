@@ -72,12 +72,12 @@ function resolveProject(projectPath, stateDir, legacyRoot, config) {
         doc = watchconfig.migrationDoc(legacyRoot);
         sidecar = "would be created by the migration";
     } else if (read.status === "missing") {
-        return { reason: "this project has no watch folders yet" };
+        sidecar = "none: the home folder alone";      /* ADR 0009 */
     } else {
         return { reason: "its watch-folder file cannot be used: " + (read.notes.join("; ") || read.status) };
     }
 
-    var running = watchconfig.resolve(doc, path.dirname(projectPath), config).filter(function (r) { return !r.paused; });
+    var running = watchconfig.foldersFor(doc, projectPath, config).filter(function (r) { return !r.paused; });
     if (!running.length) { return { reason: "this project has no watch folders yet (or all are paused)" }; }
 
     var loaded = memoryModule.load(stateDir, projectPath, { readOnly: true });

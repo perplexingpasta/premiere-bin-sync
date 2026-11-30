@@ -155,6 +155,26 @@ test("a slow cycle is never lapped by the next tick", async function () {
     assert.equal(h.loop.getStatus().busy, false, "and the loop is free again afterwards");
 });
 
+/* Found in simple redesign phase 2: adding a folder while the home folder's check was running asked
+   for a tick, which was skipped, so the new folder waited for the next full check. */
+test("a tick asked for during a running cycle is not lost: one more cycle runs straight after", async function () {
+    var release;
+    var gate = new Promise(function (resolve) { release = resolve; });
+    var h = harness({ safetyScanMs: 60000, plans: [planOf([action("import")])],
+                      applyGate: function () { return gate; } });
+    h.loop.start();
+    var timed = h.calls.timer;
+    timed.fn();                                          /* the timed cycle starts, and waits in apply */
+    await new Promise(function (resolve) { setImmediate(resolve); });
+    var asked = await h.loop.tick();
+    assert.deepEqual(asked, { skipped: true });
+
+    release();
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    assert.equal(h.calls.timer.ms, 0, "the next cycle is armed at once, not after the full check: " + h.calls.timer.ms);
+    h.loop.stop();
+});
+
 test("a step that throws is reported and does not wedge the loop", async function () {
     var h = harness({ plans: [planOf([action("import")])], indexFailures: 1 });
 

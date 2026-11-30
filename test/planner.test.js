@@ -1155,3 +1155,30 @@ test("once bigImport is approved, the folder imports as usual", function () {
     assert.ok(types(run({ snapshot: snap(shoot(201)), folder: SHOOT, state: denied })).indexOf("bigImport") >= 0,
               "anything but a yes keeps it held");
 });
+
+
+/* ---------- every folder gets a bin (simple redesign phase 2, D5) ---------- */
+
+test("a folder with binForEveryFolder gets a bin for each folder on disk, empty ones too, and keeps them", function () {
+    var folder = folders.resolved(ROOT, { target: { kind: "root" }, looseFilesBin: null, binForEveryFolder: true }, "home");
+    var snapshot = snap({ "0 - Export/a.mp4": f(10, OLD) });
+    snapshot.dirs = ["0 - Export", "2 - Footages", "2 - Footages/BROLL", "4 - Other"];
+    var result = run({ snapshot: snapshot, folder: folder });
+    assert.deepEqual(result.actions.filter(function (a) { return a.type === "ensureBin"; }).map(function (a) { return a.binPath; }),
+                     ["0 - Export", "2 - Footages", "4 - Other", "2 - Footages/BROLL"]);
+
+    /* Made earlier and still on disk: not an orphan to delete. */
+    var state = stateModule.emptyFolder();
+    state.binsCreated = ["4 - Other"];
+    var later = run({ snapshot: snapshot, folder: folder, state: state,
+                      project: { items: [], bins: ["0 - Export", "2 - Footages", "2 - Footages/BROLL", "4 - Other"] } });
+    assert.deepEqual(types(later).filter(function (t) { return t === "removeBin" || t === "ensureBin"; }), []);
+});
+
+test("a folder without binForEveryFolder still makes bins only for its files (hand-made setups, D7)", function () {
+    var snapshot = snap({ "b-rolls/a.mp4": f(10, OLD) });
+    snapshot.dirs = ["b-rolls", "empty"];
+    var result = run({ snapshot: snapshot });
+    assert.deepEqual(result.actions.filter(function (a) { return a.type === "ensureBin"; }).map(function (a) { return a.binPath; }),
+                     ["b-rolls"]);
+});

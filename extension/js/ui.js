@@ -439,6 +439,11 @@
             }
             var status = view.status || {};
             var mirrored = (folders.list || []).filter(function (f) { return f.status === "watching" || f.status === "offline"; });
+            /* The home folder switched off, and nothing else to copy (plan phase 2, screens.md section 9). */
+            var homeOff = (folders.list || []).some(function (f) { return f.isHome && f.status === "paused"; });
+            if (homeOff && !mirrored.length) {
+                return { dot: "amber", line: "Not copying anything", detail: "Turn the home folder back on, or add a folder." };
+            }
             var files = 0;
             mirrored.forEach(function (f) { files += f.files || 0; });
             var counts = plural(files, "file") + " from " + plural(mirrored.length, "folder");

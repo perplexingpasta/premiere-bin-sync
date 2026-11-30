@@ -315,9 +315,20 @@ function answeredBefore(memory, entry, list) {
     return said !== undefined && said === entry.fingerprint;
 }
 
+/* D6: the home folder is too broad to copy without asking once. More than 500 is all the count knows. */
+function riskyHomeCard(q) {
+    var held = q.count > 500 ? "more than 500 files" : plural(q.count, "file");
+    return { key: "riskyHome", kind: "riskyHome", folderId: "home",
+             title: "Copy everything in " + q.name + " into this project?",
+             detail: "This project is saved in " + q.name + ", which holds " + held + ".",
+             items: [], actions: [],
+             answers: [{ label: "Copy it", decision: "copyHome", primary: true }, { label: "Don't copy", decision: "skipHome" }] };
+}
+
 function build(input) {
     var plan = input.plan || {};
     var cards = [];
+    if (input.riskyHome) { cards.push(riskyHomeCard(input.riskyHome)); }
     if (input.lastError) {
         var reason = String(input.lastError).replace(/\.?\s*$/, ".");
         cards.push({ key: "error", kind: "error", folderId: null, title: "Something went wrong while checking",

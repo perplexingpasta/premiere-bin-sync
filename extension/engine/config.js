@@ -179,6 +179,10 @@ function classify(name, config) {
     var lowerName = lower(name);
     var ext = path.extname(lowerName);
 
+    /* Junk files (D16): a Mac's leftovers, "._clip.mov" beside every file it copied and .DS_Store.
+       They wear media names but hold no media, so without this they would show up as broken files. */
+    if (lowerName.slice(0, 2) === "._" || lowerName === ".ds_store") { return "ignored"; }
+
     if (config.ignoredExtensions.indexOf(ext) !== -1) { return "ignored"; }
     for (var i = 0; i < config.ignoredSuffixes.length; i++) {
         if (lowerName.length >= config.ignoredSuffixes[i].length &&
