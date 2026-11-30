@@ -242,8 +242,8 @@ function boot(options) {
             /* Likewise the quiet window of an image sequence (sequences.test.js covers it). */
             sequenceQuietMs: 0,
             loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 60000 },
-            /* L15: the developer buttons, hidden unless a test asks for them. */
-            dev: !!opts.dev,
+            /* L15: the developer buttons, hidden unless a test (or the Settings store) asks for them. */
+            dev: opts.dev,
             /* Where the risky home folder check (plan phase 2, D6) looks for the user folder and the
                Desktop, Documents and Downloads. A test can name a temp folder as one of them. */
             homeDir: opts.homeDir,
@@ -294,11 +294,17 @@ function boot(options) {
     };
 
     FILES.forEach(load);
+    /* The handlers panel-host.js hands to ui.js, so a test can do what a screen ui.js does not draw
+       yet would do (the Settings screen, phase 7, calls onTypeColour and onImageSequences). */
+    var handlers = {};
+    var createUi = windowStub.__binsyncUi && windowStub.__binsyncUi.createUi;
+    if (createUi) { windowStub.__binsyncUi.createUi = function (h) { handlers = h; return createUi(h); }; }
     windowStub.dispatch("DOMContentLoaded");      /* the event Premiere fires when the panel opens */
 
     return {
         options: opts,
         root: root, context: context, dom: dom, window: windowStub, timers: timers,
+        handlers: function () { return handlers; },
         byId: dom.byId,
         stateDir: stateDir,
         projectPath: projectPath,

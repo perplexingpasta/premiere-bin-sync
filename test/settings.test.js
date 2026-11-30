@@ -1,7 +1,15 @@
 /*
- * settings.json - machine-wide defaults (redesign phase 6, Q3, seam S2). The file is optional; each
- * value is checked, and one that is not known or not usable is ignored with a plain sentence for
- * Activity (screens.md section 8). Accepted (the user, 2026-11-29): timings, media types and dev.
+ * The Settings store (simple redesign phase 5, R6, seam S2): <stateDir>\settings.json, written only by
+ * the panel's Settings screen. It holds the type colours, the image sequences switch and the
+ * developer tools switch. Old keys from the hand-edited settings.json (timings, media types) are
+ * ignored silently; a file that can't be read means the defaults, with one note for Activity.
+ *
+ * Rewritten in phase 5. What each old test became:
+ *   "settings.json values override the defaults"          -> "the store's colours and switches are used"
+ *   "an unknown or bad value is ignored and reported"     -> "old keys, unknown keys and bad values are
+ *                                                            ignored with no note" (R6: timings are fixed)
+ *   "a settings.json that is not JSON is ignored ..."     -> "a store that can't be read means the defaults, and one note"
+ *   "a missing file means plain defaults"                 -> unchanged
  */
 "use strict";
 
@@ -21,46 +29,42 @@ function stateDirWith(text) {
 
 function clean(dir) { fs.rmSync(dir, { recursive: true, force: true }); }
 
-test("settings.json values override the defaults", function () {
-    var dir = stateDirWith(JSON.stringify({ safetyScanMs: 30000, maxAttempts: 5, mediaExtensions: [".mov", ".wav"], dev: true }));
+test("the store's colours and switches are used; a colour it doesn't name keeps its default", function () {
+    var dir = stateDirWith(JSON.stringify({ typeColours: { video: 9 }, imageSequences: true, dev: true }));
     try {
         var read = config.readSettings(dir);
         assert.deepEqual(read.notes, []);
         var merged = config.defaults(read.values);
-        assert.equal(merged.safetyScanMs, 30000);
-        assert.equal(merged.maxAttempts, 5);
-        assert.deepEqual(merged.mediaExtensions, [".mov", ".wav"]);
+        assert.deepEqual(merged.typeColours, { video: 9, audio: 2, image: 6, graphic: 15, sequence: 1 });
+        assert.equal(merged.imageSequences, true);
         assert.equal(merged.dev, true);
-        assert.equal(merged.settleMs, 3000, "a value the file does not name keeps its default");
     } finally { clean(dir); }
 });
 
-test("an unknown or bad value is ignored and reported", function () {
-    var dir = stateDirWith(JSON.stringify({ colour: "red", safetyScanMs: "fast", mediaExtensions: "mov", dev: "yes",
-                                            autoApply: { remove: true }, settleMs: 5000 }));
+test("old keys, unknown keys and bad values are ignored with no note", function () {
+    var dir = stateDirWith(JSON.stringify({ safetyScanMs: 30000, settleMs: 5000, mediaExtensions: [".mov"], colour: "red",
+                                            autoApply: { remove: true }, typeColours: { video: 99, audio: "blue", image: 3 },
+                                            imageSequences: "yes", dev: 1 }));
     try {
         var read = config.readSettings(dir);
-        assert.deepEqual(read.notes, [
-            "Ignored \"colour\" in settings.json: not a setting Bin Sync knows",
-            "Ignored \"safetyScanMs\" in settings.json: it must be a number",
-            "Ignored \"mediaExtensions\" in settings.json: it must be a list of file types like \".mov\"",
-            "Ignored \"dev\" in settings.json: it must be true or false",
-            "Ignored \"autoApply\" in settings.json: not a setting Bin Sync knows"
-        ]);
+        assert.deepEqual(read.notes, []);
         var merged = config.defaults(read.values);
-        assert.equal(merged.safetyScanMs, 60000);
+        assert.equal(merged.safetyScanMs, 60000, "timings are fixed (R6)");
+        assert.equal(merged.settleMs, 3000);
+        assert.deepEqual(merged.mediaExtensions, config.MEDIA_EXTENSIONS);
+        assert.deepEqual(merged.autoApply, config.defaults().autoApply, "the store never changes what the mirror does by itself");
+        assert.deepEqual(merged.typeColours, { video: 1, audio: 2, image: 3, graphic: 15, sequence: 1 });
+        assert.equal(merged.imageSequences, false);
         assert.equal(merged.dev, false);
-        assert.deepEqual(merged.autoApply, config.defaults().autoApply, "a settings file never changes what the mirror does by itself");
-        assert.equal(merged.settleMs, 5000, "the good value next to the bad ones still counts");
     } finally { clean(dir); }
 });
 
-test("a settings.json that is not JSON is ignored as a whole and reported", function () {
-    var dir = stateDirWith("{ safetyScanMs: 30000 ");
+test("a store that can't be read means the defaults, and one note", function () {
+    var dir = stateDirWith("{ typeColours: ");
     try {
         var read = config.readSettings(dir);
-        assert.deepEqual(read.notes, ["Ignored settings.json: it is not valid JSON. Using the built-in settings."]);
-        assert.deepEqual(read.values, {});
+        assert.deepEqual(read.notes, ["Couldn't read your settings, so the defaults are used."]);
+        assert.deepEqual(config.defaults(read.values), config.defaults());
     } finally { clean(dir); }
 });
 
@@ -70,5 +74,6 @@ test("a missing file means plain defaults", function () {
         var read = config.readSettings(dir);
         assert.deepEqual(read, { values: {}, notes: [] });
         assert.deepEqual(config.defaults(read.values), config.defaults());
+        assert.equal(config.defaults().imageSequences, false, "image sequences are off by default (D27)");
     } finally { clean(dir); }
 });

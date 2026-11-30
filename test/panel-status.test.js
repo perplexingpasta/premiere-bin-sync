@@ -88,6 +88,11 @@ test("the last change grows older: 5 min ago, then today 09:00, then 28 Nov 09:0
     function check() { app.byId.btnScan.onclick(); }
     try {
         await waitFor("the files to arrive", function () { return app.context.allClips().length === 3; });
+        /* Their type colours are set on the next check (phase 5), which is a change too. */
+        await waitFor("their type colours", function () {
+            check();
+            return app.context.allClips().every(function (c) { return c.getColorLabel() !== 0; });
+        });
         await waitFor("just now", function () { return detail(app) === "3 files from 2 folders · last change just now"; });
 
         clock.now += 5 * 60000;

@@ -9,6 +9,7 @@
 "use strict";
 
 var path = require("path");
+var colours = require("./colours");
 
 /* What the mirror will import. Premiere imports far more than this; this is what an editor's
    download folder actually holds, and keeping the list tight keeps junk out of the bins.
@@ -96,17 +97,22 @@ function defaults(overrides) {
            chunk turns out to be slow. The project is saved only after this long with no changes. */
         loop: { budgetActions: 20, budgetMs: 2000, saveIdleMs: 120000 },
 
-        /* Image sequences (D14), for folders with imageSequences on: a run is this many numbered
-           stills or more, and it is imported only once nothing about it has changed for this long. */
+        /* Image sequences (D14, D27): off unless Settings turns them on, for every folder. A run is this
+           many numbered stills or more, and it is imported only once nothing about it has changed for
+           this long. */
+        imageSequences: false,
         sequenceMinFrames: 3,
         sequenceQuietMs: 10000,
+
+        /* The colour each kind of media gets when it comes in (D17), from Settings. */
+        typeColours: Object.assign({}, colours.DEFAULT_TYPE_COLOURS),
 
         mediaExtensions: MEDIA_EXTENSIONS.slice(),
         ignoredExtensions: IGNORED_EXTENSIONS.slice(),
         ignoredSuffixes: IGNORED_SUFFIXES.slice(),
         ignoredFolderPrefixes: IGNORED_FOLDER_PREFIXES.slice(),
 
-        /* L15: the developer buttons show only when settings.json says "dev": true. */
+        /* L15: the developer buttons show only when Settings says so ("Show developer tools"). */
         dev: false,
 
         /* Where the memory (projects/), the logs and exported indexes live. Outside the extension and
@@ -122,48 +128,44 @@ function defaults(overrides) {
     return config;
 }
 
-/* What settings.json may change (Q3; the user, 2026-11-29): timings, media types and dev. Never what
-   the mirror may do on its own (autoApply), so a settings file cannot make it remove without asking. */
-var SETTING_KINDS = {
-    safetyScanMs: "number", watchDebounceMs: "number", watchFallbackPollMs: "number",
-    settleMs: "number", batchSize: "number", maxAttempts: "number",
-    sequenceMinFrames: "number", sequenceQuietMs: "number",
-    mediaExtensions: "types",
-    dev: "boolean"
-};
-
-var KIND_WORDS = {
-    number: "it must be a number",
-    types: "it must be a list of file types like \".mov\"",
-    boolean: "it must be true or false"
-};
-
-function usable(kind, value) {
-    if (kind === "number") { return typeof value === "number" && isFinite(value) && value > 0; }
-    if (kind === "boolean") { return typeof value === "boolean"; }
-    return Array.isArray(value) && value.every(function (t) { return typeof t === "string" && /^\.[^.\\\/]+$/.test(t); });
-}
-
-/* <stateDir>\settings.json, if it is there: { values, notes }. `values` go into defaults(); each
-   note is one plain sentence for Activity (screens.md section 8). A missing file is no note. */
+/* The Settings store (R6): <stateDir>\settings.json, written only by the panel's Settings screen.
+   It holds the type colours, the image sequences switch and the developer tools switch, and nothing
+   else: timings are fixed, and an old hand-edited file's keys (timings, media types) are ignored
+   silently. A value that isn't usable keeps its default. Returns { values, notes }: `values` go into
+   defaults(); a file that can't be read is one note for Activity. A missing file is no note. */
 function readSettings(stateDir) {
     var out = { values: {}, notes: [] };
     var text;
     try { text = require("fs").readFileSync(path.join(stateDir, "settings.json"), "utf8"); }
     catch (e) { return out; }
     var doc;
-    try { doc = JSON.parse(text.replace(/^﻿/, "")); } catch (e) { doc = null; }
+    try { doc = JSON.parse(text.replace(/^\ufeff/, "")); } catch (e) { doc = null; }
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
-        out.notes.push("Ignored settings.json: it is not valid JSON. Using the built-in settings.");
+        out.notes.push("Couldn't read your settings, so the defaults are used.");
         return out;
     }
-    Object.keys(doc).forEach(function (key) {
-        var kind = Object.prototype.hasOwnProperty.call(SETTING_KINDS, key) ? SETTING_KINDS[key] : null;
-        if (!kind) { out.notes.push("Ignored \"" + key + "\" in settings.json: not a setting Bin Sync knows"); return; }
-        if (!usable(kind, doc[key])) { out.notes.push("Ignored \"" + key + "\" in settings.json: " + KIND_WORDS[kind]); return; }
-        out.values[key] = kind === "types" ? doc[key].map(lower) : doc[key];
-    });
+    if (doc.typeColours && typeof doc.typeColours === "object") {
+        var typeColours = Object.assign({}, colours.DEFAULT_TYPE_COLOURS);
+        Object.keys(typeColours).forEach(function (kind) {
+            var label = doc.typeColours[kind];
+            if (typeof label === "number" && Math.floor(label) === label && label >= 0 && label <= 15) { typeColours[kind] = label; }
+        });
+        out.values.typeColours = typeColours;
+    }
+    if (typeof doc.imageSequences === "boolean") { out.values.imageSequences = doc.imageSequences; }
+    if (typeof doc.dev === "boolean") { out.values.dev = doc.dev; }
     return out;
+}
+
+/* Save the Settings store; only the panel's Settings screen calls this. Written whole, through a
+   temp file, so a crash mid-write cannot leave half a file. */
+function writeSettings(stateDir, values) {
+    var fs = require("fs");
+    var file = path.join(stateDir, "settings.json");
+    var doc = { typeColours: Object.assign({}, values.typeColours), imageSequences: !!values.imageSequences, dev: !!values.dev };
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(file + ".tmp", JSON.stringify(doc, null, 2), "utf8");
+    fs.renameSync(file + ".tmp", file);
 }
 
 function lower(s) { return String(s).toLowerCase(); }
@@ -206,6 +208,7 @@ function isIgnoredFolder(name, config) {
 module.exports = {
     defaults: defaults,
     readSettings: readSettings,
+    writeSettings: writeSettings,
     classify: classify,
     isIgnoredFolder: isIgnoredFolder,
     MEDIA_EXTENSIONS: MEDIA_EXTENSIONS,

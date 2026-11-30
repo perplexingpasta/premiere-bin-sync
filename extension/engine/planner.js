@@ -44,6 +44,7 @@ var path = require("path");
 var paths = require("./paths");
 var mapping = require("./mapping");
 var sequences = require("./sequences");
+var colours = require("./colours");
 
 function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
@@ -304,9 +305,10 @@ function plan(input) {
         });
     }
 
-    /* Numbered stills that form a run (imageSequences on) are not files to this planner: the run is
-       handled as one clip in section 2b, and a frame must never be imported as a still on its own. */
-    var detected = settings.imageSequences
+    /* Numbered stills that form a run (image sequences on in Settings, D27, for every folder: a
+       folder's own imageSequences is ignored) are not files to this planner: the run is handled as
+       one clip in section 2b, and a frame must never be imported as a still on its own. */
+    var detected = config.imageSequences
         ? sequences.detect(snapshot.files, { minFrames: config.sequenceMinFrames || 3 })
         : { runs: [], members: {} };
     var frameOf = detected.members;
@@ -580,26 +582,64 @@ function plan(input) {
         }
     });
 
-    /* ---------- 2c. colour labels (D5, D12: applied at once, no question) ---------- */
-    var label = typeof settings.label === "number" ? settings.label : null;
-    function labelItem(rel) {
+    /* ---------- 2c. type colours (D17, D19-D21: no question) ---------- */
+    /* An item gets its kind's colour once, when it comes in. One the mirror already coloured is
+       never painted again, so a colour picked by hand in Premiere stays - unless Settings changed
+       that kind's colour since this folder's items were coloured (appliedTypeColours): then an item
+       still wearing the old colour gets the new one (D21). Bins are never coloured. */
+    var typeColours = config.typeColours || colours.DEFAULT_TYPE_COLOURS;
+    var appliedColours = state.appliedTypeColours || typeColours;
+    var recolouring = false;
+    /* D22: an item that was already in the project is coloured once only if it wears Premiere's own
+       colour for its kind. That colour is learned from what Premiere gives the mirror's own imports
+       (input.premiereColours: { kind: [labels] }); until a kind is learned, the colour most of this
+       folder's adopted items of that kind wear stands in for it (none, on a tie). */
+    var premiereColours = input.premiereColours || {};
+    var learnedColours = [];
+    var leftColours = [];
+    var adoptedCounts = {};
+    Object.keys(state.files).forEach(function (rel) {
+        var record = state.files[rel];
+        var item = itemForRel(rel);
+        var kind = colours.kindOf(rel);
+        if (record.cameIn !== "adopted" || record.colouredWith !== undefined || !item || typeof item.label !== "number" || !kind) { return; }
+        var counts = adoptedCounts[kind] = adoptedCounts[kind] || {};
+        counts[item.label] = (counts[item.label] || 0) + 1;
+    });
+    function mostWorn(kind) {
+        var counts = adoptedCounts[kind] || {};
+        var best = null, bestCount = 0, tie = false;
+        Object.keys(counts).forEach(function (label) {
+            if (counts[label] > bestCount) { best = Number(label); bestCount = counts[label]; tie = false; }
+            else if (counts[label] === bestCount) { tie = true; }
+        });
+        return tie ? null : best;
+    }
+    function wearsPremiereColour(kind, label) {
+        var learned = premiereColours[kind];
+        return learned && learned.length ? learned.indexOf(label) !== -1 : label === mostWorn(kind);
+    }
+    function labelItem(rel, kind, record, seqKey) {
         var item = itemForRel(rel);
         /* A colour the index could not read is unknown, not wrong: leave it. */
-        if (!item || typeof item.label !== "number" || item.label === label) { return; }
+        if (!item || typeof item.label !== "number" || !kind || typeof typeColours[kind] !== "number") { return; }
+        var recolour = record.colouredWith !== undefined && appliedColours[kind] !== typeColours[kind] &&
+                       item.label === appliedColours[kind];
+        if (record.colouredWith !== undefined && !recolour) { return; }
+        if (record.colouredWith === undefined) {
+            /* The mirror's own import, not coloured yet: it wears the colour Premiere gave it. */
+            if (record.cameIn === "imported") { learnedColours.push({ kind: kind, label: item.label }); }
+            if (record.cameIn === "adopted" && !wearsPremiereColour(kind, item.label)) { leftColours.push(rel); return; }
+        }
+        if (recolour) { recolouring = true; }
         stats.labels++;
-        actions.push({ type: "setLabel", target: "item", rel: rel, mediaPath: mediaPathFor(rel), label: label, update: {} });
+        actions.push({ type: "setLabel", target: "item", rel: rel, mediaPath: mediaPathFor(rel), label: typeColours[kind],
+                       kind: kind, seqKey: seqKey, recolour: recolour, update: {} });
     }
-    if (label !== null) {
-        Object.keys(state.files).sort().forEach(labelItem);
-        sequenceUpdates.forEach(function (u) { if (u.entry.importedFrames) { labelItem(u.entry.firstRel); } });
-        /* Only bins the mirror made: a bin made by hand keeps whatever colour you gave it. */
-        (state.binsCreated || []).forEach(function (binPath) {
-            var current = project.binLabels ? project.binLabels[binPath] : undefined;
-            if (!projectBins[binPath] || typeof current !== "number" || current === label) { return; }
-            stats.labels++;
-            actions.push({ type: "setLabel", target: "bin", binPath: binPath, label: label, update: {} });
-        });
-    }
+    Object.keys(state.files).sort().forEach(function (rel) { labelItem(rel, colours.kindOf(rel), state.files[rel]); });
+    sequenceUpdates.forEach(function (u) {
+        if (u.entry.importedFrames) { labelItem(u.entry.firstRel, "sequence", sequenceMemory[u.key] || {}, u.key); }
+    });
 
     /* ---------- 2d. re-file after a placement change (D12) ---------- */
     /* A change to target / subfolders / looseFilesBin raises the folder's revision. Items still in
@@ -782,7 +822,11 @@ function plan(input) {
         generatedAt: now,
         binRenames: binCheck.renames,                           /* memory.applyPlanResult follows them */
         deletedBins: [],
-        appliedRevision: settledRevision                        /* undefined while a re-file is open */
+        appliedRevision: settledRevision,                       /* undefined while a re-file is open */
+        /* Settled once no item is left wearing an old type colour: until then, undefined. */
+        appliedTypeColours: recolouring ? undefined : Object.assign({}, typeColours),
+        learnedColours: learnedColours,                         /* [{ kind, label }] Premiere gave an import */
+        leftColours: leftColours                                /* adopted items whose colour was picked by hand */
     };
 }
 

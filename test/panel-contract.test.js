@@ -709,7 +709,9 @@ test("text from disk is shown as text: a bin name that looks like markup stays a
 
 /* ---------- step 7 ---------- */
 
-test("an image sequence lands as one clip, gets the folder's colour, and a longer run is re-read with no question (ADR 0007)", async function () {
+/* Was "... gets the folder's colour ...": a folder's own colour is ignored now; the clip gets the
+   image sequence colour, Iris (phase 5, D17). */
+test("an image sequence lands as one clip, gets the image sequence colour, and a longer run is re-read with no question (ADR 0007)", async function () {
     var folders = require("./helpers/folders");
     var files = {};
     for (var n = 1; n <= 5; n++) { files["Shots/frame_00" + n + ".png"] = 10; }
@@ -721,9 +723,11 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
         sidecar: function (root) {
             var doc = watchconfig.emptyDoc();
             doc.folders.push(folders.entry(path.join(root, "Shots"),
-                { target: { kind: "wrapper", binName: "Shots" }, looseFilesBin: null, label: 4, imageSequences: true }, "f-shots1"));
+                { target: { kind: "wrapper", binName: "Shots" }, looseFilesBin: null, label: 4 }, "f-shots1"));
             return doc;
         },
+        /* Image sequences are one switch in Settings now (phase 5, D27); the folder's colour 4 is ignored. */
+        settings: { imageSequences: true },
         before: function (env) {
             var m = memory.emptyMemory(env.projectPath);
             m.lastStartedAt = Date.now() - 86400000;
@@ -736,7 +740,7 @@ test("an image sequence lands as one clip, gets the folder's colour, and a longe
         var clip = app.context.itemAt("Shots", "frame_001.png");
         assert.equal(app.context.allClips().length, 1, "five frames, one clip");
         assert.equal(clip.numberedStills, true);
-        await waitFor("the folder's colour", function () { return clip.getColorLabel() === 4; });
+        await waitFor("the image sequence colour", function () { return clip.getColorLabel() === 1; });
         assert.ok(app.context.events.some(function (e) { return /^Bin Sync: 1 imported into Shots/.test(e.message); }),
                   JSON.stringify(app.context.events));
 

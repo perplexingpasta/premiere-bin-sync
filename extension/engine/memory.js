@@ -16,7 +16,10 @@
  *   files[rel]        size + mtime as last accepted, the bin the mirror placed (or adopted) it in,
  *                     and the nodeId as a HINT for display only. Identity for every action comes
  *                     from the fresh project index, because a nodeId belongs to one Premiere
- *                     session - reusing a stored one can point at the wrong item.
+ *                     session - reusing a stored one can point at the wrong item. Also how it came
+ *                     in (cameIn: "imported" or "adopted") and colouredWith: the type colour the
+ *                     mirror gave it, or null for an adopted item whose colour was picked by hand.
+ *                     Either way it is never painted again, except by a change in Settings (D20-D22).
  *   binsCreated[]     bins the mirror created itself. Only these may ever be deleted - a bin you
  *                     made by hand is never touched, only emptied of mirror items that are gone.
  *   failures[rel]     attempts + last error, so failing work is flagged for a human instead of
@@ -38,6 +41,8 @@
  *                     folder is paused and asks Recreate / Stop watching (D13).
  *   leftOut           { rel: "size:mtime" }: files whose item you removed in the project. They are
  *                     never imported again; an item at that path back in the project clears it (D12).
+ *   appliedTypeColours  the type colours this folder's items were given. A Settings change makes it
+ *                     differ, and items still wearing the old colour get the new one (D21).
  *   appliedRevision   the sidecar revision whose placement the items already in the project follow.
  *                     Lower than the folder's revision = a "Re-file N items?" question is open (D12).
  *   pausedAt          when someone pressed "Pause this folder only"; 0 = not paused. Kept here, on this
@@ -45,6 +50,7 @@
  *
  * At the top, `hidden` is { key: true }: the problems you pressed Hide on (engine/problems.js). A
  * key holds the problem's reason, so the same file failing for a new reason is shown again.
+ * `premiereColours` is { kind: [labels] }: the colours Premiere gave the mirror's own imports (D22).
  *
  * Blocks are keyed by the folder's id, not its path, so re-pointing a moved folder keeps its records.
  *
@@ -94,6 +100,7 @@ function emptyMemory(projectPath) {
         folders: {},
         pending: { unwatch: {}, refile: {} },
         hidden: {},                 /* problems you pressed Hide on: { key: true } (problems.js) */
+        premiereColours: {},        /* the colours Premiere gives new items: { kind: [labels] } (D22) */
         counters: emptyCounters()
     };
 }
@@ -206,6 +213,7 @@ function load(stateDir, projectPath, options) {
     if (!isObject(parsed.pending.unwatch)) { parsed.pending.unwatch = {}; }
     if (!isObject(parsed.pending.refile)) { parsed.pending.refile = {}; }
     if (!isObject(parsed.hidden)) { parsed.hidden = {}; }
+    if (!isObject(parsed.premiereColours)) { parsed.premiereColours = {}; }
     if (!isObject(parsed.counters)) { parsed.counters = emptyCounters(); }
     if (typeof parsed.lastStartedAt !== "number") { parsed.lastStartedAt = 0; }
     if (typeof parsed.pausedAt !== "number") { parsed.pausedAt = 0; }
@@ -247,7 +255,7 @@ function forget(stateDir, projectPath) {
  */
 function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
     var applied = { observations: 0, actions: 0, failed: 0, byType: {}, renamesFollowed: 0, revisionSettled: false, kept: [],
-                    leftOut: [] };
+                    leftOut: [], recoloured: {}, coloursSettled: false };
     var now = Date.now();
     var tally = counters || emptyCounters();
 
@@ -261,6 +269,20 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         delete block.approvals.refile;
         applied.revisionSettled = true;
     }
+    /* The type colours this folder's items now wear (D21): a later change in Settings recolours
+       the items still wearing these. */
+    /* An item already in the project whose colour was picked by hand keeps it, for good (D22). */
+    (planResult.leftColours || []).forEach(function (rel) {
+        if (block.files[rel] && block.files[rel].colouredWith === undefined) {
+            block.files[rel].colouredWith = null;
+            applied.coloursSettled = true;
+        }
+    });
+    if (planResult.appliedTypeColours &&
+        JSON.stringify(planResult.appliedTypeColours) !== JSON.stringify(block.appliedTypeColours)) {
+        block.appliedTypeColours = planResult.appliedTypeColours;
+        applied.coloursSettled = true;
+    }
 
     function remember(rel, update, size, mtimeMs) {
         var existing = block.files[rel] || {};
@@ -272,6 +294,10 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
             mediaPath: update.mediaPath !== undefined ? update.mediaPath : existing.mediaPath,
             lastSeen: now
         };
+        if (existing.colouredWith !== undefined) { block.files[rel].colouredWith = existing.colouredWith; }
+        /* How it came in, "imported" or "adopted", so its colour is chosen the right way (D22). */
+        var cameIn = update.cameIn || existing.cameIn;
+        if (cameIn) { block.files[rel].cameIn = cameIn; }
     }
 
     function noteFailure(rel, result, status) {
@@ -292,7 +318,9 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
     });
 
     (planResult.observations || []).forEach(function (observation) {
-        remember(observation.rel, observation, observation.size, observation.mtimeMs);
+        remember(observation.rel, { binPath: observation.binPath, nodeId: observation.nodeId, mediaPath: observation.mediaPath,
+                                    cameIn: block.files[observation.rel] ? undefined : "adopted" },
+                 observation.size, observation.mtimeMs);
         delete block.leftOut[observation.rel];                  /* back in the project: tracked again */
         applied.observations++;
     });
@@ -312,6 +340,7 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         var next = {};
         Object.keys(update.entry).forEach(function (k) { next[k] = update.entry[k]; });
         if (before && before.nodeId) { next.nodeId = before.nodeId; }
+        if (before && before.colouredWith !== undefined) { next.colouredWith = before.colouredWith; }
         if (JSON.stringify(before) !== JSON.stringify(next)) { applied.sequencesChanged++; }
         block.sequences[update.key] = next;
     });
@@ -326,7 +355,18 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
         /* A colour is not the file's business: a failed one is reported, never held against the
            file (which would end up "given up" for its import). */
         if (action.type === "setLabel") {
-            if (ok) { applied.actions++; applied.byType.setLabel = (applied.byType.setLabel || 0) + 1; }
+            if (ok) {
+                applied.actions++;
+                applied.byType.setLabel = (applied.byType.setLabel || 0) + 1;
+                /* Set once (D20): an item the mirror coloured is never painted again. */
+                var coloured = action.seqKey ? block.sequences[action.seqKey] : block.files[action.rel];
+                if (coloured) { coloured.colouredWith = action.label; }
+                if (action.recolour) {
+                    var tally = applied.recoloured[action.kind] || { count: 0, label: action.label };
+                    tally.count++;
+                    applied.recoloured[action.kind] = tally;
+                }
+            }
             else { applied.failed++; }
             return;
         }
@@ -383,7 +423,8 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
             remember(action.rel, {
                 binPath: action.binPath,
                 nodeId: result.payload,
-                mediaPath: action.mediaPath
+                mediaPath: action.mediaPath,
+                cameIn: "imported"
             }, entry ? entry.size : undefined, entry ? entry.mtimeMs : undefined);
             return;
         }

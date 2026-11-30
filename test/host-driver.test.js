@@ -99,13 +99,17 @@ test("first tick: bins are created, every file is imported AND placed in the rig
     }
 });
 
-test("second tick: nothing to do, and nothing imported twice", async function () {
+/* Was "second tick: nothing to do, and nothing imported twice": the second tick now gives the new
+   items their type colour (phase 5, D17, D20), so nothing is left by the third. */
+test("second tick: only the type colours, and nothing imported twice; the third has nothing to do", async function () {
     var t = setup({ "b-rolls/clip.mp4": 50, "b-rolls/other.mp4": 50 });
     try {
         await t.runner.tick();
         var clipsAfterFirst = t.context.allClips().length;
         var second = await t.runner.tick();
-        assert.deepEqual(second.actions, []);
+        assert.deepEqual(second.actions.map(function (a) { return a.type; }), ["setLabel", "setLabel"]);
+        var third = await t.runner.tick();
+        assert.deepEqual(third.actions, []);
         assert.equal(t.context.allClips().length, clipsAfterFirst, "no duplicate imports");
         assert.equal(Object.keys(t.runner.state.files).length, 2);
     } finally {
@@ -449,8 +453,9 @@ test("two folders and a root folder with no loose-files bin, mirrored end to end
         assert.deepEqual(Object.keys(byId["f-root01"].state.files).sort(), ["Stills/f.png", "e.png"]);
         assert.equal(byId["f-root01"].state.files["e.png"].binPath, "");
 
+        await loop.tick();                                      /* the type colours (phase 5) */
         await loop.tick();
-        assert.equal(context.allClips().length, 6, "a second cycle changes nothing");
+        assert.equal(context.allClips().length, 6, "a later cycle changes nothing");
         assert.equal(loop.getPlan().plan.actions.length, 0);
     } finally {
         fixture.remove(base);
@@ -484,15 +489,17 @@ function step7Runner(context, config, folder) {
     };
 }
 
-test("step 7 end to end: a quiet run is ONE clip, imports get an Import Date and one Events line, then everything turns the folder's colour", async function () {
+/* Was "... then everything turns the folder's colour": a folder's own colour is ignored now, items
+   get their type colour and bins none (phase 5, D17, D19). */
+test("step 7 end to end: a quiet run is ONE clip, imports get an Import Date and one Events line, then each item gets its type colour", async function () {
     var spec = { "Stills/a.png": 10, "Stills/b.png": 10 };
     for (var n = 1; n <= 5; n++) { spec["Shots/frame_00" + n + ".png"] = 10; }
     var root = fixture.makeTree(spec);
     fixture.ageTree(root, 60);
-    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0 });
+    /* Image sequences on in Settings (phase 5, D27); the folder's own colour 4 is ignored. */
+    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0, imageSequences: true });
     var context = fake.create({ projectPath: require("path").join(root, "bench.prproj") });
-    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Bench" }, looseFilesBin: null,
-                                                label: 4, imageSequences: true });
+    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Bench" }, looseFilesBin: null, label: 4 });
     var runner = step7Runner(context, config, folder);
     var state = runner.state;
     var tick = runner.tick;
@@ -513,9 +520,11 @@ test("step 7 end to end: a quiet run is ONE clip, imports get an Import Date and
 
         var second = await tick();
         assert.ok(second.actions.every(function (a) { return a.type === "setLabel"; }), second.actions.map(function (a) { return a.type; }).join(","));
-        clips.forEach(function (clip) { assert.equal(clip.getColorLabel(), 4, clip.name); });
+        assert.equal(context.itemAt("Bench/Stills", "a.png").getColorLabel(), 6, "an image is Rose");
+        assert.equal(context.itemAt("Bench/Stills", "b.png").getColorLabel(), 6);
+        assert.equal(seqClip.getColorLabel(), 1, "an image sequence is Iris");
         ["Bench", "Bench/Stills", "Bench/Shots"].forEach(function (binPath) {
-            assert.equal(context.binAt(binPath).getColorLabel(), 4, binPath);
+            assert.equal(context.binAt(binPath).getColorLabel(), 0, binPath + " is not coloured");
         });
         assert.equal(context.events.length, 1, "a colour change is not an Events line");
 
@@ -532,14 +541,15 @@ test("step 7: a grown sequence is re-read in place with no question, keeping its
     for (var n = 1; n <= 5; n++) { spec["frame_00" + n + ".png"] = 10; }
     var root = fixture.makeTree(spec);
     fixture.ageTree(root, 60);
-    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0 });
+    var config = configModule.defaults({ settleMs: 0, sequenceQuietMs: 0, imageSequences: true });
     var context = fake.create({ projectPath: require("path").join(root, "bench.prproj") });
-    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Seq" }, looseFilesBin: null, imageSequences: true });
+    var folder = foldersHelper.resolved(root, { target: { kind: "wrapper", binName: "Seq" }, looseFilesBin: null });
     var runner = step7Runner(context, config, folder);
     try {
         await runner.tick();
         var clip = context.itemAt("Seq", "frame_001.png");
         assert.ok(clip);
+        await runner.tick();                                    /* its type colour (phase 5) */
         for (var m = 6; m <= 8; m++) { require("fs").writeFileSync(require("path").join(root, "frame_00" + m + ".png"), "x"); }
         fixture.ageTree(root, 60);
         var answered = await runner.tick();
@@ -620,6 +630,7 @@ test("step 9 end to end: nest -> flatten, yes moves the items through the real m
         assert.equal(after.actions.filter(function (a) { return a.type === "ensureBin"; }).length, 0);
         assert.deepEqual(context.allBins().filter(function (b) { return /^SFX/.test(b); }), [], "SFX is not rebuilt");
         assert.deepEqual(runner.state.binAliases, { "SFX": "Sound FX" });
+        await runner.tick();                                    /* d.wav's type colour (phase 5) */
         var quiet = await runner.tick();
         assert.deepEqual(quiet.actions.filter(function (a) { return a.type !== "removeBin"; }), [], "settled");
     } finally {

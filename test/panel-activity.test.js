@@ -266,19 +266,26 @@ test("Activity: an error while checking, said once", async function () {
     }
 });
 
-test("Activity: a settings file value ignored", async function () {
-    var app = boot({
+/* Was "Activity: a settings file value ignored": the settings file is the panel's own store now
+   (phase 5, R6). Old keys are ignored with no line; a file that can't be read is one amber line. */
+test("Activity: settings that can't be read are one amber line; old keys are ignored with no line", async function () {
+    var broken = boot({
         files: { "b-rolls/clip.mp4": 50 },
-        before: function (env) {
-            fs.writeFileSync(path.join(env.stateDir, "settings.json"), JSON.stringify({ colour: "red", settleMs: "soon" }));
-        }
+        before: function (env) { fs.writeFileSync(path.join(env.stateDir, "settings.json"), "{ typeColours: "); }
     });
     try {
-        await whenReady(app);
-        await lineShows(app, "Ignored \"colour\" in settings.json: not a setting Bin Sync knows", "dot amber");
-        await lineShows(app, "Ignored \"settleMs\" in settings.json: it must be a number", "dot amber");
+        await whenReady(broken);
+        await lineShows(broken, "Couldn't read your settings, so the defaults are used.", "dot amber");
     } finally {
-        app.stop();
+        broken.stop();
+    }
+    var old = boot({ files: { "b-rolls/clip.mp4": 50 }, settings: { safetyScanMs: 30000, colour: "red" } });
+    try {
+        await whenReady(old);
+        var lines = panel.activityTexts(old);
+        assert.equal(lines.filter(function (t) { return /settings/i.test(t); }).length, 0, lines.join(" | "));
+    } finally {
+        old.stop();
     }
 });
 

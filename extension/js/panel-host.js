@@ -107,6 +107,7 @@
             unwatch: nodeRequire(path.join(engineDir, "unwatch.js")),
             watcher: nodeRequire(path.join(engineDir, "watcher.js")),
             config: nodeRequire(path.join(engineDir, "config.js")),
+            colours: nodeRequire(path.join(engineDir, "colours.js")),
             paths: nodeRequire(path.join(engineDir, "paths.js"))
         };
         return modules;
@@ -668,6 +669,7 @@
             state: ctx.block,
             config: ctx.config,
             folder: ctx.resolved,
+            premiereColours: memory.premiereColours,
             now: Date.now()
         });
     }
@@ -681,12 +683,19 @@
         var applied = modules.memory.applyPlanResult(block,
             { actions: actions, observations: plan.observations || [], mismatched: plan.mismatched || [],
               conflicts: plan.conflicts || [],
-              sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision },
+              sequences: plan.sequences || [], binRenames: plan.binRenames || [], appliedRevision: plan.appliedRevision,
+              appliedTypeColours: plan.appliedTypeColours, leftColours: plan.leftColours || [] },
             results, snapshot, memory.counters);
         var absenceChanged = modules.memory.updateAbsence(block, snapshot, Date.now());
         reportCheck(ctx, actions, results);
         applied.kept.forEach(function (rel) { activity("Kept " + path.basename(rel) + ": it's used in a sequence", ""); });
         applied.leftOut.forEach(function (rel) { activity("Left out " + path.basename(rel) + ": you removed it in Premiere", ""); });
+        var learned = learnColours(plan.learnedColours || []);
+        Object.keys(applied.recoloured).forEach(function (kind) {
+            var r = applied.recoloured[kind];
+            activity("Recoloured " + r.count + " " + KIND_WORDS[kind] + " item" + (r.count === 1 ? "" : "s") + " to " +
+                     modules.colours.NAMES[r.label], "");
+        });
         reportGaveUp(plan.flagged);
         renameMismatched(ctx, folder.id, plan.mismatched || []);
         (plan.binRenames || []).forEach(function (r) {
@@ -699,9 +708,10 @@
            changes the project, so none counts as "changed" (which would schedule a save). */
         if (applied.actions === 0 && (absenceChanged > 0 || applied.observations > 0 || applied.sequencesChanged > 0 ||
                                       applied.renamesFollowed > 0 || applied.revisionSettled || applied.kept.length > 0 ||
-                                      applied.leftOut.length > 0)) {
+                                      applied.leftOut.length > 0 || applied.coloursSettled || learned)) {
             saveMemory(applied.kept.length > 0 ? "an item kept" : applied.leftOut.length > 0 ? "an item left out" : applied.observations > 0 ? "adopted items" : applied.sequencesChanged > 0 ? "image sequences" :
-                       applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" : "absence bookkeeping");
+                       applied.renamesFollowed > 0 ? "a bin you renamed" : applied.revisionSettled ? "re-filing" :
+                       applied.coloursSettled ? "type colours" : "absence bookkeeping");
         }
         /* L10: an item you moved to another bin stays there. Not a question: one Activity line, once
            per session (the user, 2026-11-28). */
@@ -987,6 +997,50 @@
         }, function () {
             return copy ? "Copying " + name + " into this project" : "Not copying " + name + " into this project";
         });
+    }
+
+    /* ---------- Settings (plan phase 5; the screen is drawn in phase 7) ---------- */
+
+    var KIND_WORDS = { video: "video", audio: "audio", image: "image", graphic: "graphic", sequence: "image sequence" };
+
+    /* Save the Settings store, and use its values in every folder from the next check on. */
+    function saveSettings(changes) {
+        Object.keys(changes).forEach(function (key) { config[key] = changes[key]; });
+        Object.keys(contexts).forEach(function (id) {
+            Object.keys(changes).forEach(function (key) { contexts[id].config[key] = changes[key]; });
+        });
+        try {
+            modules.config.writeSettings(config.stateDir, config);
+        } catch (e) {
+            log("Could not save your settings: " + e.message, "bad");
+        }
+        if (loop && loop.isRunning()) { loop.tick().then(renderNow, renderNow); } else { renderNow(); }
+    }
+
+    /* D22: the colour Premiere gave the mirror's own imports, by kind. Logged when new, so the
+       Premiere run (phase 9) can read Premiere's Label Defaults from the log. True when one is new. */
+    function learnColours(list) {
+        var changed = false;
+        list.forEach(function (l) {
+            var known = memory.premiereColours[l.kind] = memory.premiereColours[l.kind] || [];
+            if (known.indexOf(l.label) !== -1) { return; }
+            known.push(l.label);
+            changed = true;
+            log("Premiere gives new " + KIND_WORDS[l.kind] + " items colour " + l.label, "");
+        });
+        return changed;
+    }
+
+    /* D21: a kind's new colour. The next check recolours what still wears the old one. */
+    function setTypeColour(kind, label) {
+        var next = Object.assign({}, config.typeColours);
+        next[kind] = label;
+        saveSettings({ typeColours: next });
+    }
+
+    /* D27: one switch for every folder and every project on this PC. */
+    function setImageSequences(on) {
+        saveSettings({ imageSequences: !!on });
     }
 
     function scanNow() {
@@ -1489,11 +1543,11 @@
         var seam = window.__binsyncConfig || null;
         var overrides = {};
         if (seam) {
-            Object.keys(seam).forEach(function (key) { if (key !== "legacyAdsRoot") { overrides[key] = seam[key]; } });
+            Object.keys(seam).forEach(function (key) { if (key !== "legacyAdsRoot" && seam[key] !== undefined) { overrides[key] = seam[key]; } });
             if (seam.legacyAdsRoot) { legacyRoot = seam.legacyAdsRoot; }
         }
-        /* Q3: settings.json in the state folder, under the test seam's values (tests never read a
-           real settings file: their state folder is a temp one). */
+        /* The Settings store (plan phase 5) in the state folder, under the test seam's values (tests
+           never read the real one: their state folder is a temp one). */
         var stateDir = overrides.stateDir || modules.config.defaults().stateDir;
         var settings = modules.config.readSettings(stateDir);
         var merged = {};
@@ -1503,7 +1557,7 @@
         if (bridge.setLogDir) { bridge.setLogDir(path.join(config.stateDir, "logs")); }
         settings.notes.forEach(function (note) { activity(note, "warn"); });
 
-        /* L4: no interval picker. The settings file can change this (plan phase 6). */
+        /* L4: no interval picker; timings are fixed (R6). */
         safetyScanMs = config.safetyScanMs;
 
         ui = window.__binsyncUi.createUi({
@@ -1521,7 +1575,9 @@
             onSaveFolder: saveFolder,
             onPauseFolder: pauseFolder,
             onResumeFolder: resumeFolder,
-            onRemoveFolder: removeFolder
+            onRemoveFolder: removeFolder,
+            onTypeColour: setTypeColour,
+            onImageSequences: setImageSequences
         });
         armDrop();
         renderNow();
