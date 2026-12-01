@@ -265,6 +265,20 @@ test("memory: failures are counted per path, cleared by success", function () {
     assert.equal(block.files["b-rolls/x.mp4"].size, 2);
 });
 
+test("memory: a retry that fails again is used up, so it is not tried every check", function () {
+    var block = freshBlock();
+    var counters = freshCounters();
+    var planResult = { actions: [{ type: "import", rel: "b-rolls/x.mp4", binPath: "b-rolls" }] };
+    var snapshot = { files: { "b-rolls/x.mp4": { size: 2, mtimeMs: 2 } } };
+
+    block.failures["b-rolls/x.mp4"] = { attempts: 3, lastError: "imported but no project item points at that path" };
+    block.retryRequested["b-rolls/x.mp4"] = true;
+    memory.applyPlanResult(block, planResult, { 0: { status: "fail", payload: "imported but no project item points at that path" } },
+                           snapshot, counters);
+    assert.equal(block.retryRequested["b-rolls/x.mp4"], undefined);
+    assert.equal(block.failures["b-rolls/x.mp4"].attempts, 4);
+});
+
 test("memory: an import reporting no nodeId is a failure, not a memory", function () {
     var block = freshBlock();
     var planResult = {

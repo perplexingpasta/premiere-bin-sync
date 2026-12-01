@@ -376,7 +376,12 @@ function applyPlanResult(block, planResult, hostResults, snapshot, counters) {
 
         if (!ok) {
             applied.failed++;
-            if (rel) { noteFailure(rel, result, status); }
+            if (rel) {
+                noteFailure(rel, result, status);
+                /* "Try again" is one more attempt, not a standing order: failing it, the file is
+                   given up again instead of being retried (and announced) every check. */
+                delete block.retryRequested[rel];
+            }
             return;
         }
 
